@@ -243,8 +243,12 @@ class XlsxReader {
       return t && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith('%');
     });
     return lines.map(line => {
-      const tokens = line.trim().split(/[\t,;]+|\s+/);
-      return tokens.map(tok => {
+      const trimmed = line.trim();
+      const tokens = trimmed.includes('\t')
+        ? trimmed.split(/\t+/)
+        : (/[,;]/.test(trimmed) ? trimmed.split(/[,;]+/) : trimmed.split(/\s+/));
+      return tokens.map(rawTok => {
+        const tok = rawTok.trim();
         const num = Number(tok);
         return tok !== '' && Number.isFinite(num) ? num : tok;
       });
@@ -266,33 +270,45 @@ class XlsxReader {
     const numCols = Math.max(...dataRows.map(r => r.length));
     if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为拉曼位移，第 2 列起为光谱强度）');
 
-    const shiftList = [];
-    const rawCols = Array.from({ length: numCols - 1 }, () => []);
+    const pairs = [];
     const colHasNumeric = new Array(numCols - 1).fill(false);
 
     for (let r = 0; r < dataRows.length; r++) {
       const row = dataRows[r];
       const x = Number(row[0]);
       if (!Number.isFinite(x)) continue;
-      shiftList.push(x);
+      const vals = [];
       for (let c = 1; c < numCols; c++) {
         const cell = row[c];
         const isValid = cell !== null && cell !== undefined && String(cell).trim() !== '' && Number.isFinite(Number(cell));
         if (isValid) colHasNumeric[c - 1] = true;
-        rawCols[c - 1].push(isValid ? Number(cell) : 0);
+        vals.push(isValid ? Number(cell) : 0);
       }
+      pairs.push({ x, vals });
     }
 
     const validColIndices = [];
-    for (let c = 0; c < rawCols.length; c++) {
+    for (let c = 0; c < numCols - 1; c++) {
       if (colHasNumeric[c]) validColIndices.push(c);
     }
-    if (shiftList.length < 3 || validColIndices.length === 0) {
+    if (pairs.length < 3 || validColIndices.length === 0) {
       throw new Error('未解析到足够的有效拉曼位移或光谱强度数值行');
     }
 
+    let needsSort = false;
+    for (let i = 1; i < pairs.length; i++) {
+      if (pairs[i].x < pairs[i - 1].x) {
+        needsSort = true;
+        break;
+      }
+    }
+    if (needsSort) {
+      pairs.sort((a, b) => a.x - b.x);
+    }
+
+    const shiftList = pairs.map(p => p.x);
     const shiftAxis = Float64Array.from(shiftList);
-    const spectra = validColIndices.map(c => Float64Array.from(rawCols[c]));
+    const spectra = validColIndices.map(c => Float64Array.from(pairs.map(p => p.vals[c])));
     const columnLabels = validColIndices.map((c, idx) => {
       if (hasHeader && firstRow[c + 1] !== null && firstRow[c + 1] !== undefined && String(firstRow[c + 1]).trim() !== '') {
         return String(firstRow[c + 1]).trim();

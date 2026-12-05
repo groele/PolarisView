@@ -82,7 +82,7 @@ class XlsxExporter {
     const summaryRows = [[
       'Peak_Name', 'Center_cm-1', 'HalfWidth_cm-1', 'Range_Low_cm-1', 'Range_High_cm-1',
       'Extraction_Method', 'Theta_Max_deg', 'Theta_Min_deg', 'Extinction_Ratio',
-      'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'RMSE', 'Symmetry',
+      'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'RMSE', 'Symmetry',
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
       'Fit_Max_Intensity', 'Fit_Min_Intensity'
     ]];
@@ -105,6 +105,7 @@ class XlsxExporter {
         s.dolpPercent !== null ? Number(s.dolpPercent.toFixed(2)) : '',
         s.rSquaredPercent !== null ? Number(s.rSquaredPercent.toFixed(3)) : '',
         s.cycleCoherence !== null && s.cycleCoherence !== undefined ? s.cycleCoherence : '',
+        s.decayRatioPercent !== null && s.decayRatioPercent !== undefined ? Number(s.decayRatioPercent.toFixed(2)) : '',
         s.rmse !== null ? Number(s.rmse.toFixed(4)) : '',
         s.symmetryLabel || '',
         Number.isFinite(c.A0) ? Number(c.A0.toFixed(4)) : '',
@@ -117,7 +118,7 @@ class XlsxExporter {
       ]);
     }
 
-    // Sheet 2: 0~360° Polar Groups, Mean, SD & Fitted Curves (OriginPro ready, closed 0..360 loop)
+    // Sheet 2: 0~360° Polar Groups, Mean, SD & Exact Fitted Curves (OriginPro ready, closed 0..360 loop)
     const maxCycles = Math.max(...enabled.map(e => (e.result.cycles || []).length), 1);
     const meanHeader = ['Angle_deg'];
     for (const { win } of enabled) {
@@ -127,39 +128,47 @@ class XlsxExporter {
       meanHeader.push(`${win.name}_Mean`, `${win.name}_SD`, `${win.name}_Fitted`);
     }
     const meanRows = [meanHeader];
-    const baseMean = enabled[0].result.meanCycle || [];
-    const findCycleVal = (cycle, ang) => {
-      if (!cycle || !cycle.points) return '';
+    const baseAngles = (enabled[0].result.activePoints || enabled[0].result.meanCycle || []).map(p => p.angle);
+    const evalFitAt = (result, ang) => {
+      const c = result.fit?.params?.coeffs;
+      if (!c) return '';
+      const rad = (ang * Math.PI) / 180;
+      const y = c.A0 + c.A4 * Math.cos(4 * rad) + c.B4 * Math.sin(4 * rad) + c.A2 * Math.cos(2 * rad) + c.B2 * Math.sin(2 * rad);
+      return Number(Math.max(0, y).toFixed(4));
+    };
+    const findCycleVal = (cycle, ang, isClosing360) => {
+      if (!cycle) return '';
+      if (isClosing360 && cycle.closingNormY !== null && cycle.closingNormY !== undefined) {
+        return Number(cycle.closingNormY.toFixed(4));
+      }
+      const list = cycle.uniquePoints || cycle.points || [];
       const targetMod = ((ang % 360) + 360) % 360;
-      const hit = cycle.points.find(p => Math.abs(p.wrappedAngle - targetMod) < 1e-2);
+      const hit = list.find(p => Math.abs((p.angle ?? p.wrappedAngle) - targetMod) < 1e-2);
       return hit ? Number(hit.yNorm.toFixed(4)) : '';
     };
-    const buildMeanRow = (ang, idx) => {
+    const buildMeanRow = (ang, idx, isClosing360 = false) => {
       const row = [Number(ang.toFixed(2))];
       for (const { result } of enabled) {
         for (let c = 1; c <= maxCycles; c++) {
           const cyc = (result.cycles || []).find(x => x.cycleIndex === c);
-          row.push(findCycleVal(cyc, ang));
+          row.push(findCycleVal(cyc, ang, isClosing360));
         }
-        const pt = result.meanCycle[idx];
-        row.push(pt ? Number(pt.yNorm.toFixed(4)) : '');
+        const meanList = result.meanCycle || [];
+        const pt = isClosing360 ? meanList[0] : meanList[idx];
+        const meanVal = isClosing360 && result.closingYNorm !== undefined && result.selectedGroup !== 'mean' && result.selectedGroup !== 'mean3' && result.selectedGroup !== 'all'
+          ? (meanList[0]?.yNorm)
+          : pt?.yNorm;
+        row.push(Number.isFinite(meanVal) ? Number(meanVal.toFixed(4)) : '');
         row.push(pt && Number.isFinite(pt.sdNorm) ? Number(pt.sdNorm.toFixed(4)) : '');
-        const curve = result.fit?.curve || [];
-        if (curve.length > 0) {
-          const nearest = curve.reduce((best, cur) =>
-            Math.abs(cur.angle - ang) < Math.abs(best.angle - ang) ? cur : best, curve[0]);
-          row.push(Number(nearest.y.toFixed(4)));
-        } else {
-          row.push('');
-        }
+        row.push(evalFitAt(result, ang));
       }
       return row;
     };
-    for (let i = 0; i < baseMean.length; i++) {
-      meanRows.push(buildMeanRow(baseMean[i].angle, i));
+    for (let i = 0; i < baseAngles.length; i++) {
+      meanRows.push(buildMeanRow(baseAngles[i], i, false));
     }
-    if (baseMean.length > 1 && Math.abs(baseMean[0].angle) < 1e-3 && baseMean[baseMean.length - 1].angle < 359.999) {
-      meanRows.push(buildMeanRow(360, 0));
+    if (baseAngles.length > 1 && Math.abs(baseAngles[0]) < 1e-3 && baseAngles[baseAngles.length - 1] < 359.999) {
+      meanRows.push(buildMeanRow(360, 0, true));
     }
 
     // Sheet 3: Full Raw Angle Series (e.g. 0~720° all cycles)

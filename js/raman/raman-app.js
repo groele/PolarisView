@@ -254,7 +254,7 @@ class RamanStudioApp {
           win.center = Number(((origLeft + newRight) / 2).toFixed(2));
           win.halfWidth = Number(Math.max(0.5, (newRight - origLeft) / 2).toFixed(2));
         }
-        win.name = `${win.center.toFixed(1)} cm⁻¹`;
+        this.syncAutoWindowName(win);
 
         if (!this.dragRafId) {
           this.dragRafId = requestAnimationFrame(() => {
@@ -313,7 +313,7 @@ class RamanStudioApp {
       } else {
         const target = this.getActiveWindow();
         target.center = snappedShift;
-        target.name = `${target.center.toFixed(1)} cm⁻¹`;
+        this.syncAutoWindowName(target);
         this.showToast(`已定位窗口至 ${snappedShift.toFixed(1)} cm⁻¹`);
       }
       this.recomputeAndRender();
@@ -334,7 +334,7 @@ class RamanStudioApp {
       if (target) {
         target.center = center;
         target.halfWidth = halfWidth;
-        target.name = `${center.toFixed(1)} cm⁻¹`;
+        this.syncAutoWindowName(target);
       } else {
         this.addWindow(center, halfWidth);
       }
@@ -470,12 +470,12 @@ class RamanStudioApp {
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         active.center = Number((active.center - step).toFixed(2));
-        active.name = `${active.center.toFixed(1)} cm⁻¹`;
+        this.syncAutoWindowName(active);
         this.recomputeAndRender();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         active.center = Number((active.center + step).toFixed(2));
-        active.name = `${active.center.toFixed(1)} cm⁻¹`;
+        this.syncAutoWindowName(active);
         this.recomputeAndRender();
       } else if (e.key === '[') {
         e.preventDefault();
@@ -520,31 +520,31 @@ class RamanStudioApp {
       this.renderSpectrumChart();
     });
 
-    const updateActive = (mutator) => {
+    const updateActive = (mutator, isCenterChange = false) => {
       const target = this.getActiveWindow();
       if (!target) return;
       mutator(target);
-      target.name = `${target.center.toFixed(1)} cm⁻¹`;
+      if (isCenterChange) this.syncAutoWindowName(target);
       this.recomputeAndRender();
     };
 
     document.getElementById('ramanRangeQuickCenter').addEventListener('input', (e) => {
-      updateActive(w => { w.center = Number(e.target.value); });
+      updateActive(w => { w.center = Number(e.target.value); }, true);
     });
     document.getElementById('ramanBtnCenterMinus').addEventListener('click', () => {
-      updateActive(w => { w.center = Number((w.center - 1).toFixed(2)); });
+      updateActive(w => { w.center = Number((w.center - 1).toFixed(2)); }, true);
     });
     document.getElementById('ramanBtnCenterPlus').addEventListener('click', () => {
-      updateActive(w => { w.center = Number((w.center + 1).toFixed(2)); });
+      updateActive(w => { w.center = Number((w.center + 1).toFixed(2)); }, true);
     });
     document.getElementById('ramanRangeQuickHw').addEventListener('input', (e) => {
-      updateActive(w => { w.halfWidth = Math.max(0.5, Number(e.target.value)); });
+      updateActive(w => { w.halfWidth = Math.max(0.5, Number(e.target.value)); }, false);
     });
     document.getElementById('ramanBtnHwMinus').addEventListener('click', () => {
-      updateActive(w => { w.halfWidth = Math.max(0.5, Number((w.halfWidth - 0.5).toFixed(2))); });
+      updateActive(w => { w.halfWidth = Math.max(0.5, Number((w.halfWidth - 0.5).toFixed(2))); }, false);
     });
     document.getElementById('ramanBtnHwPlus').addEventListener('click', () => {
-      updateActive(w => { w.halfWidth = Number((w.halfWidth + 0.5).toFixed(2)); });
+      updateActive(w => { w.halfWidth = Number((w.halfWidth + 0.5).toFixed(2)); }, false);
     });
     document.getElementById('ramanBtnSyncHwAll')?.addEventListener('click', () => {
       const active = this.getActiveWindow();
@@ -586,6 +586,9 @@ class RamanStudioApp {
       this.recomputeAndRender();
       this.showToast(`自动寻峰完成，已创建 ${this.windows.length} 个窗口`);
     });
+
+    document.getElementById('ramanBtnSavePreset')?.addEventListener('click', () => this.saveWindowPreset());
+    document.getElementById('ramanBtnLoadPreset')?.addEventListener('click', () => this.loadWindowPreset());
 
     document.getElementById('ramanBtnExportCsv').addEventListener('click', () => this.exportMultiCsv());
     document.getElementById('ramanBtnExportMontage')?.addEventListener('click', () => this.exportMontagePng());
@@ -659,6 +662,8 @@ class RamanStudioApp {
 
     document.getElementById('ramanBtnAddWindow').disabled = false;
     document.getElementById('ramanBtnAutoPeaks').disabled = false;
+    document.getElementById('ramanBtnSavePreset').disabled = false;
+    document.getElementById('ramanBtnLoadPreset').disabled = false;
     document.getElementById('ramanBtnBrush').disabled = false;
     const resetBtn = document.getElementById('ramanBtnResetZoom');
     if (resetBtn) resetBtn.disabled = false;
@@ -771,19 +776,71 @@ class RamanStudioApp {
     return Number(fallback.toFixed(1));
   }
 
-  addWindow(center, halfWidth = 5) {
+  addWindow(center, halfWidth = 5, customName = null, method = 'area_local_bg', enabled = true, color = null) {
     const id = `win_${this.nextWinId++}`;
-    const color = RamanEngine.DEFAULT_PALETTE[(this.windows.length) % RamanEngine.DEFAULT_PALETTE.length];
+    const resolvedColor = color || RamanEngine.DEFAULT_PALETTE[(this.windows.length) % RamanEngine.DEFAULT_PALETTE.length];
+    const isCustom = Boolean(customName && String(customName).trim());
     this.windows.push({
       id,
-      name: `${Number(center).toFixed(1)} cm⁻¹`,
+      name: isCustom ? String(customName).trim() : `${Number(center).toFixed(1)} cm⁻¹`,
+      customNamed: isCustom,
       center: Number(center),
       halfWidth: Number(halfWidth),
-      method: 'area_local_bg',
-      enabled: true,
-      color
+      method,
+      enabled,
+      color: resolvedColor
     });
     this.activeWindowId = id;
+  }
+
+  syncAutoWindowName(win) {
+    if (win && !win.customNamed) {
+      win.name = `${Number(win.center).toFixed(1)} cm⁻¹`;
+    }
+  }
+
+  saveWindowPreset() {
+    if (!this.windows || this.windows.length === 0) {
+      this.showToast('当前没有可保存的峰位窗口');
+      return;
+    }
+    const payload = this.windows.map(({ name, customNamed, center, halfWidth, method, enabled, color }) => ({
+      name, customNamed: Boolean(customNamed), center, halfWidth, method, enabled, color
+    }));
+    localStorage.setItem('polarisview_raman_window_preset', JSON.stringify(payload));
+    this.showToast(`已保存 ${payload.length} 个峰位窗口为默认预设`);
+  }
+
+  loadWindowPreset() {
+    if (!this.matrix) return;
+    try {
+      const raw = localStorage.getItem('polarisview_raman_window_preset');
+      if (!raw) {
+        this.showToast('尚未保存过峰位预设');
+        return;
+      }
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list) || list.length === 0) {
+        this.showToast('已保存的峰位预设为空');
+        return;
+      }
+      this.windows = [];
+      this.nextWinId = 1;
+      for (const item of list) {
+        this.addWindow(
+          item.center,
+          item.halfWidth || 5,
+          item.customNamed ? item.name : null,
+          item.method || 'area_local_bg',
+          item.enabled !== false,
+          item.color || null
+        );
+      }
+      this.recomputeAndRender();
+      this.showToast(`已载入 ${this.windows.length} 个预设峰位窗口`);
+    } catch (_) {
+      this.showToast('读取峰位预设失败');
+    }
   }
 
   formatEr(stats) {
@@ -934,7 +991,14 @@ class RamanStudioApp {
         this.recomputeAndRender();
       });
       card.querySelector('.raman-peak-name').addEventListener('change', (e) => {
-        win.name = e.target.value.trim() || `${win.center.toFixed(1)} cm⁻¹`;
+        const trimmed = e.target.value.trim();
+        if (trimmed) {
+          win.name = trimmed;
+          win.customNamed = true;
+        } else {
+          win.customNamed = false;
+          this.syncAutoWindowName(win);
+        }
         this.updateQuickBar();
         this.updateSharedKpiRibbon();
         this.renderAll();
@@ -943,7 +1007,7 @@ class RamanStudioApp {
         const val = Number(e.target.value);
         if (Number.isFinite(val)) {
           win.center = val;
-          win.name = `${val.toFixed(1)} cm⁻¹`;
+          this.syncAutoWindowName(win);
           this.activeWindowId = win.id;
           this.recomputeAndRender();
         }
@@ -977,21 +1041,16 @@ class RamanStudioApp {
     const { win, result } = item;
     const pts = result.activePoints || result.meanCycle || [];
     const lines = [`Angle_deg\t${result.activeGroupLabel || 'Intensity'}\tFitted_Intensity`];
-    const fitCurve = result.fit?.curve || [];
+    const coeffs = result.fit?.params?.coeffs || null;
     const formatRow = (ang, yNorm) => {
-      let fitVal = '';
-      if (fitCurve.length > 0) {
-        const nearest = fitCurve.reduce((best, cur) =>
-          Math.abs(cur.angle - ang) < Math.abs(best.angle - ang) ? cur : best, fitCurve[0]);
-        fitVal = nearest.y.toFixed(4);
-      }
+      const fitVal = coeffs ? RamanEngine.evalHarmonicFit(coeffs, ang).toFixed(4) : '';
       return `${ang.toFixed(1)}\t${yNorm.toFixed(4)}\t${fitVal}`;
     };
     for (const pt of pts) {
       lines.push(formatRow(pt.angle, pt.yNorm));
     }
     if (pts.length > 1 && Math.abs(pts[0].angle) < 1e-3 && pts[pts.length - 1].angle < 359.999) {
-      lines.push(formatRow(360, pts[0].yNorm));
+      lines.push(formatRow(360, result.closingYNorm ?? pts[0].yNorm));
     }
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -1005,17 +1064,21 @@ class RamanStudioApp {
     const item = this.extractedList?.find(e => e.win.id === winId);
     if (!item || !window.app) return;
     const polarCfg = this.getPolarConfig();
-    const text = item.result.rawSeries.map(pt => `${pt.mechAngle}\t${pt.y.toFixed(4)}`).join('\n');
+    const hasOffset = Math.abs(polarCfg.angleOffset || 0) > 1e-6;
+    const effectiveMult = hasOffset ? 1 : polarCfg.opticalFactor;
+    const text = item.result.rawSeries
+      .map(pt => `${hasOffset ? pt.opticalAngle : pt.mechAngle}\t${pt.y.toFixed(4)}`)
+      .join('\n');
     const datasetName = `${this.matrix.fileName} · ${item.win.name}`;
 
     this.setWorkspaceMode('single');
     const rawDataInput = document.getElementById('rawDataInput');
     const angleMultiplier = document.getElementById('angleMultiplier');
     if (rawDataInput) rawDataInput.value = text;
-    if (angleMultiplier) angleMultiplier.value = polarCfg.opticalFactor;
-    window.app.tableGrid?.setAngleMultiplier(polarCfg.opticalFactor);
+    if (angleMultiplier) angleMultiplier.value = effectiveMult;
+    window.app.tableGrid?.setAngleMultiplier(effectiveMult);
     window.app.store?.setState({ currentDatasetName: datasetName });
-    window.app.ingestText(text, polarCfg.opticalFactor, {
+    window.app.ingestText(text, effectiveMult, {
       sourceType: 'raman_matrix',
       fileName: datasetName,
       encoding: 'UTF-8'
@@ -1379,7 +1442,7 @@ class RamanStudioApp {
         const pts = result.activePoints || result.meanCycle;
         const expPoints = pts.map(p => [Math.max(0, p.yNorm), p.angle]);
         if (expPoints.length > 1 && Math.abs(expPoints[0][1] - 0) < 1e-3 && expPoints[expPoints.length - 1][1] < 359) {
-          expPoints.push([expPoints[0][0], 360]);
+          expPoints.push([Math.max(0, result.closingYNorm ?? expPoints[0][0]), 360]);
         }
 
         series.push({

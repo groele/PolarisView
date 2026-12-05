@@ -149,6 +149,13 @@ class RamanEngine {
     return selected.sort((a, b) => a.center - b.center);
   }
 
+  static evalHarmonicFit(coeffs, deg) {
+    if (!coeffs) return null;
+    const rad = (deg * Math.PI) / 180;
+    const y = coeffs.A0 + coeffs.A4 * Math.cos(4 * rad) + coeffs.B4 * Math.sin(4 * rad) + coeffs.A2 * Math.cos(2 * rad) + coeffs.B2 * Math.sin(2 * rad);
+    return Math.max(0, y);
+  }
+
   static extractPeakWindow(matrix, windowCfg, polarCfg = {}, fitterClass = null) {
     const { shiftAxis, spectra } = matrix;
     const center = Number(windowCfg.center);
@@ -229,16 +236,17 @@ class RamanEngine {
 
       const mechAngle = startAngle + s * stepAngle;
       const rawOpticalAngle = mechAngle * opticalFactor;
+      const rawRel = rawOpticalAngle - startAngle * opticalFactor;
       const opticalAngle = rawOpticalAngle + angleOffset;
-      const relFromStart = rawOpticalAngle - startAngle * opticalFactor;
-      const wrappedAngle = ((opticalAngle % 360) + 360) % 360;
-      const cycleIndex = Math.floor(Math.max(0, relFromStart - 1e-9) / 360) + 1;
-      const cycleAngle = (relFromStart > 1e-6 && Math.abs(relFromStart % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6) ? 360 : wrappedAngle;
+      const wrappedAngle = Number((((opticalAngle % 360) + 360) % 360).toFixed(4));
+      const cycleIndex = Math.floor(Math.max(0, rawRel - 1e-9) / 360) + 1;
+      const cycleAngle = (rawRel > 1e-6 && Math.abs(rawRel % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6) ? 360 : wrappedAngle;
 
       rawSeries.push({
         index: s + 1,
         mechAngle,
         opticalAngle,
+        rawRel,
         wrappedAngle,
         cycleAngle,
         cycleIndex,
@@ -247,25 +255,42 @@ class RamanEngine {
     }
 
     // Build 360° groups: independent cycles (0~360, 360~720, ...) plus the 180~540° middle cross-group when span >= 540°
-    const maxRel = rawSeries.length > 0 ? rawSeries[rawSeries.length - 1].opticalAngle - (startAngle * opticalFactor + angleOffset) : 0;
+    const maxRel = rawSeries.length > 0 ? rawSeries[rawSeries.length - 1].rawRel : 0;
     const indepCount = Math.max(1, Math.floor((maxRel + 1e-6) / 360));
     const sliceWindow = (cycleIndex, label, startRel, endRel, isOverlap = false) => {
       const pts = rawSeries
-        .filter(pt => {
-          const rel = pt.opticalAngle - (startAngle * opticalFactor + angleOffset);
-          return rel >= startRel - 1e-6 && rel <= endRel + 1e-6;
-        })
+        .filter(pt => pt.rawRel >= startRel - 1e-6 && pt.rawRel <= endRel + 1e-6)
         .map(pt => {
-          const rel = pt.opticalAngle - (startAngle * opticalFactor + angleOffset);
-          const groupAngle = Number((rel - startRel).toFixed(4));
+          const sliceProgress = Number((pt.rawRel - startRel).toFixed(4));
+          const cycAngle = (!isOverlap && Math.abs(angleOffset) < 1e-6) ? sliceProgress : pt.wrappedAngle;
           return {
             ...pt,
-            groupAngle,
-            wrappedAngle: groupAngle >= 359.999 ? 0 : ((groupAngle % 360) + 360) % 360,
-            cycleAngle: groupAngle
+            sliceProgress,
+            wrappedAngle: pt.wrappedAngle,
+            cycleAngle: cycAngle
           };
         });
-      return { cycleIndex, label, startRel, endRel, isOverlap, points: pts };
+
+      const uniqBuckets = new Map();
+      for (const pt of pts) {
+        const key = pt.wrappedAngle.toFixed(3);
+        if (!uniqBuckets.has(key)) uniqBuckets.set(key, { angle: pt.wrappedAngle, values: [] });
+        uniqBuckets.get(key).values.push(pt.y);
+      }
+      const uniquePoints = [...uniqBuckets.values()]
+        .sort((a, b) => a.angle - b.angle)
+        .map(b => ({
+          angle: b.angle,
+          y: b.values.reduce((acc, v) => acc + v, 0) / b.values.length
+        }));
+
+      let closingRawY = null;
+      if (!isOverlap && Math.abs(angleOffset) < 1e-6) {
+        const endPt = pts.find(p => p.sliceProgress >= 359.99);
+        if (endPt) closingRawY = endPt.y;
+      }
+
+      return { cycleIndex, label, startRel, endRel, isOverlap, points: pts, uniquePoints, closingRawY };
     };
 
     const cycles = [];
@@ -281,11 +306,10 @@ class RamanEngine {
     const computeGroupMean = (targetCycles) => {
       const buckets = new Map();
       for (const cyc of targetCycles) {
-        for (const pt of cyc.points) {
-          const ang = pt.groupAngle >= 359.999 ? 0 : pt.wrappedAngle;
-          const key = ang.toFixed(4);
-          if (!buckets.has(key)) buckets.set(key, { angle: ang, values: [] });
-          buckets.get(key).values.push(pt.y);
+        for (const up of cyc.uniquePoints) {
+          const key = up.angle.toFixed(3);
+          if (!buckets.has(key)) buckets.set(key, { angle: up.angle, values: [] });
+          buckets.get(key).values.push(up.y);
         }
       }
       return [...buckets.values()]
@@ -304,19 +328,23 @@ class RamanEngine {
     const meanCycle = computeGroupMean(indepCycles.length > 0 ? indepCycles : cycles);
     const meanAll3Cycle = computeGroupMean(cycles);
 
-    // Compute Pearson correlation r between independent Cycle 1 and Cycle 2 for drift/repeatability diagnostics
+    // Compute Pearson correlation r and decay ratio (G2 / G1) between independent Cycle 1 and Cycle 2
     let cycleCoherence = null;
+    let decayRatioPercent = null;
     if (indepCycles.length >= 2) {
-      const c1 = indepCycles[0].points;
-      const c2 = indepCycles[1].points;
+      const c1 = indepCycles[0].uniquePoints;
+      const c2 = indepCycles[1].uniquePoints;
       const pairs = [];
       for (const p1 of c1) {
-        const p2 = c2.find(p => Math.abs(p.groupAngle - p1.groupAngle) < 1e-2);
+        const p2 = c2.find(p => Math.abs(p.angle - p1.angle) < 1e-2);
         if (p2) pairs.push([p1.y, p2.y]);
       }
       if (pairs.length >= 6) {
         const mx = pairs.reduce((s, v) => s + v[0], 0) / pairs.length;
         const my = pairs.reduce((s, v) => s + v[1], 0) / pairs.length;
+        if (Math.abs(mx) > 1e-6) {
+          decayRatioPercent = (my / mx) * 100;
+        }
         let num = 0, dx2 = 0, dy2 = 0;
         for (const [x, y] of pairs) {
           num += (x - mx) * (y - my);
@@ -336,32 +364,30 @@ class RamanEngine {
     const normalizedMeanAll = meanAll3Cycle.map(p => ({ ...p, yNorm: p.y / normFactor, sdNorm: p.sd / normFactor }));
     const normalizedCycles = cycles.map(c => ({
       ...c,
-      points: c.points.map(p => ({ ...p, yNorm: p.y / normFactor }))
+      points: c.points.map(p => ({ ...p, yNorm: p.y / normFactor })),
+      uniquePoints: c.uniquePoints.map(p => ({ ...p, yNorm: p.y / normFactor, sd: 0, sdNorm: 0, n: 1 })),
+      closingNormY: c.closingRawY !== null ? c.closingRawY / normFactor : null
     }));
 
     // Choose active points for display & harmonic fitting based on selectedGroup
     let activePoints = normalizedMean;
     let activeGroupLabel = indepCycles.length > 1 ? `独立周期均值 (${indepCycles.length}组)` : '第 1 组';
+    let closingYNorm = activePoints[0]?.yNorm ?? 0;
     if (selectedGroup === 'mean3') {
       activePoints = normalizedMeanAll;
       activeGroupLabel = `三组均值 (${normalizedCycles.length}组)`;
+      closingYNorm = activePoints[0]?.yNorm ?? 0;
     } else if (selectedGroup === 'all') {
       activePoints = normalizedMeanAll;
       activeGroupLabel = `全部组叠加 (${normalizedCycles.length}组)`;
+      closingYNorm = activePoints[0]?.yNorm ?? 0;
     } else if (selectedGroup !== 'mean') {
       const targetIdx = Number(selectedGroup);
       const foundCycle = normalizedCycles.find(c => c.cycleIndex === targetIdx);
-      if (foundCycle && foundCycle.points.length > 0) {
-        activePoints = foundCycle.points.map(p => ({
-          angle: p.wrappedAngle,
-          cycleAngle: p.cycleAngle,
-          y: p.y,
-          yNorm: p.yNorm,
-          sd: 0,
-          sdNorm: 0,
-          n: 1
-        }));
+      if (foundCycle && foundCycle.uniquePoints.length > 0) {
+        activePoints = foundCycle.uniquePoints;
         activeGroupLabel = foundCycle.label;
+        closingYNorm = foundCycle.closingNormY ?? (activePoints[0]?.yNorm ?? 0);
       }
     }
 
@@ -415,6 +441,7 @@ class RamanEngine {
       cycles: normalizedCycles,
       meanCycle: normalizedMean,
       activePoints,
+      closingYNorm,
       selectedGroup,
       activeGroupLabel,
       fit,
@@ -431,6 +458,7 @@ class RamanEngine {
         thetaMin: fit ? Number(fit.params.thetaMin) : null,
         dolpPercent: dolpPct !== null && Number.isFinite(dolpPct) ? dolpPct : null,
         cycleCoherence: cycleCoherence !== null ? Number(cycleCoherence.toFixed(4)) : null,
+        decayRatioPercent: decayRatioPercent !== null ? Number(decayRatioPercent.toFixed(2)) : null,
         symmetryLabel: fit ? fit.symmetryLabel : '未拟合'
       }
     };

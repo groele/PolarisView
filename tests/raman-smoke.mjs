@@ -51,11 +51,36 @@ const polarMeanRows = parsedExport.sheets.Polar_Mean_And_Fit;
 assert.equal(polarMeanRows[1][0], 0);
 assert.equal(polarMeanRows[polarMeanRows.length - 1][0], 360);
 
-// 3. Test delimited text paste + empty trailing column pruning
-const pasted = '100\t10\t20\t30\t\n105\t50\t80\t40\t\n110\t12\t18\t25\t\n';
+// 3. Test delimited text paste + empty trailing column pruning + space-containing header
+const pasted = 'Raman Shift (cm-1)\t0 deg\t5 deg\t10 deg\t\n100\t10\t20\t30\t\n105\t50\t80\t40\t\n110\t12\t18\t25\t\n';
 const pastedMatrix = XlsxReader.buildSpectralMatrix(XlsxReader.parseDelimitedText(pasted), 'pasted.txt');
 assert.equal(pastedMatrix.rowCount, 3);
 assert.equal(pastedMatrix.spectrumCount, 3);
+assert.equal(pastedMatrix.columnLabels[0], '0 deg');
+
+// 3b. Test descending wavenumber matrix auto-sort & positive integrated area
+const descRows = [];
+for (let r = demo.rowCount - 1; r >= 0; r--) {
+  descRows.push([demo.shiftAxis[r], ...demo.spectra.map(col => col[r])]);
+}
+const descMatrix = XlsxReader.buildSpectralMatrix(descRows, 'desc.txt');
+assert.ok(descMatrix.shiftAxis[0] < descMatrix.shiftAxis[descMatrix.shiftAxis.length - 1], 'Descending matrix not sorted ascending');
+const asc151 = RamanEngine.extractPeakWindow(demo, { id: 'a', name: 'a', center: 151.4, halfWidth: 5, method: 'area_local_bg', enabled: true }, { startAngle: 0, stepAngle: 5, opticalFactor: 2 }, MalusFitter);
+const desc151 = RamanEngine.extractPeakWindow(descMatrix, { id: 'd', name: 'd', center: 151.4, halfWidth: 5, method: 'area_local_bg', enabled: true }, { startAngle: 0, stepAngle: 5, opticalFactor: 2 }, MalusFitter);
+assert.ok(desc151.rawSeries[0].y > 0, 'Integrated area should be positive');
+assert.ok(Math.abs(desc151.rawSeries[0].y - asc151.rawSeries[0].y) < 1e-6, 'Descending sort mismatch');
+
+// 3c. Test angleOffset propagation & single-group uniqueness (36 unique angles, no double-counted 0 deg)
+const off0 = RamanEngine.extractPeakWindow(demo, { id: 'o0', name: 'o0', center: 151.4, halfWidth: 5 }, { startAngle: 0, stepAngle: 5, opticalFactor: 2, angleOffset: 0, selectedGroup: '1' }, MalusFitter);
+const off30 = RamanEngine.extractPeakWindow(demo, { id: 'o30', name: 'o30', center: 151.4, halfWidth: 5 }, { startAngle: 0, stepAngle: 5, opticalFactor: 2, angleOffset: 30, selectedGroup: '1' }, MalusFitter);
+const g3 = RamanEngine.extractPeakWindow(demo, { id: 'g3', name: 'g3', center: 151.4, halfWidth: 5 }, { startAngle: 0, stepAngle: 5, opticalFactor: 2, angleOffset: 0, selectedGroup: '3' }, MalusFitter);
+assert.equal(off0.activePoints.length, 36);
+assert.equal(g3.activePoints.length, 36);
+assert.ok(off0.stats.rSquaredPercent > 95);
+assert.ok(g3.stats.rSquaredPercent > 95);
+const angleDelta = (((off30.stats.thetaMax - off0.stats.thetaMax - 30) % 180) + 180) % 180;
+assert.ok(angleDelta < 1.0 || Math.abs(angleDelta - 180) < 1.0, `angleOffset shift mismatch: ${off0.stats.thetaMax} -> ${off30.stats.thetaMax}`);
+assert.ok(off0.stats.decayRatioPercent > 90 && off0.stats.decayRatioPercent < 110);
 
 // 4. Optional local real-data verification if ../Raman LP.xlsx is present
 let localTested = false;
