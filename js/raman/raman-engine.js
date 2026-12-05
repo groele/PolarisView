@@ -1,0 +1,442 @@
+/**
+ * raman-engine.js
+ * Multi-window Raman peak extraction, Rayleigh masking, auto peak finding,
+ * polarization angle mapping (HWP 2x / Polarizer 1x), and harmonic fitting.
+ */
+
+class RamanEngine {
+  static get DEFAULT_PALETTE() {
+    return [
+      '#2563eb', // blue
+      '#dc2626', // red
+      '#059669', // emerald
+      '#d97706', // amber
+      '#7c3aed', // violet
+      '#0891b2', // cyan
+      '#db2777', // pink
+      '#4f46e5'  // indigo
+    ];
+  }
+
+  /**
+   * Generate a realistic 3-peak polarized Raman matrix (ReS2 + Si, 73 HWP angles)
+   * for instant interactive demonstration.
+   */
+  static createDemoMatrix() {
+    const shiftList = [];
+    for (let x = -50; x <= 600; x += 1.0) shiftList.push(x);
+    const nRows = shiftList.length;
+    const nSpec = 73; // 0..360 deg HWP in 5 deg steps -> 0..720 deg optical
+    const lorentz = (x, x0, gamma) => (gamma * gamma) / ((x - x0) * (x - x0) + gamma * gamma);
+
+    const spectra = [];
+    const columnLabels = [];
+    for (let s = 0; s < nSpec; s++) {
+      const alpha = s * 5;
+      const thetaRad = (2 * alpha * Math.PI) / 180;
+      const i151 = 420 * (0.08 + 0.92 * Math.pow(Math.cos(thetaRad - (62 * Math.PI) / 180), 2));
+      const i212 = 310 * (0.12 + 0.88 * Math.pow(Math.cos(thetaRad - (145 * Math.PI) / 180), 2));
+      const i519 = 260 * (0.15 + 0.85 * Math.pow(Math.cos(2 * thetaRad), 2));
+
+      const col = new Float64Array(nRows);
+      for (let r = 0; r < nRows; r++) {
+        const x = shiftList[r];
+        const rayleigh = 60000 * lorentz(x, 0, 2.5);
+        const bg = 460 + 0.02 * x;
+        const noise = Math.sin(r * 1.7 + s * 2.3) * 2.5;
+        col[r] = bg + rayleigh + i151 * lorentz(x, 151.4, 3.2) + i212 * lorentz(x, 212.0, 3.6) + i519 * lorentz(x, 519.6, 2.8) + noise;
+      }
+      spectra.push(col);
+      columnLabels.push(`${alpha}°`);
+    }
+
+    return {
+      fileName: 'Demo_ReS2_Si_Polarized_Raman',
+      hasHeader: false,
+      rowCount: nRows,
+      spectrumCount: nSpec,
+      isSingleSpectrum: false,
+      shiftAxis: Float64Array.from(shiftList),
+      spectra,
+      columnLabels,
+      shiftMin: shiftList[0],
+      shiftMax: shiftList[nRows - 1]
+    };
+  }
+
+  static computeSummarySpectra(matrix, rayleighCfg = { enabled: true, min: -50, max: 50 }) {
+    const { shiftAxis, spectra } = matrix;
+    const nRows = shiftAxis.length;
+    const nSpec = spectra.length;
+    const mean = new Float64Array(nRows);
+    const minArr = new Float64Array(nRows);
+    const maxArr = new Float64Array(nRows);
+    const modArr = new Float64Array(nRows);
+
+    for (let r = 0; r < nRows; r++) {
+      let sum = 0;
+      let mn = Infinity;
+      let mx = -Infinity;
+      for (let c = 0; c < nSpec; c++) {
+        const v = spectra[c][r];
+        sum += v;
+        if (v < mn) mn = v;
+        if (v > mx) mx = v;
+      }
+      mean[r] = sum / nSpec;
+      minArr[r] = mn;
+      maxArr[r] = mx;
+      modArr[r] = mx - mn;
+    }
+
+    const activeIndices = [];
+    for (let r = 0; r < nRows; r++) {
+      const x = shiftAxis[r];
+      if (rayleighCfg?.enabled && x >= rayleighCfg.min && x <= rayleighCfg.max) {
+        continue;
+      }
+      activeIndices.push(r);
+    }
+
+    return { mean, min: minArr, max: maxArr, modulation: modArr, activeIndices };
+  }
+
+  static findTopPeaks(shiftAxis, meanSpectrum, options = {}) {
+    const {
+      rayleighCfg = { enabled: true, min: -50, max: 50 },
+      minDistanceCm = 12,
+      maxPeaks = 6,
+      minProminenceRatio = 0.04
+    } = options;
+
+    const candidates = [];
+    let globalMin = Infinity;
+    let globalMax = -Infinity;
+
+    for (let i = 1; i < shiftAxis.length - 1; i++) {
+      const x = shiftAxis[i];
+      if (rayleighCfg?.enabled && x >= rayleighCfg.min && x <= rayleighCfg.max) continue;
+      const y = meanSpectrum[i];
+      if (y < globalMin) globalMin = y;
+      if (y > globalMax) globalMax = y;
+      if (y > meanSpectrum[i - 1] && y >= meanSpectrum[i + 1]) {
+        let leftMin = y;
+        for (let l = i - 1; l >= 0 && shiftAxis[i] - shiftAxis[l] <= 20; l--) {
+          if (meanSpectrum[l] < leftMin) leftMin = meanSpectrum[l];
+        }
+        let rightMin = y;
+        for (let r = i + 1; r < shiftAxis.length && shiftAxis[r] - shiftAxis[i] <= 20; r++) {
+          if (meanSpectrum[r] < rightMin) rightMin = meanSpectrum[r];
+        }
+        const prominence = y - Math.max(leftMin, rightMin);
+        candidates.push({ index: i, center: Number(x.toFixed(2)), intensity: y, prominence });
+      }
+    }
+
+    const span = Math.max(1e-9, globalMax - globalMin);
+    const minProm = span * minProminenceRatio;
+    const filtered = candidates
+      .filter(c => c.prominence >= minProm)
+      .sort((a, b) => b.prominence - a.prominence);
+
+    const selected = [];
+    for (const cand of filtered) {
+      if (selected.every(p => Math.abs(p.center - cand.center) >= minDistanceCm)) {
+        selected.push(cand);
+        if (selected.length >= maxPeaks) break;
+      }
+    }
+    return selected.sort((a, b) => a.center - b.center);
+  }
+
+  static extractPeakWindow(matrix, windowCfg, polarCfg = {}, fitterClass = null) {
+    const { shiftAxis, spectra } = matrix;
+    const center = Number(windowCfg.center);
+    const halfWidth = Math.max(0.5, Number(windowCfg.halfWidth) || 5);
+    const method = windowCfg.method || 'area_local_bg';
+    const xLow = center - halfWidth;
+    const xHigh = center + halfWidth;
+
+    const indices = [];
+    for (let i = 0; i < shiftAxis.length; i++) {
+      if (shiftAxis[i] >= xLow && shiftAxis[i] <= xHigh) {
+        indices.push(i);
+      }
+    }
+
+    if (indices.length === 0) {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < shiftAxis.length; i++) {
+        const d = Math.abs(shiftAxis[i] - center);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      indices.push(bestIdx);
+    }
+
+    const startAngle = Number.isFinite(Number(polarCfg.startAngle)) ? Number(polarCfg.startAngle) : 0;
+    const stepAngle = Number.isFinite(Number(polarCfg.stepAngle)) && Number(polarCfg.stepAngle) > 0 ? Number(polarCfg.stepAngle) : 5;
+    const opticalFactor = Number.isFinite(Number(polarCfg.opticalFactor)) && Number(polarCfg.opticalFactor) > 0 ? Number(polarCfg.opticalFactor) : 2;
+    const angleOffset = Number.isFinite(Number(polarCfg.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
+    const normalize = Boolean(polarCfg.normalize);
+    const selectedGroup = String(polarCfg.selectedGroup || 'mean');
+
+    const rawSeries = [];
+    for (let s = 0; s < spectra.length; s++) {
+      const spec = spectra[s];
+      let val = 0;
+
+      if (indices.length === 1) {
+        val = spec[indices[0]];
+      } else {
+        const i0 = indices[0];
+        const iN = indices[indices.length - 1];
+        const x0 = shiftAxis[i0];
+        const xN = shiftAxis[iN];
+        const yLeft = i0 > 0 ? 0.5 * (spec[i0] + spec[i0 - 1]) : spec[i0];
+        const yRight = iN < spec.length - 1 ? 0.5 * (spec[iN] + spec[iN + 1]) : spec[iN];
+        const dxSpan = Math.max(1e-9, xN - x0);
+
+        const bgAt = (x) => {
+          if (method === 'area_raw') return 0;
+          const t = (x - x0) / dxSpan;
+          return yLeft + t * (yRight - yLeft);
+        };
+
+        if (method === 'peak_local_bg') {
+          let maxNet = -Infinity;
+          for (const idx of indices) {
+            const net = spec[idx] - bgAt(shiftAxis[idx]);
+            if (net > maxNet) maxNet = net;
+          }
+          val = maxNet;
+        } else {
+          let area = 0;
+          for (let k = 0; k < indices.length - 1; k++) {
+            const idxA = indices[k];
+            const idxB = indices[k + 1];
+            const w = shiftAxis[idxB] - shiftAxis[idxA];
+            const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
+            const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
+            area += 0.5 * (netA + netB) * w;
+          }
+          val = area;
+        }
+      }
+
+      const mechAngle = startAngle + s * stepAngle;
+      const rawOpticalAngle = mechAngle * opticalFactor;
+      const opticalAngle = rawOpticalAngle + angleOffset;
+      const relFromStart = rawOpticalAngle - startAngle * opticalFactor;
+      const wrappedAngle = ((opticalAngle % 360) + 360) % 360;
+      const cycleIndex = Math.floor(Math.max(0, relFromStart - 1e-9) / 360) + 1;
+      const cycleAngle = (relFromStart > 1e-6 && Math.abs(relFromStart % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6) ? 360 : wrappedAngle;
+
+      rawSeries.push({
+        index: s + 1,
+        mechAngle,
+        opticalAngle,
+        wrappedAngle,
+        cycleAngle,
+        cycleIndex,
+        y: val
+      });
+    }
+
+    // Build 360° groups: independent cycles (0~360, 360~720, ...) plus the 180~540° middle cross-group when span >= 540°
+    const maxRel = rawSeries.length > 0 ? rawSeries[rawSeries.length - 1].opticalAngle - (startAngle * opticalFactor + angleOffset) : 0;
+    const indepCount = Math.max(1, Math.floor((maxRel + 1e-6) / 360));
+    const sliceWindow = (cycleIndex, label, startRel, endRel, isOverlap = false) => {
+      const pts = rawSeries
+        .filter(pt => {
+          const rel = pt.opticalAngle - (startAngle * opticalFactor + angleOffset);
+          return rel >= startRel - 1e-6 && rel <= endRel + 1e-6;
+        })
+        .map(pt => {
+          const rel = pt.opticalAngle - (startAngle * opticalFactor + angleOffset);
+          const groupAngle = Number((rel - startRel).toFixed(4));
+          return {
+            ...pt,
+            groupAngle,
+            wrappedAngle: groupAngle >= 359.999 ? 0 : ((groupAngle % 360) + 360) % 360,
+            cycleAngle: groupAngle
+          };
+        });
+      return { cycleIndex, label, startRel, endRel, isOverlap, points: pts };
+    };
+
+    const cycles = [];
+    for (let c = 1; c <= indepCount; c++) {
+      const a0 = (c - 1) * 360;
+      const a1 = c * 360;
+      cycles.push(sliceWindow(c, `第 ${c} 组 (${a0}°~${a1}°)`, a0, a1, false));
+    }
+    if (maxRel >= 540 - 1e-6) {
+      cycles.push(sliceWindow(cycles.length + 1, `第 ${cycles.length + 1} 组 (180°~540° 跨组)`, 180, 540, true));
+    }
+
+    const computeGroupMean = (targetCycles) => {
+      const buckets = new Map();
+      for (const cyc of targetCycles) {
+        for (const pt of cyc.points) {
+          const ang = pt.groupAngle >= 359.999 ? 0 : pt.wrappedAngle;
+          const key = ang.toFixed(4);
+          if (!buckets.has(key)) buckets.set(key, { angle: ang, values: [] });
+          buckets.get(key).values.push(pt.y);
+        }
+      }
+      return [...buckets.values()]
+        .sort((a, b) => a.angle - b.angle)
+        .map(b => {
+          const n = b.values.length;
+          const meanVal = b.values.reduce((acc, v) => acc + v, 0) / n;
+          const variance = n > 1
+            ? b.values.reduce((acc, v) => acc + (v - meanVal) * (v - meanVal), 0) / (n - 1)
+            : 0;
+          return { angle: b.angle, y: meanVal, sd: Math.sqrt(variance), n };
+        });
+    };
+
+    const indepCycles = cycles.filter(c => !c.isOverlap);
+    const meanCycle = computeGroupMean(indepCycles.length > 0 ? indepCycles : cycles);
+    const meanAll3Cycle = computeGroupMean(cycles);
+
+    // Compute Pearson correlation r between independent Cycle 1 and Cycle 2 for drift/repeatability diagnostics
+    let cycleCoherence = null;
+    if (indepCycles.length >= 2) {
+      const c1 = indepCycles[0].points;
+      const c2 = indepCycles[1].points;
+      const pairs = [];
+      for (const p1 of c1) {
+        const p2 = c2.find(p => Math.abs(p.groupAngle - p1.groupAngle) < 1e-2);
+        if (p2) pairs.push([p1.y, p2.y]);
+      }
+      if (pairs.length >= 6) {
+        const mx = pairs.reduce((s, v) => s + v[0], 0) / pairs.length;
+        const my = pairs.reduce((s, v) => s + v[1], 0) / pairs.length;
+        let num = 0, dx2 = 0, dy2 = 0;
+        for (const [x, y] of pairs) {
+          num += (x - mx) * (y - my);
+          dx2 += (x - mx) * (x - mx);
+          dy2 += (y - my) * (y - my);
+        }
+        const denom = Math.sqrt(dx2 * dy2);
+        if (denom > 1e-9) cycleCoherence = Math.max(-1, Math.min(1, num / denom));
+      }
+    }
+
+    const maxRawY = Math.max(...rawSeries.map(p => p.y), 1e-9);
+    const normFactor = normalize && maxRawY > 0 ? maxRawY : 1;
+
+    const normalizedSeries = rawSeries.map(p => ({ ...p, yNorm: p.y / normFactor }));
+    const normalizedMean = meanCycle.map(p => ({ ...p, yNorm: p.y / normFactor, sdNorm: p.sd / normFactor }));
+    const normalizedMeanAll = meanAll3Cycle.map(p => ({ ...p, yNorm: p.y / normFactor, sdNorm: p.sd / normFactor }));
+    const normalizedCycles = cycles.map(c => ({
+      ...c,
+      points: c.points.map(p => ({ ...p, yNorm: p.y / normFactor }))
+    }));
+
+    // Choose active points for display & harmonic fitting based on selectedGroup
+    let activePoints = normalizedMean;
+    let activeGroupLabel = indepCycles.length > 1 ? `独立周期均值 (${indepCycles.length}组)` : '第 1 组';
+    if (selectedGroup === 'mean3') {
+      activePoints = normalizedMeanAll;
+      activeGroupLabel = `三组均值 (${normalizedCycles.length}组)`;
+    } else if (selectedGroup === 'all') {
+      activePoints = normalizedMeanAll;
+      activeGroupLabel = `全部组叠加 (${normalizedCycles.length}组)`;
+    } else if (selectedGroup !== 'mean') {
+      const targetIdx = Number(selectedGroup);
+      const foundCycle = normalizedCycles.find(c => c.cycleIndex === targetIdx);
+      if (foundCycle && foundCycle.points.length > 0) {
+        activePoints = foundCycle.points.map(p => ({
+          angle: p.wrappedAngle,
+          cycleAngle: p.cycleAngle,
+          y: p.y,
+          yNorm: p.yNorm,
+          sd: 0,
+          sdNorm: 0,
+          n: 1
+        }));
+        activeGroupLabel = foundCycle.label;
+      }
+    }
+
+    let fit = null;
+    const fitInput = activePoints.map(p => ({ angle: p.angle, y: p.yNorm }));
+    const Fitter = fitterClass || (typeof MalusFitter !== 'undefined' ? MalusFitter : null);
+    if (Fitter && fitInput.length >= 6) {
+      const fitRes = Fitter.fitMalusLaw(fitInput);
+      if (fitRes && fitRes.params && fitRes.params.coeffs) {
+        const { A0, A4, B4, A2, B2 } = fitRes.params.coeffs;
+        const curve = [];
+        for (let deg = 0; deg <= 360; deg += 2) {
+          const rad = (deg * Math.PI) / 180;
+          const yHat = A0 + A4 * Math.cos(4 * rad) + B4 * Math.sin(4 * rad) + A2 * Math.cos(2 * rad) + B2 * Math.sin(2 * rad);
+          curve.push({ angle: deg, y: Math.max(0, yHat) });
+        }
+        const c2Amp = Math.hypot(A2, B2);
+        const c4Amp = Math.hypot(A4, B4);
+        const totalHarm = Math.max(1e-9, c2Amp + c4Amp);
+        const c2Share = (c2Amp / totalHarm) * 100;
+        const c4Share = (c4Amp / totalHarm) * 100;
+        const symmetryLabel = c2Share >= 55
+          ? `2-lobe 主导 (${c2Share.toFixed(0)}%)`
+          : c4Share >= 55
+            ? `4-lobe 主导 (${c4Share.toFixed(0)}%)`
+            : `混合对称 (C2 ${c2Share.toFixed(0)}% / C4 ${c4Share.toFixed(0)}%)`;
+
+        fit = {
+          params: fitRes.params,
+          curve,
+          c2Amp,
+          c4Amp,
+          c2Share,
+          c4Share,
+          symmetryLabel
+        };
+      }
+    }
+
+    const ys = activePoints.map(p => p.yNorm);
+    const yMin = Math.min(...ys);
+    const yMax = Math.max(...ys);
+    const fitMax = fit ? fit.params.fitMaxIntensity : yMax;
+    const fitMin = fit ? fit.params.fitMinIntensity : yMin;
+    const er = fitMin > 1e-6 ? fitMax / fitMin : (yMin > 1e-6 ? yMax / yMin : null);
+    const dolpPct = (fitMax + fitMin) > 1e-9 ? ((fitMax - fitMin) / (fitMax + fitMin)) * 100 : null;
+
+    return {
+      window: { ...windowCfg, xLow, xHigh, pointCount: indices.length },
+      rawSeries: normalizedSeries,
+      cycles: normalizedCycles,
+      meanCycle: normalizedMean,
+      activePoints,
+      selectedGroup,
+      activeGroupLabel,
+      fit,
+      stats: {
+        yMin,
+        yMax,
+        fitMax,
+        fitMin,
+        normFactor,
+        extinctionRatio: er !== null && Number.isFinite(er) ? er : null,
+        rSquaredPercent: fit ? Number(fit.params.rSquaredPercent) : null,
+        rmse: fit ? Number(fit.params.rmse) : null,
+        thetaMax: fit ? Number(fit.params.thetaMax) : null,
+        thetaMin: fit ? Number(fit.params.thetaMin) : null,
+        dolpPercent: dolpPct !== null && Number.isFinite(dolpPct) ? dolpPct : null,
+        cycleCoherence: cycleCoherence !== null ? Number(cycleCoherence.toFixed(4)) : null,
+        symmetryLabel: fit ? fit.symmetryLabel : '未拟合'
+      }
+    };
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { RamanEngine };
+}

@@ -1,0 +1,357 @@
+/* Native PolarisView integration styles for Raman Multi-Peak Matrix mode */
+
+.workspace-mode-switcher {
+  margin-left: 0.75rem;
+}
+
+.raman-main-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.15rem;
+}
+
+.raman-spectrum-card {
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  flex: 0 0 auto !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.raman-spectrum-canvas {
+  width: 100%;
+  height: 225px;
+}
+
+.raman-quick-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.4rem 0.65rem;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.raman-quick-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.raman-quick-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 220px;
+}
+
+.raman-quick-ctrl label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.raman-quick-ctrl input[type="range"] {
+  flex: 1;
+  min-width: 80px;
+}
+
+.raman-mono {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 64px;
+  text-align: right;
+}
+
+.raman-preview-card {
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  flex: 1 0 auto !important;
+  height: auto !important;
+  min-height: 360px;
+  overflow: visible !important;
+}
+
+.raman-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+  gap: 0.75rem;
+}
+
+.raman-preview-grid.single-overlay {
+  grid-template-columns: 1fr;
+}
+
+.raman-win-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  padding: 0.6rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.raman-win-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.raman-win-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.raman-color-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.raman-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.raman-kpi-pill {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.4rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.raman-kpi-pill.highlight {
+  border-color: var(--primary-500, #3b82f6);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.raman-kpi-pill span:first-child {
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.raman-kpi-pill span:last-child {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.raman-chart-box {
+  width: 100%;
+  min-height: 255px;
+}
+
+.raman-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.raman-peak-item {
+  border: 1px solid var(--border-subtle);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.55rem;
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.raman-peak-item.active {
+  border-color: var(--primary-600, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+.raman-peak-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.raman-peak-name {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.76rem;
+  font-weight: 700;
+  width: 108px;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+.raman-peak-name:focus {
+  outline: 1px solid var(--primary-600);
+  background: var(--bg-app);
+}
+
+.raman-peak-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin-bottom: 0.3rem;
+}
+
+.raman-peak-grid label {
+  display: block;
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-bottom: 1px;
+}
+
+.raman-peak-grid input {
+  width: 100%;
+  padding: 0.22rem 0.35rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-size: 0.72rem;
+}
+
+.raman-peak-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.68rem;
+}
+
+.raman-fit-table-wrap {
+  overflow-x: auto;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 0.5rem;
+}
+
+.raman-fit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.raman-fit-table th,
+.raman-fit-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.raman-fit-table th {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  background: var(--bg-app);
+}
+
+.raman-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.raman-modal-card {
+  width: min(640px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.raman-paste-area {
+  width: 100%;
+  height: 220px;
+  padding: 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  resize: vertical;
+}
+
+.btn.raman-active-toggle {
+  background: var(--primary-600, #2563eb);
+  border-color: var(--primary-600, #2563eb);
+  color: #fff;
+}
+
+.raman-collapsible {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.4rem 0.55rem;
+  background: var(--bg-surface);
+}
+
+.raman-collapsible-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.raman-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.raman-win-card.active-card {
+  border-color: var(--primary-600, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.raman-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 24px;
+  z-index: 1400;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+}

@@ -73,6 +73,147 @@ class XlsxExporter {
     return true;
   }
 
+  static buildRamanMultiPeakWorkbook(payload) {
+    const { matrix, extractedList, polarCfg, rayleighCfg, stokesOnly } = payload || {};
+    const enabled = (extractedList || []).filter(e => e.win?.enabled);
+    if (!matrix || enabled.length === 0) return null;
+
+    // Sheet 1: Fit Summary & Peak Parameters
+    const summaryRows = [[
+      'Peak_Name', 'Center_cm-1', 'HalfWidth_cm-1', 'Range_Low_cm-1', 'Range_High_cm-1',
+      'Extraction_Method', 'Theta_Max_deg', 'Theta_Min_deg', 'Extinction_Ratio',
+      'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'RMSE', 'Symmetry',
+      'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
+      'Fit_Max_Intensity', 'Fit_Min_Intensity'
+    ]];
+    for (const { win, result } of enabled) {
+      const s = result.stats || {};
+      const c = result.fit?.params?.coeffs || {};
+      const erVal = s.extinctionRatio !== null && Number.isFinite(s.extinctionRatio)
+        ? Number(s.extinctionRatio.toFixed(3))
+        : (s.fitMax > 0 && s.fitMin <= 1e-4 ? '>100 (High ER)' : '');
+      summaryRows.push([
+        win.name,
+        win.center,
+        win.halfWidth,
+        Number(result.window.xLow.toFixed(2)),
+        Number(result.window.xHigh.toFixed(2)),
+        win.method,
+        s.thetaMax ?? '',
+        s.thetaMin ?? '',
+        erVal,
+        s.dolpPercent !== null ? Number(s.dolpPercent.toFixed(2)) : '',
+        s.rSquaredPercent !== null ? Number(s.rSquaredPercent.toFixed(3)) : '',
+        s.cycleCoherence !== null && s.cycleCoherence !== undefined ? s.cycleCoherence : '',
+        s.rmse !== null ? Number(s.rmse.toFixed(4)) : '',
+        s.symmetryLabel || '',
+        Number.isFinite(c.A0) ? Number(c.A0.toFixed(4)) : '',
+        Number.isFinite(c.A2) ? Number(c.A2.toFixed(4)) : '',
+        Number.isFinite(c.B2) ? Number(c.B2.toFixed(4)) : '',
+        Number.isFinite(c.A4) ? Number(c.A4.toFixed(4)) : '',
+        Number.isFinite(c.B4) ? Number(c.B4.toFixed(4)) : '',
+        Number.isFinite(s.fitMax) ? Number(s.fitMax.toFixed(4)) : '',
+        Number.isFinite(s.fitMin) ? Number(s.fitMin.toFixed(4)) : ''
+      ]);
+    }
+
+    // Sheet 2: 0~360° Polar Groups, Mean, SD & Fitted Curves (OriginPro ready, closed 0..360 loop)
+    const maxCycles = Math.max(...enabled.map(e => (e.result.cycles || []).length), 1);
+    const meanHeader = ['Angle_deg'];
+    for (const { win } of enabled) {
+      for (let c = 1; c <= maxCycles; c++) {
+        meanHeader.push(`${win.name}_Group${c}`);
+      }
+      meanHeader.push(`${win.name}_Mean`, `${win.name}_SD`, `${win.name}_Fitted`);
+    }
+    const meanRows = [meanHeader];
+    const baseMean = enabled[0].result.meanCycle || [];
+    const findCycleVal = (cycle, ang) => {
+      if (!cycle || !cycle.points) return '';
+      const targetMod = ((ang % 360) + 360) % 360;
+      const hit = cycle.points.find(p => Math.abs(p.wrappedAngle - targetMod) < 1e-2);
+      return hit ? Number(hit.yNorm.toFixed(4)) : '';
+    };
+    const buildMeanRow = (ang, idx) => {
+      const row = [Number(ang.toFixed(2))];
+      for (const { result } of enabled) {
+        for (let c = 1; c <= maxCycles; c++) {
+          const cyc = (result.cycles || []).find(x => x.cycleIndex === c);
+          row.push(findCycleVal(cyc, ang));
+        }
+        const pt = result.meanCycle[idx];
+        row.push(pt ? Number(pt.yNorm.toFixed(4)) : '');
+        row.push(pt && Number.isFinite(pt.sdNorm) ? Number(pt.sdNorm.toFixed(4)) : '');
+        const curve = result.fit?.curve || [];
+        if (curve.length > 0) {
+          const nearest = curve.reduce((best, cur) =>
+            Math.abs(cur.angle - ang) < Math.abs(best.angle - ang) ? cur : best, curve[0]);
+          row.push(Number(nearest.y.toFixed(4)));
+        } else {
+          row.push('');
+        }
+      }
+      return row;
+    };
+    for (let i = 0; i < baseMean.length; i++) {
+      meanRows.push(buildMeanRow(baseMean[i].angle, i));
+    }
+    if (baseMean.length > 1 && Math.abs(baseMean[0].angle) < 1e-3 && baseMean[baseMean.length - 1].angle < 359.999) {
+      meanRows.push(buildMeanRow(360, 0));
+    }
+
+    // Sheet 3: Full Raw Angle Series (e.g. 0~720° all cycles)
+    const rawHeader = ['Index', 'Mech_Angle_deg', 'Optical_Angle_deg', 'Wrapped_Angle_deg', 'Cycle_Index'];
+    for (const { win } of enabled) {
+      rawHeader.push(`${win.name}_Raw`, `${win.name}_Displayed`);
+    }
+    const rawRows = [rawHeader];
+    const baseRaw = enabled[0].result.rawSeries || [];
+    for (let i = 0; i < baseRaw.length; i++) {
+      const b = baseRaw[i];
+      const row = [b.index, b.mechAngle, b.opticalAngle, Number(b.wrappedAngle.toFixed(2)), b.cycleIndex];
+      for (const { result } of enabled) {
+        const pt = result.rawSeries[i];
+        row.push(pt ? Number(pt.y.toFixed(4)) : '', pt ? Number(pt.yNorm.toFixed(4)) : '');
+      }
+      rawRows.push(row);
+    }
+
+    // Sheet 4: Acquisition & Processing Metadata
+    const metaRows = [
+      ['Field', 'Value'],
+      ['Source_File', matrix.fileName || ''],
+      ['Exported_UTC', new Date().toISOString()],
+      ['Spectrum_Rows', matrix.rowCount],
+      ['Spectrum_Count', matrix.spectrumCount],
+      ['Shift_Range_cm-1', `${matrix.shiftMin.toFixed(2)} to ${matrix.shiftMax.toFixed(2)}`],
+      ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
+      ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
+      ['Optical_Factor_k', polarCfg?.opticalFactor ?? 2],
+      ['Polarization_Config', polarCfg?.polarConfig || 'unspecified'],
+      ['Start_Mech_Angle_deg', polarCfg?.startAngle ?? 0],
+      ['Step_Mech_Angle_deg', polarCfg?.stepAngle ?? 5],
+      ['Angle_Zero_Offset_deg', polarCfg?.angleOffset ?? 0],
+      ['Selected_Group', polarCfg?.selectedGroup || 'mean'],
+      ['Normalized_Display', polarCfg?.normalize ? 'on' : 'off'],
+      ['Exported_Peak_Windows', enabled.length]
+    ];
+
+    return this.createWorkbook([
+      { name: 'Fit_Summary', rows: summaryRows },
+      { name: 'Polar_Mean_And_Fit', rows: meanRows },
+      { name: 'Raw_Angle_Series', rows: rawRows },
+      { name: 'Acquisition_Metadata', rows: metaRows }
+    ]);
+  }
+
+  static exportRamanMultiPeak(payload) {
+    const blob = this.buildRamanMultiPeakWorkbook(payload);
+    if (!blob) return false;
+    this.download(blob, `raman_multipeak_polar_${this.fileStamp()}.xlsx`);
+    return true;
+  }
+
   static createWorkbook(sheets) {
     const files = [
       ['[Content_Types].xml', this.contentTypes(sheets.length)],

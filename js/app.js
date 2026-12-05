@@ -2187,7 +2187,7 @@ class PolarizationApp {
     try {
       return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.1.6';
     } catch (e) {
-      return '3.1.7';
+      return '3.2.0';
     }
   }
 
@@ -2397,4 +2397,27 @@ class PolarizationApp {
 
 document.addEventListener('DOMContentLoaded', () => {
   window.app = new PolarizationApp();
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('import') === 'raman') {
+      const raw = localStorage.getItem('polarisview_raman_handoff');
+      if (raw) {
+        const payload = JSON.parse(raw);
+        localStorage.removeItem('polarisview_raman_handoff');
+        const rawDataInput = document.getElementById('rawDataInput');
+        const angleMultiplier = document.getElementById('angleMultiplier');
+        if (rawDataInput) rawDataInput.value = payload.data || '';
+        if (angleMultiplier && payload.multiplier) angleMultiplier.value = payload.multiplier;
+        window.app.tableGrid?.setAngleMultiplier(payload.multiplier || 2);
+        window.app.store?.setState({ currentDatasetName: payload.name || 'Raman 峰提取数据' });
+        window.app.ingestText(payload.data || '', payload.multiplier || 2, {
+          sourceType: 'raman_studio',
+          fileName: payload.name || 'raman_peak.txt',
+          encoding: 'UTF-8'
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Raman handoff import skipped:', err);
+  }
 });

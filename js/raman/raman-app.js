@@ -1,0 +1,1757 @@
+/**
+ * raman-app.js
+ * Integrated Multi-Window, Multi-Peak Raman Polarization Studio inside PolarisView.
+ */
+
+class RamanStudioApp {
+  constructor() {
+    this.mode = 'single'; // 'single' | 'raman'
+    this.viewMode = 'grid'; // 'grid' | 'overlay'
+    this.plotType = 'polar'; // 'polar' | 'line' | 'both'
+    this.workbook = null;
+    this.matrix = null;
+    this.summary = null;
+    this.windows = [];
+    this.extractedList = [];
+    this.activeWindowId = null;
+    this.nextWinId = 1;
+    this.brushEnabled = false;
+    this.dragState = null;
+    this.justDragged = false;
+    this.dragRafId = null;
+    this.toastTimer = null;
+
+    this.spectrumChart = null;
+    this.previewCharts = [];
+    this.previewResizeObserver = null;
+
+    this.restorePreferences();
+    this.bindModeSwitcher();
+    this.bindEvents();
+    this.updateParamSummaryBadge();
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('mode') === 'raman') {
+        this.setWorkspaceMode('raman');
+      }
+    } catch (_) {}
+  }
+
+  restorePreferences() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('polarisview_raman_prefs') || '{}');
+      if (saved.viewMode === 'grid' || saved.viewMode === 'overlay') this.viewMode = saved.viewMode;
+      if (['polar', 'line', 'both'].includes(saved.plotType)) this.plotType = saved.plotType;
+      if (saved.opticalFactor) {
+        const el = document.getElementById('ramanSelectOpticalFactor');
+        if (el) el.value = String(saved.opticalFactor);
+      }
+      if (saved.polarConfig !== undefined) {
+        const el = document.getElementById('ramanSelectPolarConfig');
+        if (el) el.value = String(saved.polarConfig);
+      }
+      if (saved.stepAngle) {
+        const el = document.getElementById('ramanInputStepAngle');
+        if (el) el.value = String(saved.stepAngle);
+      }
+      this.syncPillStates();
+    } catch (_) {}
+  }
+
+  savePreferences() {
+    try {
+      const polarCfg = this.getPolarConfig();
+      localStorage.setItem('polarisview_raman_prefs', JSON.stringify({
+        viewMode: this.viewMode,
+        plotType: this.plotType,
+        opticalFactor: polarCfg.opticalFactor,
+        polarConfig: polarCfg.polarConfig,
+        stepAngle: polarCfg.stepAngle
+      }));
+    } catch (_) {}
+  }
+
+  syncPillStates() {
+    document.querySelectorAll('[data-view-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.viewMode === this.viewMode);
+    });
+    document.querySelectorAll('[data-plot-type]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.plotType === this.plotType);
+    });
+  }
+
+  showToast(message) {
+    const el = document.getElementById('ramanToast');
+    if (!el) return;
+    el.textContent = message;
+    el.style.display = 'block';
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      el.style.display = 'none';
+    }, 2200);
+  }
+
+  updateParamSummaryBadge() {
+    const badge = document.getElementById('ramanParamSummaryBadge');
+    if (!badge) return;
+    const k = Number(document.getElementById('ramanSelectOpticalFactor')?.value) || 2;
+    const step = Number(document.getElementById('ramanInputStepAngle')?.value) || 5;
+    const cfg = document.getElementById('ramanSelectPolarConfig')?.value || '';
+    const stokes = document.getElementById('ramanChkStokesOnly')?.checked ? 'Stokes' : '全谱';
+    const parts = [k === 2 ? 'HWP 2×' : '1×', `${step}°`, cfg, stokes].filter(Boolean);
+    badge.textContent = parts.join(' · ');
+  }
+
+  bindModeSwitcher() {
+    const btnSingle = document.getElementById('btnWorkspaceSingle');
+    const btnRaman = document.getElementById('btnWorkspaceRaman');
+    if (!btnSingle || !btnRaman) return;
+
+    btnSingle.addEventListener('click', () => this.setWorkspaceMode('single'));
+    btnRaman.addEventListener('click', () => this.setWorkspaceMode('raman'));
+  }
+
+  setWorkspaceMode(mode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    const isRaman = mode === 'raman';
+
+    const btnSingle = document.getElementById('btnWorkspaceSingle');
+    const btnRaman = document.getElementById('btnWorkspaceRaman');
+    btnSingle?.classList.toggle('active', !isRaman);
+    btnSingle?.setAttribute('aria-pressed', String(!isRaman));
+    btnRaman?.classList.toggle('active', isRaman);
+    btnRaman?.setAttribute('aria-pressed', String(isRaman));
+
+    const singleNav = document.getElementById('singleSidebarTabNav');
+    if (singleNav) singleNav.style.display = isRaman ? 'none' : 'flex';
+    for (const id of ['tabDataBaseline', 'tabFitVisual', 'tabStatsDetails']) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = isRaman ? 'none' : '';
+    }
+    if (!isRaman) {
+      const activeBtn = singleNav?.querySelector('.tab-btn.active');
+      const targetId = activeBtn?.getAttribute('aria-controls') || 'tabDataBaseline';
+      for (const id of ['tabDataBaseline', 'tabFitVisual', 'tabStatsDetails']) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = id === targetId ? 'block' : 'none';
+      }
+    }
+    const ramanSidebar = document.getElementById('ramanSidebarPane');
+    if (ramanSidebar) ramanSidebar.style.display = isRaman ? 'flex' : 'none';
+
+    const singleToolbar = document.getElementById('singleMainToolbar');
+    const singleViewport = document.getElementById('chartViewport');
+    const ramanStage = document.getElementById('ramanMainStage');
+    if (singleToolbar) singleToolbar.style.display = isRaman ? 'none' : 'flex';
+    if (singleViewport) singleViewport.style.display = isRaman ? 'none' : '';
+    if (ramanStage) ramanStage.style.display = isRaman ? 'flex' : 'none';
+
+    // Hide single-channel header export buttons while in Raman mode to avoid disabled clutter
+    for (const id of ['btnGenerateReport', 'btnExportPng', 'btnExportSvg', 'btnExportCsv', 'btnExportXlsx']) {
+      const btn = document.getElementById(id);
+      if (btn) btn.style.display = isRaman ? 'none' : '';
+    }
+
+    if (isRaman) {
+      this.ensureSpectrumChart();
+      this.updateSharedKpiRibbon();
+      setTimeout(() => {
+        this.spectrumChart?.resize();
+        this.previewCharts.forEach(c => c.resize());
+      }, 40);
+    } else {
+      window.app?.updateDashboard?.();
+      setTimeout(() => window.app?.chartManager?.resize?.(), 40);
+    }
+  }
+
+  snapToLocalPeak(clickedShift, searchRadius = 6) {
+    if (!this.matrix || !this.summary) return clickedShift;
+    const snapEnabled = document.getElementById('ramanChkSnapPeak')?.checked;
+    if (!snapEnabled) return clickedShift;
+    const { shiftAxis } = this.matrix;
+    const { mean, activeIndices } = this.summary;
+    let bestShift = clickedShift;
+    let bestVal = -Infinity;
+    for (const idx of activeIndices) {
+      const x = shiftAxis[idx];
+      if (Math.abs(x - clickedShift) <= searchRadius && mean[idx] > bestVal) {
+        bestVal = mean[idx];
+        bestShift = x;
+      }
+    }
+    return bestShift;
+  }
+
+  hitTestWindowBand(px, py) {
+    if (!this.matrix || !this.spectrumChart) return null;
+    if (!this.spectrumChart.containPixel('grid', [px, py])) return null;
+    const enabled = this.windows.filter(w => w.enabled);
+    // Prioritize active window first if overlapping
+    const ordered = [
+      ...enabled.filter(w => w.id === this.activeWindowId),
+      ...enabled.filter(w => w.id !== this.activeWindowId)
+    ];
+    const edgeTol = 7;
+    for (const win of ordered) {
+      const xLow = win.center - win.halfWidth;
+      const xHigh = win.center + win.halfWidth;
+      const pxLow = this.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xLow);
+      const pxHigh = this.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xHigh);
+      if (!Number.isFinite(pxLow) || !Number.isFinite(pxHigh)) continue;
+      if (Math.abs(px - pxLow) <= edgeTol) return { win, mode: 'resize-left' };
+      if (Math.abs(px - pxHigh) <= edgeTol) return { win, mode: 'resize-right' };
+      if (px > pxLow && px < pxHigh) return { win, mode: 'move' };
+    }
+    return null;
+  }
+
+  ensureSpectrumChart() {
+    if (this.spectrumChart) return;
+    const el = document.getElementById('ramanSpectrumChart');
+    if (!el || typeof echarts === 'undefined') return;
+    this.spectrumChart = echarts.init(el);
+
+    const zr = this.spectrumChart.getZr();
+    zr.on('mousedown', (e) => {
+      if (this.brushEnabled || !this.matrix) return;
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      if (!hit) return;
+      const xVal = this.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+      if (!Number.isFinite(xVal)) return;
+      this.activeWindowId = hit.win.id;
+      this.justDragged = false;
+      this.dragState = {
+        win: hit.win,
+        mode: hit.mode,
+        offsetShift: xVal - hit.win.center,
+        origLeft: hit.win.center - hit.win.halfWidth,
+        origRight: hit.win.center + hit.win.halfWidth
+      };
+      el.style.cursor = hit.mode === 'move' ? 'grabbing' : 'ew-resize';
+      e.event?.preventDefault?.();
+    });
+
+    zr.on('mousemove', (e) => {
+      if (this.brushEnabled || !this.matrix) return;
+      if (this.dragState) {
+        const xVal = this.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+        if (!Number.isFinite(xVal)) return;
+        this.justDragged = true;
+        const { win, mode, offsetShift, origLeft, origRight } = this.dragState;
+        const clampedX = Math.max(this.matrix.shiftMin, Math.min(this.matrix.shiftMax, xVal));
+
+        if (mode === 'move') {
+          win.center = Number(Math.max(this.matrix.shiftMin, Math.min(this.matrix.shiftMax, clampedX - offsetShift)).toFixed(2));
+        } else if (mode === 'resize-left') {
+          const newLeft = Math.min(origRight - 1, clampedX);
+          win.center = Number(((newLeft + origRight) / 2).toFixed(2));
+          win.halfWidth = Number(Math.max(0.5, (origRight - newLeft) / 2).toFixed(2));
+        } else if (mode === 'resize-right') {
+          const newRight = Math.max(origLeft + 1, clampedX);
+          win.center = Number(((origLeft + newRight) / 2).toFixed(2));
+          win.halfWidth = Number(Math.max(0.5, (newRight - origLeft) / 2).toFixed(2));
+        }
+        win.name = `${win.center.toFixed(1)} cm⁻¹`;
+
+        if (!this.dragRafId) {
+          this.dragRafId = requestAnimationFrame(() => {
+            this.dragRafId = null;
+            this.recomputeAndRender();
+          });
+        }
+        return;
+      }
+
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      if (hit) {
+        el.style.cursor = hit.mode === 'move' ? 'grab' : 'ew-resize';
+      } else {
+        el.style.cursor = 'crosshair';
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!this.dragState) return;
+      const win = this.dragState.win;
+      this.dragState = null;
+      el.style.cursor = 'crosshair';
+      if (this.justDragged) {
+        this.recomputeAndRender();
+        this.showToast(`已调整窗口 ${win.center.toFixed(1)} ± ${win.halfWidth.toFixed(1)} cm⁻¹`);
+        setTimeout(() => { this.justDragged = false; }, 50);
+      }
+    });
+
+    zr.on('click', (e) => {
+      if (this.brushEnabled || this.justDragged || !this.matrix) return;
+      if (!this.spectrumChart.containPixel('grid', [e.offsetX, e.offsetY])) return;
+      // If user clicked directly on an existing band without dragging, just activate that band
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      const clickAction = document.getElementById('ramanSelectClickAction').value;
+      if (hit && clickAction !== 'create') {
+        if (this.activeWindowId !== hit.win.id) {
+          this.activeWindowId = hit.win.id;
+          this.updateQuickBar();
+          this.updateSharedKpiRibbon();
+          this.renderWindowList();
+          this.renderSpectrumChart();
+          this.renderPreviewCharts();
+        }
+        return;
+      }
+
+      const rawShift = this.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+      if (!Number.isFinite(rawShift)) return;
+      const snappedShift = Number(this.snapToLocalPeak(rawShift).toFixed(2));
+
+      if (clickAction === 'create' || this.windows.length === 0) {
+        this.addWindow(snappedShift, 5);
+        this.showToast(`已新建窗口 ${snappedShift.toFixed(1)} cm⁻¹`);
+      } else {
+        const target = this.getActiveWindow();
+        target.center = snappedShift;
+        target.name = `${target.center.toFixed(1)} cm⁻¹`;
+        this.showToast(`已定位窗口至 ${snappedShift.toFixed(1)} cm⁻¹`);
+      }
+      this.recomputeAndRender();
+    });
+
+    this.spectrumChart.on('brushEnd', (params) => {
+      if (!this.matrix || !params.areas || params.areas.length === 0) return;
+      const range = params.areas[0].coordRange;
+      if (!Array.isArray(range) || range.length < 2) return;
+      const x1 = Math.min(range[0], range[1]);
+      const x2 = Math.max(range[0], range[1]);
+      const span = x2 - x1;
+      if (span < 0.5) return;
+
+      const center = Number(((x1 + x2) / 2).toFixed(2));
+      const halfWidth = Number(Math.max(0.5, span / 2).toFixed(2));
+      const target = this.getActiveWindow();
+      if (target) {
+        target.center = center;
+        target.halfWidth = halfWidth;
+        target.name = `${center.toFixed(1)} cm⁻¹`;
+      } else {
+        this.addWindow(center, halfWidth);
+      }
+      this.spectrumChart.dispatchAction({ type: 'brush', areas: [] });
+      this.showToast(`已框选区间 ${center.toFixed(1)} ± ${halfWidth.toFixed(1)} cm⁻¹`);
+      this.recomputeAndRender();
+    });
+  }
+
+  bindEvents() {
+    const fileInput = document.getElementById('ramanFileInput');
+    const dropZone = document.getElementById('ramanDropZone');
+    if (!fileInput || !dropZone) return;
+
+    const triggerImport = () => fileInput.click();
+    dropZone.addEventListener('click', triggerImport);
+    document.getElementById('ramanBtnEmptyImport')?.addEventListener('click', triggerImport);
+
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) this.loadFile(file);
+    });
+
+    const ramanStage = document.getElementById('ramanMainStage');
+    ramanStage?.addEventListener('dragover', (e) => e.preventDefault());
+    ramanStage?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const file = e.dataTransfer?.files?.[0];
+      if (file) this.loadFile(file);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) this.loadFile(file);
+      fileInput.value = '';
+    });
+
+    const loadDemo = () => {
+      this.workbook = null;
+      document.getElementById('ramanSheetField').style.display = 'none';
+      this.applyMatrix(RamanEngine.createDemoMatrix());
+      this.showToast('已载入 3 峰偏振拉曼演示数据');
+    };
+    document.getElementById('ramanBtnLoadDemo').addEventListener('click', loadDemo);
+    document.getElementById('ramanBtnEmptyDemo')?.addEventListener('click', loadDemo);
+
+    // Segmented pills
+    document.querySelectorAll('[data-view-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.viewMode = btn.dataset.viewMode;
+        this.syncPillStates();
+        this.savePreferences();
+        this.renderPreviewCharts();
+      });
+    });
+    document.querySelectorAll('[data-plot-type]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.plotType = btn.dataset.plotType;
+        this.syncPillStates();
+        this.savePreferences();
+        this.renderPreviewCharts();
+      });
+    });
+
+    // Paste modal
+    const pasteModal = document.getElementById('ramanPasteModal');
+    const pasteTextarea = document.getElementById('ramanPasteTextarea');
+    const openPaste = () => {
+      pasteModal.style.display = 'flex';
+      pasteTextarea.focus();
+    };
+    const closePaste = () => { pasteModal.style.display = 'none'; };
+
+    document.getElementById('ramanBtnPaste').addEventListener('click', openPaste);
+    document.getElementById('ramanBtnEmptyPaste')?.addEventListener('click', openPaste);
+    document.getElementById('ramanBtnClosePaste').addEventListener('click', closePaste);
+    document.getElementById('ramanBtnCancelPaste').addEventListener('click', closePaste);
+    document.getElementById('ramanBtnConfirmPaste').addEventListener('click', () => {
+      const text = pasteTextarea.value;
+      if (!text || !text.trim()) {
+        alert('请先粘贴光谱矩阵数据');
+        return;
+      }
+      try {
+        this.loadPastedText(text, '粘贴文本数据');
+        closePaste();
+      } catch (err) {
+        alert(`解析失败: ${err.message || err}`);
+      }
+    });
+
+    window.addEventListener('paste', (e) => {
+      if (this.mode !== 'raman') return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const text = e.clipboardData?.getData('text/plain');
+      if (text && text.includes('\n')) {
+        try {
+          this.loadPastedText(text, '剪贴板数据');
+        } catch (_) {}
+      }
+    });
+
+    // Keyboard shortcuts in Raman mode
+    window.addEventListener('keydown', (e) => {
+      if (this.mode !== 'raman' || !this.matrix) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key >= '1' && e.key <= '9') {
+        const idx = Number(e.key) - 1;
+        if (idx < this.windows.length) {
+          this.activeWindowId = this.windows[idx].id;
+          this.updateQuickBar();
+          this.updateSharedKpiRibbon();
+          this.renderWindowList();
+          this.renderSpectrumChart();
+          this.renderPreviewCharts();
+        }
+        return;
+      }
+
+      const active = this.getActiveWindow();
+      if (!active) return;
+      const step = e.shiftKey ? 2 : 0.5;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        active.center = Number((active.center - step).toFixed(2));
+        active.name = `${active.center.toFixed(1)} cm⁻¹`;
+        this.recomputeAndRender();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        active.center = Number((active.center + step).toFixed(2));
+        active.name = `${active.center.toFixed(1)} cm⁻¹`;
+        this.recomputeAndRender();
+      } else if (e.key === '[') {
+        e.preventDefault();
+        active.halfWidth = Math.max(0.5, Number((active.halfWidth - 0.5).toFixed(2)));
+        this.recomputeAndRender();
+      } else if (e.key === ']') {
+        e.preventDefault();
+        active.halfWidth = Number((active.halfWidth + 0.5).toFixed(2));
+        this.recomputeAndRender();
+      }
+    });
+
+    document.getElementById('ramanSheetSelect').addEventListener('change', (e) => {
+      if (this.workbook && e.target.value) {
+        this.loadSheet(e.target.value, this.matrix?.fileName || 'workbook.xlsx');
+      }
+    });
+
+    const reRenderIds = [
+      'ramanChkStokesOnly', 'ramanChkRayleigh', 'ramanInputRayleighMin', 'ramanInputRayleighMax',
+      'ramanSelectOpticalFactor', 'ramanSelectPolarConfig', 'ramanInputStartAngle', 'ramanInputStepAngle', 'ramanInputAngleOffset',
+      'ramanSelectSpectrumDisplay', 'ramanSelectGroup', 'ramanSelectCycleMode',
+      'ramanChkNormalize', 'ramanChkShowFit', 'ramanChkShowThetaMax'
+    ];
+    for (const id of reRenderIds) {
+      document.getElementById(id)?.addEventListener('change', () => {
+        if (id === 'ramanSelectSpectrumDisplay') {
+          const ctrl = document.getElementById('ramanSingleAngleCtrl');
+          ctrl.style.display = document.getElementById(id).value === 'single' ? 'inline-flex' : 'none';
+        }
+        this.updateParamSummaryBadge();
+        this.savePreferences();
+        this.recomputeAndRender();
+      });
+    }
+
+    document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
+      const idx = Number(e.target.value);
+      const polarCfg = this.getPolarConfig();
+      const angle = (polarCfg.startAngle + idx * polarCfg.stepAngle) * polarCfg.opticalFactor;
+      document.getElementById('ramanLblSingleAngle').textContent = `#${idx + 1} (${angle.toFixed(0)}°)`;
+      this.renderSpectrumChart();
+    });
+
+    const updateActive = (mutator) => {
+      const target = this.getActiveWindow();
+      if (!target) return;
+      mutator(target);
+      target.name = `${target.center.toFixed(1)} cm⁻¹`;
+      this.recomputeAndRender();
+    };
+
+    document.getElementById('ramanRangeQuickCenter').addEventListener('input', (e) => {
+      updateActive(w => { w.center = Number(e.target.value); });
+    });
+    document.getElementById('ramanBtnCenterMinus').addEventListener('click', () => {
+      updateActive(w => { w.center = Number((w.center - 1).toFixed(2)); });
+    });
+    document.getElementById('ramanBtnCenterPlus').addEventListener('click', () => {
+      updateActive(w => { w.center = Number((w.center + 1).toFixed(2)); });
+    });
+    document.getElementById('ramanRangeQuickHw').addEventListener('input', (e) => {
+      updateActive(w => { w.halfWidth = Math.max(0.5, Number(e.target.value)); });
+    });
+    document.getElementById('ramanBtnHwMinus').addEventListener('click', () => {
+      updateActive(w => { w.halfWidth = Math.max(0.5, Number((w.halfWidth - 0.5).toFixed(2))); });
+    });
+    document.getElementById('ramanBtnHwPlus').addEventListener('click', () => {
+      updateActive(w => { w.halfWidth = Number((w.halfWidth + 0.5).toFixed(2)); });
+    });
+    document.getElementById('ramanBtnSyncHwAll')?.addEventListener('click', () => {
+      const active = this.getActiveWindow();
+      if (!active || this.windows.length === 0) return;
+      for (const w of this.windows) w.halfWidth = active.halfWidth;
+      this.recomputeAndRender();
+      this.showToast(`已将全部 ${this.windows.length} 个窗口半缝宽统一为 ±${active.halfWidth.toFixed(1)} cm⁻¹`);
+    });
+
+    document.getElementById('ramanBtnBrush').addEventListener('click', () => {
+      if (!this.matrix) return;
+      this.ensureSpectrumChart();
+      this.brushEnabled = !this.brushEnabled;
+      const btn = document.getElementById('ramanBtnBrush');
+      btn.classList.toggle('raman-active-toggle', this.brushEnabled);
+      btn.textContent = this.brushEnabled ? '退出框选' : '拖拽框选缝宽';
+      this.spectrumChart.dispatchAction({
+        type: 'takeGlobalCursor',
+        key: 'brush',
+        brushOption: this.brushEnabled ? { brushType: 'lineX', brushMode: 'single' } : false
+      });
+    });
+
+    document.getElementById('ramanBtnResetZoom')?.addEventListener('click', () => {
+      this.spectrumChart?.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+    });
+
+    document.getElementById('ramanBtnAddWindow').addEventListener('click', () => {
+      if (!this.matrix) return;
+      const c = this.suggestNextCenter();
+      this.addWindow(c, 5);
+      this.recomputeAndRender();
+      this.showToast(`已添加窗口 ${c.toFixed(1)} cm⁻¹`);
+    });
+
+    document.getElementById('ramanBtnAutoPeaks').addEventListener('click', () => {
+      if (!this.matrix) return;
+      this.autoPopulatePeaks(4);
+      this.recomputeAndRender();
+      this.showToast(`自动寻峰完成，已创建 ${this.windows.length} 个窗口`);
+    });
+
+    document.getElementById('ramanBtnExportCsv').addEventListener('click', () => this.exportMultiCsv());
+    document.getElementById('ramanBtnExportMontage')?.addEventListener('click', () => this.exportMontagePng());
+    document.getElementById('ramanBtnExportExcel')?.addEventListener('click', () => this.exportMultiExcel());
+    document.getElementById('ramanBtnExportExcelSidebar')?.addEventListener('click', () => this.exportMultiExcel());
+
+    document.getElementById('themeToggle')?.addEventListener('click', () => {
+      if (this.mode === 'raman') {
+        setTimeout(() => this.renderAll(), 20);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (this.mode === 'raman') {
+        this.spectrumChart?.resize();
+        this.previewCharts.forEach(c => c.resize());
+      }
+    });
+  }
+
+  getActiveWindow() {
+    return this.windows.find(w => w.id === this.activeWindowId) || this.windows[0] || null;
+  }
+
+  async loadFile(file) {
+    try {
+      const name = file.name;
+      if (name.toLowerCase().endsWith('.xlsx')) {
+        const ab = await file.arrayBuffer();
+        this.workbook = await XlsxReader.parseXlsxBuffer(ab);
+        const sheetSel = document.getElementById('ramanSheetSelect');
+        const sheetField = document.getElementById('ramanSheetField');
+        sheetSel.innerHTML = this.workbook.sheetNames
+          .map(s => `<option value="${this.escapeHtml(s)}">${this.escapeHtml(s)}</option>`)
+          .join('');
+        sheetField.style.display = this.workbook.sheetNames.length > 1 ? 'block' : 'none';
+        this.loadSheet(this.workbook.sheetNames[0], name);
+      } else {
+        this.workbook = null;
+        document.getElementById('ramanSheetField').style.display = 'none';
+        const buf = await file.arrayBuffer();
+        let text = new TextDecoder('utf-8').decode(buf);
+        if (text.includes('\uFFFD')) {
+          try { text = new TextDecoder('gbk').decode(buf); } catch (_) {}
+        }
+        const rows = XlsxReader.parseDelimitedText(text);
+        this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, name));
+      }
+      this.showToast(`已导入 ${name}`);
+    } catch (err) {
+      alert(`文件加载失败: ${err.message || err}`);
+    }
+  }
+
+  loadPastedText(text, sourceName = '粘贴文本数据') {
+    this.workbook = null;
+    document.getElementById('ramanSheetField').style.display = 'none';
+    const rows = XlsxReader.parseDelimitedText(text);
+    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, sourceName));
+    this.showToast(`已解析${sourceName}`);
+  }
+
+  loadSheet(sheetName, fileName) {
+    const rows = this.workbook.sheets[sheetName];
+    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, `${fileName} [${sheetName}]`));
+  }
+
+  applyMatrix(matrix) {
+    this.matrix = matrix;
+    this.ensureSpectrumChart();
+
+    document.getElementById('ramanBtnAddWindow').disabled = false;
+    document.getElementById('ramanBtnAutoPeaks').disabled = false;
+    document.getElementById('ramanBtnBrush').disabled = false;
+    const resetBtn = document.getElementById('ramanBtnResetZoom');
+    if (resetBtn) resetBtn.disabled = false;
+    document.getElementById('ramanBtnExportCsv').disabled = matrix.isSingleSpectrum;
+    const xlMain = document.getElementById('ramanBtnExportExcel');
+    const xlSide = document.getElementById('ramanBtnExportExcelSidebar');
+    const montageBtn = document.getElementById('ramanBtnExportMontage');
+    if (xlMain) xlMain.disabled = matrix.isSingleSpectrum;
+    if (xlSide) xlSide.disabled = matrix.isSingleSpectrum;
+    if (montageBtn) montageBtn.disabled = matrix.isSingleSpectrum;
+
+    const rangeEl = document.getElementById('ramanRangeSingleSpec');
+    rangeEl.max = Math.max(0, matrix.spectrumCount - 1);
+    rangeEl.value = 0;
+
+    document.getElementById('ramanDatasetStatus').textContent =
+      `已加载: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)`;
+    document.getElementById('ramanSpectrumHint').textContent =
+      `快捷键: ←/→ 调峰位 · [/] 调缝宽 · 1~9 切窗口`;
+
+    const keepWindows = Boolean(document.getElementById('ramanChkKeepWindows')?.checked) && this.windows.length > 0;
+    if (!keepWindows) {
+      this.windows = [];
+      this.nextWinId = 1;
+      this.autoPopulatePeaks(3);
+    }
+    this.recomputeAndRender();
+  }
+
+  getRayleighConfig() {
+    const stokesOnly = document.getElementById('ramanChkStokesOnly')?.checked;
+    const rayleighOn = document.getElementById('ramanChkRayleigh').checked;
+    const rMin = Number(document.getElementById('ramanInputRayleighMin').value) || -50;
+    const rMax = Number(document.getElementById('ramanInputRayleighMax').value) || 50;
+    if (stokesOnly) {
+      return { enabled: true, min: -1e9, max: Math.max(20, rayleighOn ? rMax : 20) };
+    }
+    return { enabled: rayleighOn, min: rMin, max: rMax };
+  }
+
+  getPolarConfig() {
+    return {
+      opticalFactor: Number(document.getElementById('ramanSelectOpticalFactor').value) || 2,
+      polarConfig: document.getElementById('ramanSelectPolarConfig').value,
+      startAngle: Number(document.getElementById('ramanInputStartAngle').value) || 0,
+      stepAngle: Number(document.getElementById('ramanInputStepAngle').value) || 5,
+      angleOffset: Number(document.getElementById('ramanInputAngleOffset')?.value) || 0,
+      selectedGroup: document.getElementById('ramanSelectGroup')?.value || 'mean',
+      normalize: document.getElementById('ramanChkNormalize').checked
+    };
+  }
+
+  refreshGroupSelectorOptions() {
+    const sel = document.getElementById('ramanSelectGroup');
+    if (!sel || !this.extractedList || this.extractedList.length === 0) return;
+    const cycles = this.extractedList[0].result.cycles || [];
+    const indepCount = cycles.filter(c => !c.isOverlap).length;
+    const hasOverlap = cycles.some(c => c.isOverlap);
+    const n = cycles.length;
+    const prev = sel.value || 'mean';
+    const opts = [];
+    opts.push(`<option value="mean">独立周期均值 (${indepCount}组)</option>`);
+    if (hasOverlap) {
+      opts.push(`<option value="mean3">三组均值 (含180°~540°)</option>`);
+    }
+    if (n > 1) {
+      opts.push(`<option value="all">全部 ${n} 组叠加对比</option>`);
+    }
+    for (const c of cycles) {
+      opts.push(`<option value="${c.cycleIndex}">${c.label}</option>`);
+    }
+    const html = opts.join('');
+    if (sel.innerHTML !== html) {
+      sel.innerHTML = html;
+      const validVals = new Set(['mean', ...(hasOverlap ? ['mean3'] : []), ...(n > 1 ? ['all'] : []), ...cycles.map(c => String(c.cycleIndex))]);
+      sel.value = validVals.has(prev) ? prev : 'mean';
+    }
+  }
+
+  autoPopulatePeaks(maxPeaks = 3) {
+    if (!this.matrix) return;
+    const rayleighCfg = this.getRayleighConfig();
+    const summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
+    const peaks = RamanEngine.findTopPeaks(this.matrix.shiftAxis, summary.mean, {
+      rayleighCfg,
+      maxPeaks,
+      minDistanceCm: 12
+    });
+    this.windows = [];
+    this.nextWinId = 1;
+    if (peaks.length === 0) {
+      this.addWindow(Number(((this.matrix.shiftMin + this.matrix.shiftMax) / 2).toFixed(1)), 5);
+    } else {
+      for (const p of peaks) this.addWindow(p.center, 5);
+    }
+  }
+
+  suggestNextCenter() {
+    const rayleigh = this.getRayleighConfig();
+    const fallback = Math.max(rayleigh.max + 30, (this.matrix.shiftMin + this.matrix.shiftMax) / 2);
+    const summary = this.summary || RamanEngine.computeSummarySpectra(this.matrix, rayleigh);
+    const peaks = RamanEngine.findTopPeaks(this.matrix.shiftAxis, summary.mean, {
+      rayleighCfg: rayleigh,
+      maxPeaks: 10,
+      minDistanceCm: 10
+    });
+    for (const p of peaks) {
+      if (this.windows.every(w => Math.abs(w.center - p.center) > 8)) return p.center;
+    }
+    return Number(fallback.toFixed(1));
+  }
+
+  addWindow(center, halfWidth = 5) {
+    const id = `win_${this.nextWinId++}`;
+    const color = RamanEngine.DEFAULT_PALETTE[(this.windows.length) % RamanEngine.DEFAULT_PALETTE.length];
+    this.windows.push({
+      id,
+      name: `${Number(center).toFixed(1)} cm⁻¹`,
+      center: Number(center),
+      halfWidth: Number(halfWidth),
+      method: 'area_local_bg',
+      enabled: true,
+      color
+    });
+    this.activeWindowId = id;
+  }
+
+  formatEr(stats) {
+    if (stats.extinctionRatio !== null && Number.isFinite(stats.extinctionRatio)) {
+      return stats.extinctionRatio > 999 ? '>999' : stats.extinctionRatio.toFixed(1);
+    }
+    if (stats.fitMax > 0 && stats.fitMin <= 1e-4) return '>100 (高消光)';
+    return '--';
+  }
+
+  recomputeAndRender() {
+    if (!this.matrix) return;
+    const rayleighCfg = this.getRayleighConfig();
+    this.summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
+    const polarCfg = this.getPolarConfig();
+    this.extractedList = this.windows.map(win => ({
+      win,
+      result: RamanEngine.extractPeakWindow(this.matrix, win, polarCfg, MalusFitter)
+    }));
+
+    this.refreshGroupSelectorOptions();
+    this.updateQuickBar();
+    this.updateSharedKpiRibbon();
+    this.renderWindowList();
+    this.renderAll();
+  }
+
+  updateSharedKpiRibbon() {
+    if (this.mode !== 'raman') return;
+    const active = this.getActiveWindow();
+    const item = this.extractedList?.find(e => e.win.id === active?.id);
+    const s = item?.result?.stats;
+
+    const setVal = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    if (!s || this.matrix?.isSingleSpectrum) {
+      setVal('ribbonDolp', '—');
+      setVal('ribbonER', '—');
+      setVal('ribbonTheta', '—');
+      setVal('ribbonR2', '—');
+      setVal('ribbonBg', '—');
+      setVal('ribbonModulation', '—');
+      setVal('ribbonRmse', '—');
+      return;
+    }
+
+    setVal('ribbonDolp', s.dolpPercent !== null ? `${s.dolpPercent.toFixed(1)}%` : '—');
+    setVal('ribbonER', this.formatEr(s));
+    setVal('ribbonTheta', s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}° (max)` : '—');
+    setVal('ribbonR2', s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '—');
+    setVal('ribbonBg', active ? active.name : '—');
+    setVal('ribbonModulation', s.thetaMin !== null ? `θmin ${s.thetaMin.toFixed(1)}°` : '—');
+    setVal('ribbonRmse', s.rmse !== null ? `${s.rmse.toFixed(2)}` : '—');
+  }
+
+  updateQuickBar() {
+    const bar = document.getElementById('ramanQuickBar');
+    const active = this.getActiveWindow();
+    if (!this.matrix || !active) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    document.getElementById('ramanQuickDot').style.background = active.color;
+    document.getElementById('ramanQuickName').textContent = active.name;
+
+    const rayleigh = this.getRayleighConfig();
+    const minShift = rayleigh.enabled ? Math.max(this.matrix.shiftMin, rayleigh.max) : this.matrix.shiftMin;
+    const centerSlider = document.getElementById('ramanRangeQuickCenter');
+    centerSlider.min = Math.floor(minShift);
+    centerSlider.max = Math.ceil(this.matrix.shiftMax);
+    centerSlider.value = active.center;
+    document.getElementById('ramanLblQuickCenter').textContent = `${active.center.toFixed(1)} cm⁻¹`;
+
+    document.getElementById('ramanRangeQuickHw').value = Math.min(30, active.halfWidth);
+    document.getElementById('ramanLblQuickHw').textContent = `±${active.halfWidth.toFixed(1)} cm⁻¹`;
+  }
+
+  renderAll() {
+    this.renderSpectrumChart();
+    this.renderPreviewCharts();
+    this.renderSummaryTable();
+  }
+
+  renderWindowList() {
+    const container = document.getElementById('ramanWindowList');
+    if (this.windows.length === 0) {
+      container.innerHTML = '<div style="font-size:0.74rem;color:var(--text-muted);">暂无窗口，请点击“+ 添加”</div>';
+      return;
+    }
+
+    container.innerHTML = '';
+    this.windows.forEach((win, idx) => {
+      const s = this.extractedList?.find(e => e.win.id === win.id)?.result?.stats;
+      const thetaStr = s?.thetaMax !== null && s?.thetaMax !== undefined ? `θmax ${s.thetaMax.toFixed(1)}°` : '';
+      const r2Str = s?.rSquaredPercent !== null && s?.rSquaredPercent !== undefined ? `R² ${s.rSquaredPercent.toFixed(1)}%` : '';
+
+      const card = document.createElement('div');
+      card.className = `raman-peak-item${win.id === this.activeWindowId ? ' active' : ''}`;
+      card.style.borderLeftColor = win.color;
+
+      card.innerHTML = `
+        <div class="raman-peak-head">
+          <div style="display:flex;align-items:center;gap:0.35rem;">
+            <input type="checkbox" class="win-enable" ${win.enabled ? 'checked' : ''} title="显示/隐藏">
+            <span style="font-size:0.65rem;color:var(--text-muted);font-weight:700;">#${idx + 1}</span>
+            <input type="text" class="raman-peak-name" value="${this.escapeHtml(win.name)}">
+          </div>
+          <div style="display:flex;gap:0.25rem;">
+            <button class="btn btn-secondary btn-xs win-send" type="button" title="送入单通道工作台精处理">精处理</button>
+            <button class="btn btn-secondary btn-xs win-del" type="button" title="删除">×</button>
+          </div>
+        </div>
+        <div class="raman-peak-grid">
+          <div>
+            <label>中心峰位 (cm⁻¹)</label>
+            <input type="number" class="win-center" value="${win.center}" step="0.5">
+          </div>
+          <div>
+            <label>半缝宽 ±Δω (cm⁻¹)</label>
+            <input type="number" class="win-hw" value="${win.halfWidth}" step="0.5" min="0.5">
+          </div>
+        </div>
+        <div class="raman-peak-foot">
+          <select class="win-method" style="font-size:0.68rem;padding:1px 3px;border-radius:3px;border:1px solid var(--border-subtle);background:var(--bg-app);color:var(--text-main);">
+            <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>积分面积(扣基线)</option>
+            <option value="peak_local_bg" ${win.method === 'peak_local_bg' ? 'selected' : ''}>局部峰值(扣基线)</option>
+            <option value="area_raw" ${win.method === 'area_raw' ? 'selected' : ''}>原始积分面积</option>
+          </select>
+          <span style="font-weight:700;color:${win.color};">${[thetaStr, r2Str].filter(Boolean).join(' · ')}</span>
+        </div>
+      `;
+
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button, input, select')) return;
+        this.activeWindowId = win.id;
+        this.updateQuickBar();
+        this.updateSharedKpiRibbon();
+        this.renderWindowList();
+        this.renderSpectrumChart();
+        this.renderPreviewCharts();
+      });
+
+      card.querySelector('.win-enable').addEventListener('change', (e) => {
+        win.enabled = e.target.checked;
+        this.recomputeAndRender();
+      });
+      card.querySelector('.raman-peak-name').addEventListener('change', (e) => {
+        win.name = e.target.value.trim() || `${win.center.toFixed(1)} cm⁻¹`;
+        this.updateQuickBar();
+        this.updateSharedKpiRibbon();
+        this.renderAll();
+      });
+      card.querySelector('.win-center').addEventListener('change', (e) => {
+        const val = Number(e.target.value);
+        if (Number.isFinite(val)) {
+          win.center = val;
+          win.name = `${val.toFixed(1)} cm⁻¹`;
+          this.activeWindowId = win.id;
+          this.recomputeAndRender();
+        }
+      });
+      card.querySelector('.win-hw').addEventListener('change', (e) => {
+        const val = Number(e.target.value);
+        if (Number.isFinite(val) && val >= 0.5) {
+          win.halfWidth = val;
+          this.activeWindowId = win.id;
+          this.recomputeAndRender();
+        }
+      });
+      card.querySelector('.win-method').addEventListener('change', (e) => {
+        win.method = e.target.value;
+        this.recomputeAndRender();
+      });
+      card.querySelector('.win-del').addEventListener('click', () => {
+        this.windows = this.windows.filter(w => w.id !== win.id);
+        if (this.activeWindowId === win.id) this.activeWindowId = this.windows[0]?.id || null;
+        this.recomputeAndRender();
+      });
+      card.querySelector('.win-send').addEventListener('click', () => this.sendToSingleChannel(win.id));
+
+      container.appendChild(card);
+    });
+  }
+
+  async copyFitData(winId) {
+    const item = this.extractedList?.find(e => e.win.id === winId);
+    if (!item) return;
+    const { win, result } = item;
+    const pts = result.activePoints || result.meanCycle || [];
+    const lines = [`Angle_deg\t${result.activeGroupLabel || 'Intensity'}\tFitted_Intensity`];
+    const fitCurve = result.fit?.curve || [];
+    const formatRow = (ang, yNorm) => {
+      let fitVal = '';
+      if (fitCurve.length > 0) {
+        const nearest = fitCurve.reduce((best, cur) =>
+          Math.abs(cur.angle - ang) < Math.abs(best.angle - ang) ? cur : best, fitCurve[0]);
+        fitVal = nearest.y.toFixed(4);
+      }
+      return `${ang.toFixed(1)}\t${yNorm.toFixed(4)}\t${fitVal}`;
+    };
+    for (const pt of pts) {
+      lines.push(formatRow(pt.angle, pt.yNorm));
+    }
+    if (pts.length > 1 && Math.abs(pts[0].angle) < 1e-3 && pts[pts.length - 1].angle < 359.999) {
+      lines.push(formatRow(360, pts[0].yNorm));
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      this.showToast(`已复制 ${win.name} 拟合数据 (可直接粘贴到 Origin/Excel)`);
+    } catch (_) {
+      this.showToast('剪贴板写入受限，请使用导出 CSV');
+    }
+  }
+
+  sendToSingleChannel(winId) {
+    const item = this.extractedList?.find(e => e.win.id === winId);
+    if (!item || !window.app) return;
+    const polarCfg = this.getPolarConfig();
+    const text = item.result.rawSeries.map(pt => `${pt.mechAngle}\t${pt.y.toFixed(4)}`).join('\n');
+    const datasetName = `${this.matrix.fileName} · ${item.win.name}`;
+
+    this.setWorkspaceMode('single');
+    const rawDataInput = document.getElementById('rawDataInput');
+    const angleMultiplier = document.getElementById('angleMultiplier');
+    if (rawDataInput) rawDataInput.value = text;
+    if (angleMultiplier) angleMultiplier.value = polarCfg.opticalFactor;
+    window.app.tableGrid?.setAngleMultiplier(polarCfg.opticalFactor);
+    window.app.store?.setState({ currentDatasetName: datasetName });
+    window.app.ingestText(text, polarCfg.opticalFactor, {
+      sourceType: 'raman_matrix',
+      fileName: datasetName,
+      encoding: 'UTF-8'
+    });
+  }
+
+  renderSpectrumChart() {
+    if (!this.matrix || !this.summary || !this.spectrumChart) return;
+    const isDark = document.body.getAttribute('data-theme') === 'dark';
+    const textColor = isDark ? '#e2e8f0' : '#1e293b';
+    const gridColor = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)';
+    const displayMode = document.getElementById('ramanSelectSpectrumDisplay').value;
+    const { shiftAxis, spectra } = this.matrix;
+    const { mean, min, max, activeIndices } = this.summary;
+
+    const series = [];
+    const markAreaData = this.windows
+      .filter(w => w.enabled)
+      .map(w => ([
+        {
+          name: w.name,
+          xAxis: w.center - w.halfWidth,
+          itemStyle: {
+            color: w.color,
+            opacity: w.id === this.activeWindowId ? 0.28 : 0.12,
+            borderColor: w.color,
+            borderWidth: w.id === this.activeWindowId ? 1.5 : 0
+          },
+          label: { show: true, position: 'insideTop', formatter: w.name, color: w.color, fontSize: 11, fontWeight: 'bold' }
+        },
+        { xAxis: w.center + w.halfWidth }
+      ]));
+
+    if (displayMode === 'single') {
+      const idx = Math.min(spectra.length - 1, Math.max(0, Number(document.getElementById('ramanRangeSingleSpec').value) || 0));
+      series.push({
+        name: `光谱 #${idx + 1}`,
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
+        lineStyle: { width: 1.6, color: '#2563eb' },
+        markArea: { silent: true, data: markAreaData }
+      });
+    } else if (displayMode === 'modulation') {
+      const mod = this.summary.modulation || mean;
+      series.push({
+        name: '偏振调制幅度 (Max - Min)',
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], mod[i]]),
+        lineStyle: { width: 1.8, color: '#7c3aed' },
+        areaStyle: { color: 'rgba(124, 58, 237, 0.10)' },
+        markArea: { silent: true, data: markAreaData }
+      });
+    } else {
+      if (displayMode === 'minmax') {
+        series.push({
+          name: '最大包络',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], max[i]]),
+          lineStyle: { width: 1, type: 'dashed', color: '#94a3b8' }
+        });
+        series.push({
+          name: '最小包络',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], min[i]]),
+          lineStyle: { width: 1, type: 'dashed', color: '#cbd5e1' }
+        });
+      }
+      series.push({
+        name: '平均光谱',
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
+        lineStyle: { width: 1.8, color: '#2563eb' },
+        markArea: { silent: true, data: markAreaData }
+      });
+    }
+
+    this.spectrumChart.setOption({
+      animation: false,
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'cross' },
+        formatter: (params) => {
+          if (!Array.isArray(params) || params.length === 0) return '';
+          const shift = Number(params[0].value?.[0]);
+          const lines = [`<strong>${Number.isFinite(shift) ? shift.toFixed(2) : ''} cm⁻¹</strong>`];
+          for (const p of params) {
+            const val = Number(p.value?.[1]);
+            lines.push(`${p.marker}${p.seriesName}: <strong>${Number.isFinite(val) ? val.toFixed(2) : ''}</strong>`);
+          }
+          return lines.join('<br>');
+        }
+      },
+      brush: {
+        toolbox: ['clear'],
+        xAxisIndex: 0,
+        brushStyle: { borderWidth: 1, color: 'rgba(37,99,235,0.18)', borderColor: '#2563eb' }
+      },
+      grid: { left: 54, right: 20, top: 24, bottom: 58 },
+      xAxis: {
+        type: 'value',
+        name: 'Raman Shift (cm⁻¹)',
+        nameLocation: 'middle',
+        nameGap: 20,
+        min: 'dataMin',
+        max: 'dataMax',
+        axisLabel: { color: textColor, fontSize: 10 },
+        nameTextStyle: { color: textColor, fontSize: 11 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
+        { type: 'slider', xAxisIndex: 0, height: 15, bottom: 3 }
+      ],
+      series
+    }, { replaceMerge: ['series'] });
+  }
+
+  disposePreviewCharts() {
+    for (const c of this.previewCharts) {
+      try { c.dispose(); } catch (_) {}
+    }
+    this.previewCharts = [];
+  }
+
+  renderPreviewCharts() {
+    this.disposePreviewCharts();
+    const container = document.getElementById('ramanPreviewContainer');
+    if (!this.matrix || !this.extractedList) return;
+
+    const enabled = this.extractedList.filter(item => item.win.enabled);
+    if (enabled.length === 0) {
+      container.className = 'raman-preview-grid single-overlay';
+      container.innerHTML = '<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>请至少启用一个峰位窗口</strong></div>';
+      return;
+    }
+
+    if (this.matrix.isSingleSpectrum) {
+      container.className = 'raman-preview-grid single-overlay';
+      container.innerHTML = `<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>当前为单条拉曼光谱（无偏振角度序列）</strong><span>${enabled.map(e => `${e.win.name}: ${e.result.rawSeries[0].y.toFixed(1)}`).join(' ｜ ')}</span></div>`;
+      return;
+    }
+
+    const cycleMode = document.getElementById('ramanSelectCycleMode').value;
+    const showFit = document.getElementById('ramanChkShowFit').checked;
+    const showThetaMax = document.getElementById('ramanChkShowThetaMax').checked;
+    const polarCfg = this.getPolarConfig();
+
+    container.innerHTML = '';
+    const pendingInits = [];
+
+    if (this.viewMode === 'overlay') {
+      container.className = 'raman-preview-grid single-overlay';
+      this.renderOverlayCard(container, enabled, this.plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits);
+    } else {
+      container.className = 'raman-preview-grid';
+      for (const item of enabled) {
+        this.renderSingleWindowCard(container, item, this.plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits);
+      }
+    }
+
+    // Initialize all ECharts instances ONLY AFTER all grid cards are mounted in DOM
+    for (const initFn of pendingInits) {
+      initFn();
+    }
+
+    // Ensure responsive centering on any container resize
+    if (typeof ResizeObserver !== 'undefined') {
+      if (this.previewResizeObserver) this.previewResizeObserver.disconnect();
+      this.previewResizeObserver = new ResizeObserver(() => {
+        this.previewCharts.forEach(c => c.resize());
+      });
+      this.previewResizeObserver.observe(container);
+    }
+    requestAnimationFrame(() => {
+      this.previewCharts.forEach(c => c.resize());
+    });
+  }
+
+  renderSingleWindowCard(container, item, plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits) {
+    const { win, result } = item;
+    const s = result.stats;
+    const card = document.createElement('div');
+    card.className = `raman-win-card${win.id === this.activeWindowId ? ' active-card' : ''}`;
+
+    const thetaMaxStr = s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}°` : '--';
+    const thetaMinStr = s.thetaMin !== null ? `${s.thetaMin.toFixed(1)}°` : '--';
+    const r2Str = s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '--';
+    const erStr = this.formatEr(s);
+    const dolpStr = s.dolpPercent !== null ? `${s.dolpPercent.toFixed(1)}%` : '--';
+
+    card.innerHTML = `
+      <div class="raman-win-card-head">
+        <div class="raman-win-title">
+          <span class="raman-color-dot" style="background:${win.color};"></span>
+          <span>${this.escapeHtml(win.name)}</span>
+          <span style="font-size:0.68rem;font-weight:400;color:var(--text-muted);">[${result.window.xLow.toFixed(1)}~${result.window.xHigh.toFixed(1)} cm⁻¹]</span>
+        </div>
+        <div style="display:flex;gap:0.25rem;">
+          <button class="btn btn-secondary btn-xs btn-card-copy" type="button" title="复制拟合曲线数据到剪贴板">复制</button>
+          <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 3× 高清 PNG">PNG</button>
+          <button class="btn btn-primary btn-xs btn-card-send" type="button">精处理</button>
+        </div>
+      </div>
+      <div class="raman-kpi-strip">
+        <div class="raman-kpi-pill highlight">
+          <span>极大值 θmax</span>
+          <span style="color:${win.color};">${thetaMaxStr}</span>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>极小值 θmin</span>
+          <span>${thetaMinStr}</span>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>拟合 R²</span>
+          <span>${r2Str}</span>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>ER / DoLP</span>
+          <span>${erStr} / ${dolpStr}</span>
+        </div>
+      </div>
+      <div class="raman-chart-box" style="display:grid;grid-template-columns:${plotType === 'both' ? '1fr 1fr' : '1fr'};gap:0.5rem;"></div>
+    `;
+    container.appendChild(card);
+
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      if (this.activeWindowId !== win.id) {
+        this.activeWindowId = win.id;
+        this.updateQuickBar();
+        this.updateSharedKpiRibbon();
+        this.renderWindowList();
+        this.renderSpectrumChart();
+        container.querySelectorAll('.raman-win-card').forEach(c => c.classList.remove('active-card'));
+        card.classList.add('active-card');
+      }
+    });
+
+    card.querySelector('.btn-card-copy').addEventListener('click', () => this.copyFitData(win.id));
+    card.querySelector('.btn-card-send').addEventListener('click', () => this.sendToSingleChannel(win.id));
+
+    const box = card.querySelector('.raman-chart-box');
+    const cardCharts = [];
+    if (plotType === 'polar' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.style.cssText = 'width:100%;height:260px;';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = echarts.init(div);
+        chart.setOption(this.buildPolarOption([item], cycleMode, showFit, showThetaMax, polarCfg));
+        chart.on('click', (p) => {
+          if (p.seriesType === 'scatter' && Array.isArray(p.value)) {
+            this.jumpToAngleSpectrum(Number(p.value[1]), item.result);
+          }
+        });
+        this.previewCharts.push(chart);
+        cardCharts.push(chart);
+      });
+    }
+    if (plotType === 'line' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.style.cssText = 'width:100%;height:260px;';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = echarts.init(div);
+        chart.setOption(this.buildLineOption([item], cycleMode, showFit));
+        chart.on('click', (p) => {
+          if (Array.isArray(p.value)) {
+            this.jumpToAngleSpectrum(Number(p.value[0]), item.result, cycleMode === 'index');
+          }
+        });
+        this.previewCharts.push(chart);
+        cardCharts.push(chart);
+      });
+    }
+
+    card.querySelector('.btn-card-png').addEventListener('click', () => {
+      if (cardCharts.length === 0) return;
+      const url = cardCharts[0].getDataURL({ type: 'png', pixelRatio: 4, backgroundColor: '#ffffff' });
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `raman_${win.center.toFixed(1)}cm_${plotType}.png`;
+      a.click();
+    });
+  }
+
+  renderOverlayCard(container, items, plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits) {
+    const card = document.createElement('div');
+    card.className = 'raman-win-card';
+    card.innerHTML = `
+      <div class="raman-win-card-head">
+        <div class="raman-win-title">多峰位偏振叠加对比 (${items.length} 个窗口)</div>
+        <span style="font-size:0.7rem;color:var(--text-muted);">${polarCfg.normalize ? '已归一化 [0, 1]' : '原始强度（建议开启归一化）'}</span>
+      </div>
+      <div class="raman-chart-box" style="display:grid;grid-template-columns:${plotType === 'both' ? '1fr 1fr' : '1fr'};gap:0.65rem;"></div>
+    `;
+    container.appendChild(card);
+
+    const box = card.querySelector('.raman-chart-box');
+    if (plotType === 'polar' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.style.cssText = 'width:100%;height:340px;';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = echarts.init(div);
+        chart.setOption(this.buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg));
+        this.previewCharts.push(chart);
+      });
+    }
+    if (plotType === 'line' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.style.cssText = 'width:100%;height:340px;';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = echarts.init(div);
+        chart.setOption(this.buildLineOption(items, cycleMode, showFit));
+        this.previewCharts.push(chart);
+      });
+    }
+  }
+
+  buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg) {
+    const isDark = document.body.getAttribute('data-theme') === 'dark';
+    const textColor = isDark ? '#e2e8f0' : '#1e293b';
+    const gridColor = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)';
+
+    const series = [];
+    const selectedGroup = polarCfg.selectedGroup || 'mean';
+    for (const { win, result } of items) {
+      if (selectedGroup === 'all' && items.length === 1 && result.cycles.length > 1) {
+        result.cycles.forEach((cyc, cIdx) => {
+          const cColor = RamanEngine.DEFAULT_PALETTE[cIdx % RamanEngine.DEFAULT_PALETTE.length];
+          const cycPts = cyc.points.map(p => [Math.max(0, p.yNorm), p.wrappedAngle]);
+          series.push({
+            name: `第 ${cyc.cycleIndex} 组`,
+            type: 'scatter',
+            coordinateSystem: 'polar',
+            symbol: 'circle',
+            symbolSize: 6,
+            itemStyle: {
+              color: isDark ? '#0f172a' : '#ffffff',
+              borderColor: cColor,
+              borderWidth: 1.8
+            },
+            data: cycPts,
+            z: 3
+          });
+        });
+      } else {
+        const pts = result.activePoints || result.meanCycle;
+        const expPoints = pts.map(p => [Math.max(0, p.yNorm), p.angle]);
+        if (expPoints.length > 1 && Math.abs(expPoints[0][1] - 0) < 1e-3 && expPoints[expPoints.length - 1][1] < 359) {
+          expPoints.push([expPoints[0][0], 360]);
+        }
+
+        series.push({
+          name: `${win.name} (${result.activeGroupLabel || '实验'})`,
+          type: 'scatter',
+          coordinateSystem: 'polar',
+          symbol: 'circle',
+          symbolSize: 7,
+          itemStyle: {
+            color: isDark ? '#0f172a' : '#ffffff',
+            borderColor: win.color,
+            borderWidth: 2
+          },
+          data: expPoints,
+          z: 3
+        });
+      }
+
+      if (showFit && result.fit) {
+        series.push({
+          name: `${win.name} (拟合)`,
+          type: 'line',
+          coordinateSystem: 'polar',
+          showSymbol: false,
+          lineStyle: { width: 2.2, color: win.color },
+          data: result.fit.curve.map(p => [p.y, p.angle]),
+          z: 2
+        });
+      }
+
+      if (showThetaMax && result.stats.thetaMax !== null) {
+        const rMax = Math.max(result.stats.fitMax || 0, result.stats.yMax || 0) * 1.02;
+        const tMax = result.stats.thetaMax;
+        series.push({
+          name: `${win.name} θmax=${tMax.toFixed(1)}°`,
+          type: 'line',
+          coordinateSystem: 'polar',
+          symbol: 'circle',
+          symbolSize: (val, params) => (params.dataIndex === 1 ? 5 : 0),
+          lineStyle: { width: 1.5, type: 'dashed', color: win.color },
+          itemStyle: { color: win.color },
+          data: [[0, tMax], [rMax, tMax]],
+          z: 4
+        });
+      }
+    }
+
+    const graphics = [];
+    if (polarCfg.polarConfig) {
+      graphics.push({
+        type: 'text',
+        right: 12,
+        top: 6,
+        style: { text: polarCfg.polarConfig, font: 'bold 14px sans-serif', fill: textColor }
+      });
+    }
+    if (items.length === 1) {
+      const rPeak = Math.max(items[0].result.stats.fitMax || 0, items[0].result.stats.yMax || 0);
+      const grpLabel = items[0].result.activeGroupLabel || '';
+      const scaleLabel = polarCfg.normalize ? `Norm [0~1] · ${grpLabel}` : `Imax ${rPeak.toFixed(1)} · ${grpLabel}`;
+      graphics.push({
+        type: 'text',
+        left: 10,
+        top: 8,
+        style: { text: scaleLabel, font: '11px sans-serif', fill: isDark ? '#94a3b8' : '#64748b' }
+      });
+    }
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        formatter: (p) => {
+          if (Array.isArray(p.value)) {
+            return `${p.seriesName}<br>角度: ${Number(p.value[1]).toFixed(1)}°<br>强度: ${Number(p.value[0]).toFixed(3)}`;
+          }
+          return p.seriesName;
+        }
+      },
+      legend: items.length > 1 ? { bottom: 2, textStyle: { color: textColor, fontSize: 10 } } : undefined,
+      graphic: graphics,
+      polar: {
+        radius: items.length > 1 ? '62%' : '66%',
+        center: ['50%', items.length > 1 ? '46%' : '51%']
+      },
+      angleAxis: {
+        type: 'value',
+        min: 0,
+        max: 360,
+        interval: 30,
+        startAngle: 0,
+        clockwise: false,
+        axisLine: { lineStyle: { color: textColor } },
+        axisLabel: { color: textColor, fontSize: 10, margin: 6, formatter: '{value}°' },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      radiusAxis: {
+        min: 0,
+        splitNumber: 3,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      series
+    };
+  }
+
+  buildLineOption(items, cycleMode, showFit) {
+    const isDark = document.body.getAttribute('data-theme') === 'dark';
+    const textColor = isDark ? '#e2e8f0' : '#1e293b';
+    const gridColor = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)';
+    const series = [];
+    let xName = '光学偏振角 θ (°)';
+
+    if (cycleMode === 'index') {
+      xName = '采集序号 (Index)';
+      for (const { win, result } of items) {
+        series.push({
+          name: win.name,
+          type: 'line',
+          symbolSize: 5,
+          itemStyle: { color: win.color },
+          lineStyle: { width: 1.8, color: win.color },
+          data: result.rawSeries.map(p => [p.index, p.yNorm])
+        });
+      }
+    } else if (cycleMode === 'full_range') {
+      for (const { win, result } of items) {
+        series.push({
+          name: win.name,
+          type: 'line',
+          symbolSize: 5,
+          itemStyle: { color: win.color },
+          lineStyle: { width: 1.8, color: win.color },
+          data: result.rawSeries.map(p => [p.opticalAngle, p.yNorm])
+        });
+      }
+    } else {
+      for (const { win, result } of items) {
+        const selGrp = result.selectedGroup || 'mean';
+        if (selGrp === 'all' && items.length === 1 && result.cycles.length > 1) {
+          result.cycles.forEach((cyc, cIdx) => {
+            const cColor = RamanEngine.DEFAULT_PALETTE[cIdx % RamanEngine.DEFAULT_PALETTE.length];
+            series.push({
+              name: `第 ${cyc.cycleIndex} 组`,
+              type: 'scatter',
+              symbolSize: 6,
+              itemStyle: { color: cColor },
+              data: cyc.points.map(p => [p.cycleAngle ?? p.wrappedAngle, p.yNorm])
+            });
+          });
+        } else {
+          const pts = result.activePoints || result.meanCycle;
+          series.push({
+            name: `${win.name} (${result.activeGroupLabel || '均值'})`,
+            type: 'scatter',
+            symbolSize: 6,
+            itemStyle: { color: win.color },
+            data: pts.map(p => [p.cycleAngle ?? p.angle, p.yNorm])
+          });
+        }
+        if (showFit && result.fit) {
+          series.push({
+            name: `${win.name} (拟合)`,
+            type: 'line',
+            showSymbol: false,
+            lineStyle: { width: 2, color: win.color },
+            data: result.fit.curve.map(p => [p.angle, p.y])
+          });
+        }
+      }
+    }
+
+    return {
+      animation: false,
+      tooltip: { trigger: 'axis' },
+      legend: { bottom: 2, textStyle: { color: textColor, fontSize: 10 } },
+      grid: { left: 46, right: 14, top: 18, bottom: 44 },
+      xAxis: {
+        type: 'value',
+        name: xName,
+        nameLocation: 'middle',
+        nameGap: 20,
+        axisLabel: { color: textColor, fontSize: 10 },
+        nameTextStyle: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      series
+    };
+  }
+
+  renderSummaryTable() {
+    const section = document.getElementById('ramanSummarySection');
+    const tbody = document.getElementById('ramanSummaryBody');
+    if (!this.matrix || this.matrix.isSingleSpectrum || !this.extractedList) {
+      section.style.display = 'none';
+      return;
+    }
+    const enabled = this.extractedList.filter(e => e.win.enabled);
+    if (enabled.length === 0) {
+      section.style.display = 'none';
+      return;
+    }
+
+    section.style.display = 'block';
+    tbody.innerHTML = '';
+    for (const { win, result } of enabled) {
+      const s = result.stats;
+      const tr = document.createElement('tr');
+      const cohVal = s.cycleCoherence;
+      const cohStr = cohVal !== null && cohVal !== undefined ? cohVal.toFixed(3) : '--';
+      const cohColor = cohVal === null || cohVal === undefined ? 'inherit' : (cohVal >= 0.95 ? '#059669' : (cohVal >= 0.85 ? '#d97706' : '#dc2626'));
+      tr.innerHTML = `
+        <td><span class="raman-color-dot" style="background:${win.color};margin-right:5px;"></span><strong>${this.escapeHtml(win.name)}</strong></td>
+        <td>[${result.window.xLow.toFixed(1)}, ${result.window.xHigh.toFixed(1)}]</td>
+        <td style="font-weight:700;color:${win.color};">${s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}°` : '--'}</td>
+        <td>${s.thetaMin !== null ? `${s.thetaMin.toFixed(1)}°` : '--'}</td>
+        <td>${this.formatEr(s)}</td>
+        <td>${s.dolpPercent !== null ? `${s.dolpPercent.toFixed(1)}%` : '--'}</td>
+        <td>${s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '--'}</td>
+        <td style="font-weight:700;color:${cohColor};">${cohStr}</td>
+        <td>${s.rmse !== null ? s.rmse.toFixed(2) : '--'}</td>
+        <td>${this.escapeHtml(s.symmetryLabel)}</td>
+        <td>
+          <div style="display:flex;gap:0.25rem;">
+            <button class="btn btn-secondary btn-xs tbl-copy" type="button">复制</button>
+            <button class="btn btn-secondary btn-xs tbl-send" type="button">单通道</button>
+          </div>
+        </td>
+      `;
+      tr.querySelector('.tbl-copy').addEventListener('click', () => this.copyFitData(win.id));
+      tr.querySelector('.tbl-send').addEventListener('click', () => this.sendToSingleChannel(win.id));
+      tbody.appendChild(tr);
+    }
+  }
+
+  jumpToAngleSpectrum(val, result, isIndex = false) {
+    if (!this.matrix || !result?.rawSeries?.length || !Number.isFinite(val)) return;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    result.rawSeries.forEach((pt, idx) => {
+      const target = isIndex ? pt.index : pt.wrappedAngle;
+      const diff = Math.abs(target - val);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = idx;
+      }
+    });
+    const dispSel = document.getElementById('ramanSelectSpectrumDisplay');
+    const singleCtrl = document.getElementById('ramanSingleAngleCtrl');
+    const rangeEl = document.getElementById('ramanRangeSingleSpec');
+    const lbl = document.getElementById('ramanLblSingleAngle');
+    if (dispSel) dispSel.value = 'single';
+    if (singleCtrl) singleCtrl.style.display = 'inline-flex';
+    if (rangeEl) rangeEl.value = String(bestIdx);
+    const chosen = result.rawSeries[bestIdx];
+    if (lbl && chosen) lbl.textContent = `#${chosen.index} (${chosen.opticalAngle.toFixed(0)}°)`;
+    this.renderSpectrumChart();
+    if (chosen) this.showToast(`已切换至 #${chosen.index} (${chosen.opticalAngle.toFixed(0)}°) 单角度光谱，可检查异常点`);
+  }
+
+  async exportMontagePng() {
+    if (!this.previewCharts || this.previewCharts.length === 0) return;
+    const enabled = (this.extractedList || []).filter(e => e.win.enabled);
+    const urls = this.previewCharts.map(c => c.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#ffffff' }));
+    const imgs = await Promise.all(urls.map(src => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    })));
+    if (imgs.length === 0) return;
+
+    const cols = imgs.length === 1 ? 1 : (imgs.length <= 4 ? 2 : 3);
+    const rows = Math.ceil(imgs.length / cols);
+    const cellW = Math.max(...imgs.map(i => i.width));
+    const cellH = Math.max(...imgs.map(i => i.height));
+    const headerH = 64;
+    const pad = 24;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cols * cellW + (cols + 1) * pad;
+    canvas.height = rows * (cellH + headerH) + (rows + 1) * pad;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    imgs.forEach((img, idx) => {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const x = pad + c * (cellW + pad);
+      const y = pad + r * (cellH + headerH + pad);
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, cellW, cellH + headerH);
+
+      const meta = this.viewMode === 'grid' && enabled[idx]
+        ? `${enabled[idx].win.name}  |  θmax: ${enabled[idx].result.stats.thetaMax !== null ? enabled[idx].result.stats.thetaMax.toFixed(1) + '°' : '--'}  |  R²: ${enabled[idx].result.stats.rSquaredPercent !== null ? enabled[idx].result.stats.rSquaredPercent.toFixed(1) + '%' : '--'}`
+        : `${this.matrix?.fileName || 'Raman Polarized Preview'} (#${idx + 1})`;
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 26px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.fillText(meta, x + 20, y + 42);
+      ctx.drawImage(img, x + (cellW - img.width) / 2, y + headerH);
+    });
+
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `raman_multipeak_montage_${Date.now()}.png`;
+    a.click();
+    this.showToast(`已导出 ${imgs.length} 联高清拼图 PNG`);
+  }
+
+  exportMultiExcel() {
+    if (!this.matrix || !this.extractedList || this.extractedList.length === 0) return;
+    if (typeof XlsxExporter === 'undefined' || !XlsxExporter.exportRamanMultiPeak) {
+      alert('Excel 导出模块未加载');
+      return;
+    }
+    const ok = XlsxExporter.exportRamanMultiPeak({
+      matrix: this.matrix,
+      extractedList: this.extractedList,
+      polarCfg: this.getPolarConfig(),
+      rayleighCfg: this.getRayleighConfig(),
+      stokesOnly: Boolean(document.getElementById('ramanChkStokesOnly')?.checked)
+    });
+    if (ok) {
+      this.showToast('已导出多峰偏振分析 Excel (.xlsx)');
+    } else {
+      alert('请至少启用一个峰位窗口后再导出 Excel');
+    }
+  }
+
+  exportMultiCsv() {
+    if (!this.extractedList || this.extractedList.length === 0) return;
+    const enabled = this.extractedList.filter(e => e.win.enabled);
+    if (enabled.length === 0) return;
+
+    const headers = ['Index', 'Mech_Angle_deg', 'Optical_Angle_deg', ...enabled.map(e => `"${e.win.name.replace(/"/g, '""')}"`)];
+    const rowCount = enabled[0].result.rawSeries.length;
+    const lines = [headers.join(',')];
+
+    for (let i = 0; i < rowCount; i++) {
+      const base = enabled[0].result.rawSeries[i];
+      const vals = enabled.map(e => e.result.rawSeries[i].y.toFixed(4));
+      lines.push([base.index, base.mechAngle, base.opticalAngle, ...vals].join(','));
+    }
+
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `raman_multipeak_polar_${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  window.ramanStudio = new RamanStudioApp();
+});

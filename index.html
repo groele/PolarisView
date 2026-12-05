@@ -6,6 +6,7 @@
   <title>PolarisView | 偏振数据分析</title>
   <meta name="description" content="透明、可复现的光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/raman-integrated.css">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 </head>
 <body data-theme="light">
@@ -53,6 +54,10 @@
           <h1 class="brand-title">1/2波片旋转测量偏振分析工作台</h1>
           <div class="brand-subtitle">Half-Wave Plate Polarization · Transparent & Reproducible Analysis</div>
         </div>
+        <div class="segmented-control workspace-mode-switcher" role="group" aria-label="工作台模式">
+          <button id="btnWorkspaceSingle" class="segmented-btn active" aria-pressed="true" type="button">单通道偏振</button>
+          <button id="btnWorkspaceRaman" class="segmented-btn" aria-pressed="false" type="button">Raman 多峰矩阵</button>
+        </div>
       </div>
       <div class="header-actions">
         <button id="btnGenerateReport" class="btn btn-primary btn-sm" title="生成带质量状态与处理记录的实验报告" disabled><svg class="ui-icon"><use href="#i-report"/></svg>实验报告</button>
@@ -68,7 +73,7 @@
     <main class="app-body">
       <!-- 左侧控制面板 (流线化 3 大步骤) -->
       <aside class="sidebar">
-        <nav class="sidebar-tab-nav" role="tablist" aria-label="分析步骤">
+        <nav id="singleSidebarTabNav" class="sidebar-tab-nav" role="tablist" aria-label="分析步骤">
           <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabDataBaseline" data-tab="tabDataBaseline">1. 数据与预处理</button>
           <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFitVisual" data-tab="tabFitVisual">2. 图形与理论拟合</button>
           <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabStatsDetails" data-tab="tabStatsDetails">3. 指标、溯源与报表</button>
@@ -696,6 +701,103 @@
               </div>
             </div>
           </div>
+
+          <!-- Raman 多峰矩阵侧边栏 -->
+          <div id="ramanSidebarPane" style="display:none;flex-direction:column;gap:0.6rem;">
+            <div class="panel-section">
+              <div class="section-header">
+                <span class="section-title"><svg class="section-icon"><use href="#i-import"/></svg>Raman 光谱矩阵数据源</span>
+                <button id="ramanBtnLoadDemo" class="btn btn-secondary btn-sm" type="button" title="载入 3 峰偏振拉曼演示数据">载入演示</button>
+              </div>
+              <div id="ramanDropZone" class="drop-zone" role="button" tabindex="0" style="padding:0.7rem 0.5rem;font-size:0.75rem;">
+                <svg class="drop-zone-icon"><use href="#i-import"/></svg>
+                <span>点击或拖入 .xlsx / .txt / .csv 光谱文件</span>
+                <input id="ramanFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" style="display:none;">
+              </div>
+              <div style="display:flex;gap:0.4rem;margin-top:0.45rem;">
+                <button id="ramanBtnPaste" class="btn btn-secondary btn-sm" type="button" style="flex:1;">粘贴矩阵</button>
+                <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled>导出 Excel</button>
+                <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
+              </div>
+              <div id="ramanDatasetStatus" style="margin-top:0.4rem;font-size:0.7rem;color:var(--text-muted);">未加载光谱矩阵</div>
+
+              <div class="form-group" id="ramanSheetField" style="display:none;margin-top:0.45rem;">
+                <label class="form-label" for="ramanSheetSelect">Excel 工作表</label>
+                <select id="ramanSheetSelect" class="select-input"></select>
+              </div>
+
+              <details class="raman-collapsible" style="margin-top:0.5rem;">
+                <summary class="raman-collapsible-summary">
+                  <span>采集与过滤参数</span>
+                  <span id="ramanParamSummaryBadge" class="badge badge-secondary">HWP 2× · 5° · || · Stokes</span>
+                </summary>
+                <div style="padding-top:0.45rem;">
+                  <div class="form-group">
+                    <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.75rem;cursor:pointer;">
+                      <input type="checkbox" id="ramanChkStokesOnly" checked>
+                      <span>仅显示 Stokes 区 (&gt; 20 cm⁻¹)</span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.75rem;cursor:pointer;margin-top:0.25rem;">
+                      <input type="checkbox" id="ramanChkRayleigh" checked>
+                      <span>屏蔽瑞利线饱和区 (cm⁻¹)</span>
+                    </label>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-top:0.25rem;">
+                      <input type="number" id="ramanInputRayleighMin" class="input-text" value="-50" step="5" title="屏蔽下限">
+                      <input type="number" id="ramanInputRayleighMax" class="input-text" value="50" step="5" title="屏蔽上限">
+                    </div>
+                  </div>
+
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-top:0.4rem;">
+                    <div class="form-group">
+                      <label class="form-label" for="ramanSelectOpticalFactor">偏振旋转方式</label>
+                      <select id="ramanSelectOpticalFactor" class="select-input">
+                        <option value="2" selected>半波片 HWP (2×)</option>
+                        <option value="1">检偏器 (1×)</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="ramanSelectPolarConfig">偏振构型</label>
+                      <select id="ramanSelectPolarConfig" class="select-input">
+                        <option value="||" selected>平行 ||</option>
+                        <option value="⊥">垂直 ⊥</option>
+                        <option value="">无标注</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.35rem;">
+                    <div class="form-group">
+                      <label class="form-label" for="ramanInputStartAngle">起始角 (°)</label>
+                      <input type="number" id="ramanInputStartAngle" class="input-text" value="0" step="1">
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="ramanInputStepAngle">步进 (°)</label>
+                      <input type="number" id="ramanInputStepAngle" class="input-text" value="5" step="0.5" min="0.1">
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="ramanInputAngleOffset" title="旋转全部极化图与拟合主轴的零位角度补偿">零位偏置 (°)</label>
+                      <input type="number" id="ramanInputAngleOffset" class="input-text" value="0" step="1">
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div class="panel-section">
+              <div class="section-header">
+                <span class="section-title"><svg class="section-icon"><use href="#i-slice"/></svg>多峰位与缝宽窗口</span>
+                <div style="display:flex;gap:0.3rem;">
+                  <button id="ramanBtnAutoPeaks" class="btn btn-secondary btn-xs" type="button" disabled>自动寻峰</button>
+                  <button id="ramanBtnAddWindow" class="btn btn-primary btn-xs" type="button" disabled>+ 添加</button>
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.71rem;color:var(--text-muted);margin-bottom:0.45rem;cursor:pointer;" title="开启后，导入新文件时保留当前已设定的峰位与缝宽，便于批量对比不同测试点">
+                <input type="checkbox" id="ramanChkKeepWindows">
+                <span>切换/导入新文件时保留当前峰位窗口</span>
+              </label>
+              <div id="ramanWindowList" class="raman-sidebar-list"></div>
+            </div>
+          </div>
         </div>
       </aside>
 
@@ -755,7 +857,7 @@
         </div>
 
         <!-- 顶部视图分段胶囊控制器 -->
-        <div class="toolbar">
+        <div id="singleMainToolbar" class="toolbar">
           <div class="segmented-control" role="group" aria-label="图表视图">
             <button class="segmented-btn active" aria-pressed="true" data-view="polar"><svg class="segmented-icon"><use href="#i-polar"/></svg>1. 极坐标主图</button>
             <button class="segmented-btn" aria-pressed="false" data-view="cartesian"><svg class="segmented-icon"><use href="#i-fit"/></svg>2. 直角展开</button>
@@ -1050,8 +1152,163 @@
             </div>
           </div>
         </div>
+
+        <!-- Raman 多峰矩阵主舞台 (与单通道共享顶部 KPI 横幅) -->
+        <div id="ramanMainStage" class="raman-main-stage" style="display:none;">
+          <div class="chart-card raman-spectrum-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.45rem;">
+              <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                <strong style="font-size:0.8rem;">Raman 光谱总览与峰位窗口选区</strong>
+                <select id="ramanSelectSpectrumDisplay" class="select-input" style="width:auto;padding:0.2rem 0.4rem;font-size:0.72rem;">
+                  <option value="mean" selected>全部角度平均谱</option>
+                  <option value="modulation">偏振调制幅度谱 (Max - Min)</option>
+                  <option value="minmax">平均谱 + 极值包络</option>
+                  <option value="single">单角度光谱浏览</option>
+                </select>
+                <span id="ramanSingleAngleCtrl" style="display:none;align-items:center;gap:0.35rem;font-size:0.72rem;">
+                  <input type="range" id="ramanRangeSingleSpec" min="0" max="72" value="0" style="width:100px;">
+                  <span id="ramanLblSingleAngle">0°</span>
+                </span>
+              </div>
+              <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:0.25rem;font-size:0.72rem;cursor:pointer;" title="点击光谱附近时自动吸附到局部最高峰顶">
+                  <input type="checkbox" id="ramanChkSnapPeak" checked>
+                  <span>自动吸附峰顶</span>
+                </label>
+                <select id="ramanSelectClickAction" class="select-input" style="width:auto;padding:0.2rem 0.4rem;font-size:0.72rem;">
+                  <option value="move" selected>点击: 移动当前窗口</option>
+                  <option value="create">点击: 新建峰位窗口</option>
+                </select>
+                <button id="ramanBtnBrush" class="btn btn-secondary btn-xs" type="button" disabled>拖拽框选缝宽</button>
+                <button id="ramanBtnResetZoom" class="btn btn-secondary btn-xs" type="button" disabled title="重置光谱缩放范围">重置缩放</button>
+                <span id="ramanSpectrumHint" class="badge badge-secondary">请导入、粘贴或载入演示光谱</span>
+              </div>
+            </div>
+
+            <div id="ramanQuickBar" class="raman-quick-bar" style="display:none;">
+              <div class="raman-quick-item">
+                <span id="ramanQuickDot" class="raman-color-dot"></span>
+                <span id="ramanQuickName">当前窗口</span>
+              </div>
+              <div class="raman-quick-ctrl">
+                <label>中心峰位 ω₀</label>
+                <button id="ramanBtnCenterMinus" class="btn btn-secondary btn-xs" type="button">-1</button>
+                <input type="range" id="ramanRangeQuickCenter" min="50" max="600" step="0.5" value="151.4">
+                <button id="ramanBtnCenterPlus" class="btn btn-secondary btn-xs" type="button">+1</button>
+                <span id="ramanLblQuickCenter" class="raman-mono">151.4 cm⁻¹</span>
+              </div>
+              <div class="raman-quick-ctrl">
+                <label>半缝宽 ±Δω</label>
+                <button id="ramanBtnHwMinus" class="btn btn-secondary btn-xs" type="button">-0.5</button>
+                <input type="range" id="ramanRangeQuickHw" min="0.5" max="30" step="0.5" value="5">
+                <button id="ramanBtnHwPlus" class="btn btn-secondary btn-xs" type="button">+0.5</button>
+                <span id="ramanLblQuickHw" class="raman-mono">±5.0 cm⁻¹</span>
+                <button id="ramanBtnSyncHwAll" class="btn btn-secondary btn-xs" type="button" title="将当前半缝宽一键同步到全部峰位窗口">同步全部</button>
+              </div>
+            </div>
+
+            <div id="ramanSpectrumChart" class="raman-spectrum-canvas"></div>
+          </div>
+
+          <div class="chart-card raman-preview-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.45rem;">
+              <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                <strong style="font-size:0.8rem;">多窗口偏振拟合与预览</strong>
+                <div class="segmented-control" role="group" aria-label="布局模式">
+                  <button id="ramanPillGrid" class="segmented-btn active" type="button" data-view-mode="grid">一峰一图</button>
+                  <button id="ramanPillOverlay" class="segmented-btn" type="button" data-view-mode="overlay">多峰叠加</button>
+                </div>
+                <div class="segmented-control" role="group" aria-label="图形类型">
+                  <button id="ramanPillPolar" class="segmented-btn active" type="button" data-plot-type="polar">极化图</button>
+                  <button id="ramanPillLine" class="segmented-btn" type="button" data-plot-type="line">线图</button>
+                  <button id="ramanPillBoth" class="segmented-btn" type="button" data-plot-type="both">双联</button>
+                </div>
+                <select id="ramanSelectGroup" class="select-input" style="width:auto;padding:0.2rem 0.4rem;font-size:0.72rem;" title="选择用于绘图、拟合与导出的偏振周期组别">
+                  <option value="mean" selected>数据组别: 全部周期均值</option>
+                  <option value="all">全部组叠加对比</option>
+                  <option value="1">第 1 组 (0°~360°)</option>
+                  <option value="2">第 2 组 (360°~720°)</option>
+                </select>
+                <select id="ramanSelectCycleMode" class="select-input" style="width:auto;padding:0.2rem 0.4rem;font-size:0.72rem;">
+                  <option value="overlay_cycles" selected>周期叠加 (0~360°)</option>
+                  <option value="full_range">全角度展开 (0~720°)</option>
+                  <option value="index">采集序号 (Index)</option>
+                </select>
+              </div>
+              <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;font-size:0.74rem;">
+                <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+                  <input type="checkbox" id="ramanChkNormalize">
+                  <span>归一化 [0, 1]</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+                  <input type="checkbox" id="ramanChkShowFit" checked>
+                  <span>谐波拟合曲线</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer;">
+                  <input type="checkbox" id="ramanChkShowThetaMax" checked>
+                  <span>标示 θmax 方向线</span>
+                </label>
+                <button id="ramanBtnExportMontage" class="btn btn-secondary btn-xs" type="button" disabled title="将所有启用峰位的极化图/线图合成为一张高清多联拼图 PNG">导出拼图 PNG</button>
+                <button id="ramanBtnExportExcel" class="btn btn-primary btn-xs" type="button" disabled title="导出包含拟合汇总、极坐标均值/拟合曲线、全角度数据与采集参数的 Excel 工作簿">导出 Excel (.xlsx)</button>
+              </div>
+            </div>
+
+            <div id="ramanPreviewContainer" class="raman-preview-grid single-overlay">
+              <div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;">
+                <svg class="empty-state-icon"><use href="#i-import"/></svg>
+                <strong>导入、粘贴或载入演示 Raman 光谱矩阵</strong>
+                <span>支持多窗口独立设置峰位与缝宽，实时渲染极化图、线图与拟合极大值角度 θmax。</span>
+                <div style="display:flex;gap:0.5rem;margin-top:0.4rem;">
+                  <button id="ramanBtnEmptyImport" class="btn btn-primary btn-sm" type="button">选择文件 (.xlsx/.txt/.csv)</button>
+                  <button id="ramanBtnEmptyPaste" class="btn btn-secondary btn-sm" type="button">粘贴数据</button>
+                  <button id="ramanBtnEmptyDemo" class="btn btn-secondary btn-sm" type="button">载入 3 峰演示数据</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="ramanSummarySection" class="raman-fit-table-wrap" style="display:none;">
+              <table class="raman-fit-table">
+                <thead>
+                  <tr>
+                    <th>峰位窗口</th>
+                    <th>提取区间 (cm⁻¹)</th>
+                    <th>极大值角 θmax</th>
+                    <th>极小值角 θmin</th>
+                    <th>消光比 ER</th>
+                    <th>调制度 DoLP</th>
+                    <th>拟合优度 R²</th>
+                    <th>周期一致性 r</th>
+                    <th>RMSE</th>
+                    <th>主导对称性</th>
+                    <th>精处理</th>
+                  </tr>
+                </thead>
+                <tbody id="ramanSummaryBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
+  </div>
+
+  <!-- Raman 轻量提示条 -->
+  <div id="ramanToast" class="raman-toast" role="status" aria-live="polite" style="display:none;"></div>
+
+  <!-- Raman 粘贴数据弹窗 -->
+  <div id="ramanPasteModal" class="raman-modal-backdrop" style="display:none;">
+    <div class="raman-modal-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:0.88rem;">粘贴 Raman 光谱矩阵数据</strong>
+        <button id="ramanBtnClosePaste" class="btn btn-secondary btn-xs" type="button">×</button>
+      </div>
+      <p style="font-size:0.74rem;color:var(--text-muted);margin:0;">支持直接从 Excel、Origin 或 TXT 文本复制粘贴（第 1 列为拉曼位移，第 2 列起为光谱强度）。</p>
+      <textarea id="ramanPasteTextarea" class="raman-paste-area" placeholder="-681.52&#9;464&#9;466&#9;467..."></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button id="ramanBtnCancelPaste" class="btn btn-secondary btn-sm" type="button">取消</button>
+        <button id="ramanBtnConfirmPaste" class="btn btn-primary btn-sm" type="button">解析并预览</button>
+      </div>
+    </div>
   </div>
 
   <!-- 引入模块化脚本体系 -->
@@ -1069,6 +1326,9 @@
   <script src="js/ui/table-grid.js"></script>
   <script src="js/ui/report-engine.js"></script>
   <script src="js/extension/extension-bridge.js"></script>
+  <script src="js/raman/xlsx-reader.js"></script>
+  <script src="js/raman/raman-engine.js"></script>
+  <script src="js/raman/raman-app.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
