@@ -88,4 +88,4 @@ Pol.txt                        Optional measured example
 
 ## Version
 
-Current extension version: **v3.2.0** (adds the integrated **Raman Multi-Peak Matrix** polarization preview & export studio).
+Current extension version: **v3.2.1** (adds the integrated **Raman Multi-Peak Matrix** polarization preview & export studio).

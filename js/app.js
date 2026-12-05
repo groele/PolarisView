@@ -9,7 +9,6 @@ class PolarizationApp {
     this.store = new StateStore();
     this.chartManager = null;
     this.overlayManager = null;
-    this.tableGrid = null;
     this.parsedState = null;
     this.currentRawPoints = [];
     this.isSyncing = false;
@@ -44,33 +43,7 @@ class PolarizationApp {
       this.overlayManager.onImageLoaded = (name, w, h, dataUrl) => this.updateOverlayImageStatus(name, w, h, dataUrl);
       this.overlayManager.onHudFeedback = (msg) => this.showOverlayLiveHud(msg);
 
-      // 2. 初始化表格式交互编辑组件
-      this.tableGrid = new TableGrid('tableInputContainer', {
-        angleMultiplier: 10,
-        onChange: (updatedPoints, diagnostics = null) => {
-          if (!this.isSyncing) {
-            this.currentRawPoints = Array.isArray(updatedPoints) ? [...updatedPoints] : [];
-            this.parserDiagnostics = diagnostics || {
-              totalLines: this.currentRawPoints.length,
-              acceptedLines: this.currentRawPoints.length,
-              rejectedLines: 0,
-              skippedLines: 0,
-              rejected: []
-            };
-            const rawDataInput = document.getElementById('rawDataInput');
-            if (rawDataInput) {
-              this.isSyncing = true;
-              rawDataInput.value = DataParser.stringifyData(this.currentRawPoints);
-              this.isSyncing = false;
-            }
-            this.sourceMetadata = { ...this.sourceMetadata, sourceType: 'table_edit', fileName: this.sourceMetadata.fileName || 'table-input' };
-            this.refreshFingerprint(DataParser.stringifyData(this.currentRawPoints));
-            this.processAndRender();
-          }
-        }
-      });
-
-      // 3. 绑定界面交互与算法参数事件
+      // 2. 绑定界面交互与算法参数事件
       this.bindEvents();
       this.updateBaselineControls(document.getElementById('baselineAlgo')?.value || 'none');
 
@@ -143,33 +116,12 @@ class PolarizationApp {
       });
     }
 
-    // 输入模式切换 (表格 vs 纯文本)
-    const btnModeTable = document.getElementById('btnModeTable');
-    const btnModeText = document.getElementById('btnModeText');
-    const tableContainer = document.getElementById('tableInputContainer');
-    const textContainer = document.getElementById('textInputContainer');
-
-    if (btnModeTable && btnModeText) {
-      btnModeTable.addEventListener('click', () => {
-        btnModeTable.classList.add('active');
-        btnModeText.classList.remove('active');
-        tableContainer.style.display = 'flex';
-        textContainer.style.display = 'none';
-      });
-
-      btnModeText.addEventListener('click', () => {
-        btnModeText.classList.add('active');
-        btnModeTable.classList.remove('active');
-        tableContainer.style.display = 'none';
-        textContainer.style.display = 'block';
-      });
-    }
-
-    // 纯文本输入双向同步
+    // 纯文本输入同步（若粘贴多列光谱矩阵则自动转入 Raman 模式）
     const rawDataInput = document.getElementById('rawDataInput');
     if (rawDataInput) {
       rawDataInput.addEventListener('input', () => {
         if (!this.isSyncing) {
+          if (this.tryRouteMatrixText(rawDataInput.value, '粘贴光谱矩阵')) return;
           const mult = parseFloat(document.getElementById('angleMultiplier').value);
           this.ingestText(rawDataInput.value, mult, { sourceType: 'text', fileName: 'pasted-text', encoding: 'text' });
         }
@@ -182,9 +134,37 @@ class PolarizationApp {
       angleMultiplier.addEventListener('input', (e) => {
         const mult = parseFloat(e.target.value);
         const validMult = Number.isFinite(mult) && mult > 0 ? mult : NaN;
-        this.tableGrid.setAngleMultiplier(validMult);
         this.currentRawPoints.forEach(p => { p.angle = p.rawX * validMult; });
         this.processAndRender();
+      });
+    }
+
+    // 快捷粘贴与清空按钮
+    document.getElementById('btnSinglePasteText')?.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text || !text.trim()) return;
+        if (this.tryRouteMatrixText(text, '剪贴板矩阵')) return;
+        if (rawDataInput) rawDataInput.value = text;
+        const mult = parseFloat(document.getElementById('angleMultiplier').value);
+        this.ingestText(text, mult, { sourceType: 'clipboard', fileName: 'pasted-text', encoding: 'text' });
+      } catch (_) {
+        rawDataInput?.focus();
+      }
+    });
+    document.getElementById('btnSingleClearText')?.addEventListener('click', () => {
+      this.initializeEmptyDataset();
+    });
+
+    // 主舞台空白区直接拖入数据文件（非图像文件）
+    const emptyStage = document.getElementById('emptyWorkspaceState');
+    if (emptyStage) {
+      emptyStage.addEventListener('dragover', (e) => { e.preventDefault(); });
+      emptyStage.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (!file || (file.type && file.type.startsWith('image/'))) return;
+        e.preventDefault();
+        this.readFile(file);
       });
     }
 
@@ -1760,7 +1740,6 @@ class PolarizationApp {
     if (angleMultiplier) angleMultiplier.value = preset.multiplier;
     if (rawDataInput) rawDataInput.value = preset.data;
 
-    this.tableGrid.setAngleMultiplier(preset.multiplier);
     this.store.setState({ currentDatasetName: preset.name });
     this.currentPresetKey = presetKey;
 
@@ -1782,7 +1761,6 @@ class PolarizationApp {
     this.parserDiagnostics = { totalLines: 0, acceptedLines: 0, rejectedLines: 0, skippedLines: 0, rejected: [] };
     this.sourceMetadata = { sourceType: 'empty', fileName: '', sizeBytes: 0, lastModified: '', encoding: '', sha256: '' };
     this.analysisId = '';
-    this.tableGrid.setData([]);
     this.store.setState({ currentDatasetName: '未导入数据' });
     this.store.saveLatestMetrics(null, null);
     ExtensionBridge.notifyStateUpdate(null, null);
@@ -1809,11 +1787,21 @@ class PolarizationApp {
       encoding: source.encoding || 'text',
       sha256: ''
     };
-    this.isSyncing = true;
-    this.tableGrid.setData(this.currentRawPoints);
-    this.isSyncing = false;
     this.refreshFingerprint(text || '');
     this.processAndRender();
+  }
+
+  tryRouteMatrixText(text, sourceName = '多列光谱矩阵') {
+    if (!text || typeof XlsxReader === 'undefined' || !window.ramanStudio) return false;
+    const rows = XlsxReader.parseDelimitedText(text);
+    const matrixLines = rows.filter(r => r.filter(v => typeof v === 'number' && Number.isFinite(v)).length >= 4);
+    if (matrixLines.length >= 10) {
+      window.ramanStudio.setWorkspaceMode('raman');
+      window.ramanStudio.loadPastedText(text, sourceName);
+      window.ramanStudio.showToast('检测到多列光谱矩阵，已自动切换至 Raman 多峰矩阵模式');
+      return true;
+    }
+    return false;
   }
 
   async refreshFingerprint(text) {
@@ -1837,8 +1825,45 @@ class PolarizationApp {
     }
   }
 
-  readFile(file) {
+  async readFile(file) {
     if (!file) return;
+    const lowerName = (file.name || '').toLowerCase();
+    if (lowerName.endsWith('.xlsx') && typeof XlsxReader !== 'undefined') {
+      try {
+        const ab = await file.arrayBuffer();
+        const book = await XlsxReader.parseXlsxBuffer(ab);
+        const rows = book.sheets[book.sheetNames[0]] || [];
+        const maxCols = rows.reduce((mx, r) => Math.max(mx, r.filter(v => v !== null && v !== undefined && String(v).trim() !== '').length), 0);
+        if (maxCols >= 3 || rows.length > 250) {
+          if (window.ramanStudio) {
+            window.ramanStudio.setWorkspaceMode('raman');
+            await window.ramanStudio.loadFile(file);
+            window.ramanStudio.showToast('检测到光谱矩阵，已自动切换至 Raman 多峰矩阵模式');
+          }
+          return;
+        }
+        const content = rows
+          .map(r => r.filter(v => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 2))
+          .filter(r => r.length >= 1 && Number.isFinite(Number(r[0])))
+          .map(r => r.join('\t'))
+          .join('\n');
+        const rawDataInput = document.getElementById('rawDataInput');
+        if (rawDataInput) rawDataInput.value = content;
+        const mult = parseFloat(document.getElementById('angleMultiplier').value);
+        this.store.setState({ currentDatasetName: file.name || '本地 Excel' });
+        this.ingestText(content, mult, {
+          sourceType: 'file',
+          fileName: file.name || 'local-file.xlsx',
+          sizeBytes: file.size,
+          lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : '',
+          encoding: 'XLSX'
+        });
+      } catch (err) {
+        alert(`Excel 读取失败: ${err.message || err}`);
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (e) => {
       const buffer = e.target.result;
@@ -1856,6 +1881,10 @@ class PolarizationApp {
           content = new TextDecoder().decode(buffer);
           encoding = 'UTF-8 replacement mode';
         }
+      }
+
+      if (this.tryRouteMatrixText(content, file.name || 'local-matrix')) {
+        return;
       }
 
       const rawDataInput = document.getElementById('rawDataInput');
@@ -2019,14 +2048,6 @@ class PolarizationApp {
       const fitResult = MalusFitter.fitMalusLaw(pointsForFit);
       const stats = DataParser.computeStatistics(activeGroups);
       const excludedGroups = groups.filter(g => this.analysisGroupVisibility[g.id] === false);
-
-      // 3. 更新表格与异常点标记。离群点只来自当前可见且参与分析的数据组。
-      this.tableGrid.setData(
-        this.currentRawPoints,
-        baselineResult.baseline,
-        baselineResult.subtracted,
-        fitResult ? fitResult.outliers.map(o => o.sourceIndex).filter(Number.isFinite) : null
-      );
       const inputAudit = DataQuality.auditInput(this.currentRawPoints, multiplier);
       inputAudit.parserDiagnostics = this.parserDiagnostics;
       if (this.parserDiagnostics.rejectedLines > 0) {
@@ -2187,7 +2208,7 @@ class PolarizationApp {
     try {
       return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.1.6';
     } catch (e) {
-      return '3.2.0';
+      return '3.2.1';
     }
   }
 
@@ -2408,7 +2429,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const angleMultiplier = document.getElementById('angleMultiplier');
         if (rawDataInput) rawDataInput.value = payload.data || '';
         if (angleMultiplier && payload.multiplier) angleMultiplier.value = payload.multiplier;
-        window.app.tableGrid?.setAngleMultiplier(payload.multiplier || 2);
         window.app.store?.setState({ currentDatasetName: payload.name || 'Raman 峰提取数据' });
         window.app.ingestText(payload.data || '', payload.multiplier || 2, {
           sourceType: 'raman_studio',

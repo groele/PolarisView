@@ -154,6 +154,31 @@ class RamanStudioApp {
       if (btn) btn.style.display = isRaman ? 'none' : '';
     }
 
+    // Sync KPI ribbon labels semantically with active mode
+    const labelMap = isRaman
+      ? {
+          kpiLabelDolp: '调制度 DoLP',
+          kpiLabelEr: '消光比 (ER)',
+          kpiLabelTheta: '极大值角 θmax',
+          kpiLabelR2: '拟合优度 R²',
+          kpiLabelBg: '当前选中峰位',
+          kpiLabelMod: '极小值角 θmin',
+          kpiLabelRmse: '周期一致性 r'
+        }
+      : {
+          kpiLabelDolp: '调制度代理',
+          kpiLabelEr: '消光比 (ER)',
+          kpiLabelTheta: '快轴偏角 θ₀',
+          kpiLabelR2: '拟合优度 R²',
+          kpiLabelBg: '底噪 I_bg (占比)',
+          kpiLabelMod: '调制度 Depth',
+          kpiLabelRmse: '均方根 RMSE'
+        };
+    for (const [id, text] of Object.entries(labelMap)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+
     if (isRaman) {
       this.ensureSpectrumChart();
       this.updateSharedKpiRibbon();
@@ -895,7 +920,9 @@ class RamanStudioApp {
     setVal('ribbonR2', s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '—');
     setVal('ribbonBg', active ? active.name : '—');
     setVal('ribbonModulation', s.thetaMin !== null ? `θmin ${s.thetaMin.toFixed(1)}°` : '—');
-    setVal('ribbonRmse', s.rmse !== null ? `${s.rmse.toFixed(2)}` : '—');
+    setVal('ribbonRmse', s.cycleCoherence !== null && s.cycleCoherence !== undefined
+      ? s.cycleCoherence.toFixed(3)
+      : (s.rmse !== null ? `${s.rmse.toFixed(2)}` : '—'));
   }
 
   updateQuickBar() {
@@ -1060,7 +1087,7 @@ class RamanStudioApp {
     }
   }
 
-  sendToSingleChannel(winId) {
+  sendToSingleChannel(winId, targetView = 'polar') {
     const item = this.extractedList?.find(e => e.win.id === winId);
     if (!item || !window.app) return;
     const polarCfg = this.getPolarConfig();
@@ -1076,13 +1103,15 @@ class RamanStudioApp {
     const angleMultiplier = document.getElementById('angleMultiplier');
     if (rawDataInput) rawDataInput.value = text;
     if (angleMultiplier) angleMultiplier.value = effectiveMult;
-    window.app.tableGrid?.setAngleMultiplier(effectiveMult);
     window.app.store?.setState({ currentDatasetName: datasetName });
     window.app.ingestText(text, effectiveMult, {
       sourceType: 'raman_matrix',
       fileName: datasetName,
       encoding: 'UTF-8'
     });
+    if (targetView === 'overlay') {
+      document.querySelector('#singleMainToolbar [data-view="overlay"]')?.click();
+    }
   }
 
   renderSpectrumChart() {
@@ -1289,7 +1318,8 @@ class RamanStudioApp {
         </div>
         <div style="display:flex;gap:0.25rem;">
           <button class="btn btn-secondary btn-xs btn-card-copy" type="button" title="复制拟合曲线数据到剪贴板">复制</button>
-          <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 3× 高清 PNG">PNG</button>
+          <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 4× 高清 PNG">PNG</button>
+          <button class="btn btn-secondary btn-xs btn-card-overlay" type="button" title="将该峰极坐标直接送入样品显微照片叠加视图">叠图</button>
           <button class="btn btn-primary btn-xs btn-card-send" type="button">精处理</button>
         </div>
       </div>
@@ -1329,6 +1359,7 @@ class RamanStudioApp {
     });
 
     card.querySelector('.btn-card-copy').addEventListener('click', () => this.copyFitData(win.id));
+    card.querySelector('.btn-card-overlay').addEventListener('click', () => this.sendToSingleChannel(win.id, 'overlay'));
     card.querySelector('.btn-card-send').addEventListener('click', () => this.sendToSingleChannel(win.id));
 
     const box = card.querySelector('.raman-chart-box');
@@ -1675,11 +1706,13 @@ class RamanStudioApp {
         <td>
           <div style="display:flex;gap:0.25rem;">
             <button class="btn btn-secondary btn-xs tbl-copy" type="button">复制</button>
+            <button class="btn btn-secondary btn-xs tbl-overlay" type="button" title="直接送入样品显微照片叠加视图">叠图</button>
             <button class="btn btn-secondary btn-xs tbl-send" type="button">单通道</button>
           </div>
         </td>
       `;
       tr.querySelector('.tbl-copy').addEventListener('click', () => this.copyFitData(win.id));
+      tr.querySelector('.tbl-overlay').addEventListener('click', () => this.sendToSingleChannel(win.id, 'overlay'));
       tr.querySelector('.tbl-send').addEventListener('click', () => this.sendToSingleChannel(win.id));
       tbody.appendChild(tr);
     }

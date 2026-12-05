@@ -102,25 +102,23 @@
                 </select>
               </div>
 
-              <!-- 录入模式切换 -->
-              <div class="input-mode-switcher">
-                <button id="btnModeTable" class="input-mode-btn active"><svg class="control-icon"><use href="#i-table"/></svg>表格式交互编辑</button>
-                <button id="btnModeText" class="input-mode-btn"><svg class="control-icon"><use href="#i-import"/></svg>文本粘贴/拖拽上传</button>
-              </div>
-
-              <!-- 表格式输入区 -->
-              <div id="tableInputContainer" class="table-grid-container"></div>
-
-              <!-- 纯文本/拖拽上传区 -->
-              <div id="textInputContainer" style="display: none;">
+              <!-- 文件拖拽与纯文本录入区 -->
+              <div id="textInputContainer">
                 <div class="form-group">
-                  <textarea id="rawDataInput" class="textarea-input" placeholder="0&#9;7119&#10;1&#9;7191..."></textarea>
-                </div>
-                <div class="form-group">
-                  <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="选择或拖入 TXT CSV DAT 数据文件">
-                    <svg class="drop-zone-icon"><use href="#i-import"/></svg>点击或拖拽数据文件 (.txt, .csv, 支持GBK/UTF-8)
-                    <input type="file" id="fileInput" accept=".txt,.csv,.dat" style="display: none;">
+                  <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="选择或拖入 XLSX TXT CSV DAT 数据文件">
+                    <svg class="drop-zone-icon"><use href="#i-import"/></svg>点击或拖入数据文件 (.xlsx, .txt, .csv, .dat；多列光谱自动转入 Raman 模式)
+                    <input type="file" id="fileInput" accept=".xlsx,.txt,.csv,.tsv,.dat" style="display: none;">
                   </div>
+                </div>
+                <div class="form-group" style="margin-top:0.45rem;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.25rem;">
+                    <label class="form-label" for="rawDataInput" style="margin:0;">原始文本序列 (X, Y 两列)</label>
+                    <div style="display:flex;gap:0.3rem;">
+                      <button id="btnSinglePasteText" class="btn btn-secondary btn-xs" type="button" title="从剪贴板粘贴文本数据">粘贴</button>
+                      <button id="btnSingleClearText" class="btn btn-secondary btn-xs" type="button" title="清空当前数据">清空</button>
+                    </div>
+                  </div>
+                  <textarea id="rawDataInput" class="textarea-input" placeholder="0&#9;7119&#10;1&#9;7191..."></textarea>
                 </div>
               </div>
 
@@ -810,49 +808,49 @@
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-polar"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">调制度代理</span>
+              <span id="kpiLabelDolp" class="kpi-label">调制度代理</span>
               <span id="ribbonDolp" class="kpi-val kpi-highlight">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-grid"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">消光比 (ER)</span>
+              <span id="kpiLabelEr" class="kpi-label">消光比 (ER)</span>
               <span id="ribbonER" class="kpi-val kpi-highlight">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-angle"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">快轴偏角 θ₀</span>
+              <span id="kpiLabelTheta" class="kpi-label">快轴偏角 θ₀</span>
               <span id="ribbonTheta" class="kpi-val kpi-success">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-fit"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">拟合优度 R²</span>
+              <span id="kpiLabelR2" class="kpi-label">拟合优度 R²</span>
               <span id="ribbonR2" class="kpi-val kpi-highlight">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-wave"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">底噪 I_bg (占比)</span>
+              <span id="kpiLabelBg" class="kpi-label">底噪 I_bg (占比)</span>
               <span id="ribbonBg" class="kpi-val">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-modulation"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">调制度 Depth</span>
+              <span id="kpiLabelMod" class="kpi-label">调制度 Depth</span>
               <span id="ribbonModulation" class="kpi-val">—</span>
             </div>
           </div>
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-residual"/></svg>
             <div class="kpi-info">
-              <span class="kpi-label">均方根 RMSE</span>
+              <span id="kpiLabelRmse" class="kpi-label">均方根 RMSE</span>
               <span id="ribbonRmse" class="kpi-val">—</span>
             </div>
           </div>
@@ -1325,7 +1323,6 @@
   <script src="js/algorithms/malus-fitter.js"></script>
   <script src="js/ui/chart-manager.js"></script>
   <script src="js/ui/overlay-manager.js"></script>
-  <script src="js/ui/table-grid.js"></script>
   <script src="js/ui/report-engine.js"></script>
   <script src="js/extension/extension-bridge.js"></script>
   <script src="js/raman/xlsx-reader.js"></script>
