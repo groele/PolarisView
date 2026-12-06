@@ -74,19 +74,21 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, extractedList, polarCfg, rayleighCfg, stokesOnly } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled);
     if (!matrix || enabled.length === 0) return null;
+
+    const hasRef = enabled.some(e => Boolean(e.refResult));
 
     // Sheet 1: Fit Summary & Peak Parameters
     const summaryRows = [[
       'Peak_Name', 'Center_cm-1', 'HalfWidth_cm-1', 'Range_Low_cm-1', 'Range_High_cm-1',
       'Extraction_Method', 'Theta_Max_deg', 'Theta_Min_deg', 'Extinction_Ratio',
-      'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'RMSE', 'Symmetry',
+      'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'Depol_Ratio_rho', 'RMSE', 'Symmetry',
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
       'Fit_Max_Intensity', 'Fit_Min_Intensity'
     ]];
-    for (const { win, result } of enabled) {
+    for (const { win, result, depolRatio } of enabled) {
       const s = result.stats || {};
       const c = result.fit?.params?.coeffs || {};
       const erVal = s.extinctionRatio !== null && Number.isFinite(s.extinctionRatio)
@@ -106,6 +108,7 @@ class XlsxExporter {
         s.rSquaredPercent !== null ? Number(s.rSquaredPercent.toFixed(3)) : '',
         s.cycleCoherence !== null && s.cycleCoherence !== undefined ? s.cycleCoherence : '',
         s.decayRatioPercent !== null && s.decayRatioPercent !== undefined ? Number(s.decayRatioPercent.toFixed(2)) : '',
+        depolRatio !== null && depolRatio !== undefined ? Number(depolRatio.toFixed(4)) : '',
         s.rmse !== null ? Number(s.rmse.toFixed(4)) : '',
         s.symmetryLabel || '',
         Number.isFinite(c.A0) ? Number(c.A0.toFixed(4)) : '',
@@ -121,11 +124,14 @@ class XlsxExporter {
     // Sheet 2: 0~360° Polar Groups, Mean, SD & Exact Fitted Curves (OriginPro ready, closed 0..360 loop)
     const maxCycles = Math.max(...enabled.map(e => (e.result.cycles || []).length), 1);
     const meanHeader = ['Angle_deg'];
-    for (const { win } of enabled) {
+    for (const { win, refResult } of enabled) {
       for (let c = 1; c <= maxCycles; c++) {
         meanHeader.push(`${win.name}_Group${c}`);
       }
       meanHeader.push(`${win.name}_Mean`, `${win.name}_SD`, `${win.name}_Fitted`);
+      if (hasRef && refResult) {
+        meanHeader.push(`${win.name}_Ref_Mean`, `${win.name}_Ref_Fitted`);
+      }
     }
     const meanRows = [meanHeader];
     const baseAngles = (enabled[0].result.activePoints || enabled[0].result.meanCycle || []).map(p => p.angle);
@@ -148,19 +154,26 @@ class XlsxExporter {
     };
     const buildMeanRow = (ang, idx, isClosing360 = false) => {
       const row = [Number(ang.toFixed(2))];
-      for (const { result } of enabled) {
+      for (const { result, refResult } of enabled) {
         for (let c = 1; c <= maxCycles; c++) {
           const cyc = (result.cycles || []).find(x => x.cycleIndex === c);
           row.push(findCycleVal(cyc, ang, isClosing360));
         }
         const meanList = result.meanCycle || [];
         const pt = isClosing360 ? meanList[0] : meanList[idx];
-        const meanVal = isClosing360 && result.closingYNorm !== undefined && result.selectedGroup !== 'mean' && result.selectedGroup !== 'mean3' && result.selectedGroup !== 'all'
-          ? (meanList[0]?.yNorm)
-          : pt?.yNorm;
+        const meanVal = pt?.yNorm;
         row.push(Number.isFinite(meanVal) ? Number(meanVal.toFixed(4)) : '');
         row.push(pt && Number.isFinite(pt.sdNorm) ? Number(pt.sdNorm.toFixed(4)) : '');
         row.push(evalFitAt(result, ang));
+        if (hasRef && refResult) {
+          const rList = refResult.meanCycle || [];
+          const rTarget = ((ang % 360) + 360) % 360;
+          const rPt = isClosing360
+            ? rList[0]
+            : rList.find(p => Math.abs(p.angle - rTarget) < 1e-2);
+          row.push(rPt && Number.isFinite(rPt.yNorm) ? Number(rPt.yNorm.toFixed(4)) : '');
+          row.push(evalFitAt(refResult, ang));
+        }
       }
       return row;
     };
@@ -192,20 +205,25 @@ class XlsxExporter {
     const metaRows = [
       ['Field', 'Value'],
       ['Source_File', matrix.fileName || ''],
+      ['Reference_Config_File', refMatrix?.fileName || 'none'],
       ['Exported_UTC', new Date().toISOString()],
       ['Spectrum_Rows', matrix.rowCount],
       ['Spectrum_Count', matrix.spectrumCount],
       ['Shift_Range_cm-1', `${matrix.shiftMin.toFixed(2)} to ${matrix.shiftMax.toFixed(2)}`],
+      ['Wavenumber_Shift_Offset_cm-1', shiftOffset || 0],
+      ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts in ${despikeInfo?.affectedSpectra || 0} spectra)` : 'off'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Optical_Factor_k', polarCfg?.opticalFactor ?? 2],
       ['Polarization_Config', polarCfg?.polarConfig || 'unspecified'],
+      ['Rotation_Direction', (polarCfg?.rotationDir === -1) ? 'CW (-1)' : 'CCW (+1)'],
       ['Start_Mech_Angle_deg', polarCfg?.startAngle ?? 0],
       ['Step_Mech_Angle_deg', polarCfg?.stepAngle ?? 5],
       ['Angle_Zero_Offset_deg', polarCfg?.angleOffset ?? 0],
       ['Selected_Group', polarCfg?.selectedGroup || 'mean'],
       ['Normalized_Display', polarCfg?.normalize ? 'on' : 'off'],
-      ['Exported_Peak_Windows', enabled.length]
+      ['Exported_Peak_Windows', enabled.length],
+      ['WITec_Header_Meta_JSON', JSON.stringify(matrix.witecMeta || {})]
     ];
 
     return this.createWorkbook([

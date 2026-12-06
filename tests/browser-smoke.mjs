@@ -22,10 +22,14 @@ if (!chromePath) throw new Error('Chrome/Chromium executable not found.');
 
 const sample = await readFile('Pol.txt', 'utf8');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain' };
-const runner = `<!doctype html><meta charset="utf-8"><title>RUNNING</title><iframe id="app" src="/index.html"></iframe><pre id="result">RUNNING</pre><script>
+const runner = `<!doctype html><meta charset="utf-8"><title>RUNNING</title><iframe id="app" src="/index.html" style="width:1440px;height:900px;border:0"></iframe><pre id="result">RUNNING</pre><script>
 const frame=document.getElementById('app');
 frame.addEventListener('load',async()=>{
+  try {
   const w=frame.contentWindow,d=frame.contentDocument;
+  const errors=[];
+  w.addEventListener('error',e=>errors.push(e.message||'window error'));
+  w.addEventListener('unhandledrejection',e=>errors.push(String(e.reason||'rejection')));
   await new Promise(r=>setTimeout(r,300));
   const blank={values:['ribbonDolp','ribbonER','ribbonTheta','ribbonR2','ribbonBg','ribbonModulation','ribbonRmse'].map(id=>d.getElementById(id).textContent),disabled:d.getElementById('btnExportXlsx').disabled,emptyVisible:getComputedStyle(d.getElementById('emptyWorkspaceState')).display!=='none'};
   const input=d.getElementById('rawDataInput'); input.value=${JSON.stringify(sample)}; input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -35,7 +39,41 @@ frame.addEventListener('load',async()=>{
   await new Promise(r=>setTimeout(r,300));
   const overlayActive=getComputedStyle(d.getElementById('overlayChartCard')).display==='flex'&&w.app.activeView==='overlay'&&Boolean(w.app.overlayManager?.polarData);
   const analysed={groups:w.app.parsedState.groups.map(g=>g.points.length),reused:w.app.parsedState.qualityAudit.reusedSourcePoints,level:w.app.parsedState.qualityAudit.claimLevel,mode:w.app.parsedState.provenance.analysisMode,baseline:w.app.parsedState.provenance.baseline.algorithm,reportable:w.app.parsedState.isReportable,exportEnabled:!d.getElementById('btnExportXlsx').disabled,overlayActive};
-  document.getElementById('result').textContent=JSON.stringify({blank,analysed}); document.title='POLARISVIEW_TEST_DONE';
+
+  // Exercise integrated Raman Studio & v3.3 WITec features
+  w.ramanStudio.setWorkspaceMode('raman');
+  await new Promise(r=>setTimeout(r,200));
+  d.getElementById('ramanBtnLoadDemo').click();
+  await new Promise(r=>setTimeout(r,450));
+  const initialPeakCount=w.ramanStudio.extractedList.length;
+  const initialCardCount=d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length;
+  d.getElementById('ramanBtnCalibSi').click();
+  await new Promise(r=>setTimeout(r,250));
+  const shiftAfterCal=Number(d.getElementById('ramanInputShiftOffset').value);
+  d.getElementById('ramanChkDespike').checked=true;
+  d.getElementById('ramanChkDespike').dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,200));
+  d.getElementById('ramanSelectRotationDir').value='-1';
+  d.getElementById('ramanSelectRotationDir').dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,200));
+  w.ramanStudio.applyRefMatrix(w.eval('RamanEngine.createDemoMatrix()'));
+  await new Promise(r=>setTimeout(r,250));
+  const ramanCheck={
+    initialPeakCount,
+    initialCardCount,
+    shiftAfterCal,
+    hasRef:Boolean(w.ramanStudio.refMatrix),
+    depolValues:w.ramanStudio.extractedList.map(e=>e.depolRatio),
+    summaryRows:d.querySelectorAll('#ramanSummaryBody tr').length,
+    presetVal:d.getElementById('ramanSelectScanPreset').value,
+    errors
+  };
+
+  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck}); document.title='POLARISVIEW_TEST_DONE';
+  } catch (err) {
+    document.getElementById('result').textContent=JSON.stringify({fatal:String(err && err.stack || err)});
+    document.title='POLARISVIEW_TEST_DONE';
+  }
 });
 </script>`;
 
@@ -60,7 +98,7 @@ try {
     '--headless=new', '--disable-gpu', '--disable-software-rasterizer',
     '--disable-extensions', '--disable-gpu-shader-disk-cache',
     '--no-first-run', '--no-default-browser-check', '--dump-dom',
-    '--virtual-time-budget=4000', `http://127.0.0.1:${port}/__browser_test__.html`
+    '--virtual-time-budget=6000', `http://127.0.0.1:${port}/__browser_test__.html`
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   chrome.stdout.setEncoding('utf8'); chrome.stderr.setEncoding('utf8');
@@ -70,6 +108,7 @@ try {
   const match = stdout.match(/<pre id="result">([^<]+)<\/pre>/);
   assert.ok(match, `Browser test result not found. ${stderr}`);
   const result = JSON.parse(match[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+  assert.ok(!result.fatal, `Browser runner fatal error: ${result.fatal}`);
   assert.deepEqual(result.blank.values, Array(7).fill('—'));
   assert.equal(result.blank.disabled, true);
   assert.equal(result.blank.emptyVisible, true);
@@ -81,7 +120,15 @@ try {
   assert.equal(result.analysed.reportable, true);
   assert.equal(result.analysed.exportEnabled, true);
   assert.equal(result.analysed.overlayActive, true);
-  console.log('PASS browser: honest empty state, independent-cycle analysis, and sample overlay view');
+  assert.deepEqual(result.ramanCheck.errors, []);
+  assert.equal(result.ramanCheck.initialPeakCount, 3);
+  assert.equal(result.ramanCheck.initialCardCount, 3);
+  assert.ok(Math.abs(result.ramanCheck.shiftAfterCal - 0.7) < 0.5, `Unexpected Si shiftOffset: ${result.ramanCheck.shiftAfterCal}`);
+  assert.equal(result.ramanCheck.hasRef, true);
+  assert.equal(result.ramanCheck.summaryRows, 3);
+  assert.ok(result.ramanCheck.depolValues.every(v => Number.isFinite(v) && Math.abs(v - 1.0) < 0.05));
+  assert.equal(result.ramanCheck.presetVal, 'witec_73_360');
+  console.log('PASS browser: honest empty state, independent-cycle analysis, sample overlay view, and integrated Raman WITec workflow');
 } finally {
   server.close();
 }

@@ -235,14 +235,33 @@ class XlsxReader {
   }
 
   /**
-   * Parse CSV / TSV / TXT text into a 2D array of numbers/strings.
+   * Parse CSV / TSV / TXT text (including WITec ASCII [Header]/[Data] exports)
+   * into { rows, meta }.
    */
-  static parseDelimitedText(text) {
-    const lines = text.split(/\r?\n/).filter(line => {
+  static parseDelimitedTextWithMeta(text) {
+    const rawLines = text.split(/\r?\n/);
+    const meta = {};
+    let startLine = 0;
+
+    // Detect WITec ASCII [Data] section header
+    for (let i = 0; i < Math.min(rawLines.length, 120); i++) {
+      const t = rawLines[i].trim();
+      if (/^\[data\]$/i.test(t)) {
+        startLine = i + 1;
+        break;
+      }
+      const kv = t.match(/^([A-Za-z0-9 _\-\/]+)\s*[:=]\s*(.+)$/);
+      if (kv && !Number.isFinite(Number(kv[1].trim()))) {
+        meta[kv[1].trim()] = kv[2].trim();
+      }
+    }
+
+    const lines = rawLines.slice(startLine).filter(line => {
       const t = line.trim();
-      return t && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith('%');
+      return t && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith('%') && !/^\[.*\]$/.test(t);
     });
-    return lines.map(line => {
+
+    const rows = lines.map(line => {
       const trimmed = line.trim();
       const tokens = trimmed.includes('\t')
         ? trimmed.split(/\t+/)
@@ -253,12 +272,111 @@ class XlsxReader {
         return tok !== '' && Number.isFinite(num) ? num : tok;
       });
     });
+
+    return { rows, meta };
+  }
+
+  /**
+   * Parse CSV / TSV / TXT text into a 2D array of numbers/strings.
+   */
+  static parseDelimitedText(text) {
+    return this.parseDelimitedTextWithMeta(text).rows;
+  }
+
+  /**
+   * Merge multiple WITec exported text files:
+   * - Supports 2-file X-Axis + Y-Axis pairing
+   * - Supports N single-spectrum (2-column) files sorted naturally by filename
+   */
+  static mergeTextFiles(fileItems, groupName = 'WITec_Merged_Matrix') {
+    if (!Array.isArray(fileItems) || fileItems.length < 2) {
+      throw new Error('合并至少需要 2 个光谱文本文件');
+    }
+
+    const sorted = [...fileItems].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+    const parsedList = sorted.map(item => {
+      const { rows, meta } = this.parseDelimitedTextWithMeta(item.text);
+      const numericRows = rows.filter(r => r.some(v => typeof v === 'number' && Number.isFinite(v)));
+      const colCounts = numericRows.slice(0, 5).map(r => r.filter(v => typeof v === 'number' && Number.isFinite(v)).length);
+      const typicalCols = colCounts.length ? Math.max(...colCounts) : 0;
+      return { name: item.name, rows, numericRows, typicalCols, meta };
+    });
+
+    // Case A: 2-file X-Axis (1 col) + Y-Axis (M cols) pairing
+    if (parsedList.length === 2) {
+      const [a, b] = parsedList;
+      const xFile = a.typicalCols === 1 ? a : (b.typicalCols === 1 ? b : null);
+      const yFile = xFile === a ? b : (xFile === b ? a : null);
+      if (xFile && yFile && xFile.numericRows.length >= 3 && Math.abs(xFile.numericRows.length - yFile.numericRows.length) <= 2) {
+        const n = Math.min(xFile.numericRows.length, yFile.numericRows.length);
+        const combinedRows = [];
+        for (let i = 0; i < n; i++) {
+          const xVal = xFile.numericRows[i].find(v => typeof v === 'number' && Number.isFinite(v));
+          const yVals = yFile.numericRows[i].filter(v => typeof v === 'number' && Number.isFinite(v));
+          combinedRows.push([xVal, ...yVals]);
+        }
+        const matrix = this.buildSpectralMatrix(combinedRows, `${xFile.name} + ${yFile.name}`);
+        matrix.witecMeta = { ...xFile.meta, ...yFile.meta };
+        return matrix;
+      }
+    }
+
+    // Case B: Multiple single-spectrum (2+ column) files -> take col0 as shift, col1 as intensity
+    const matrices = parsedList.map(p => this.buildSpectralMatrix(p.rows, p.name));
+    const baseShift = matrices[0].shiftAxis;
+    const nRows = baseShift.length;
+    const interpY = (shiftArr, yArr, targetX) => {
+      if (targetX <= shiftArr[0]) return yArr[0];
+      if (targetX >= shiftArr[shiftArr.length - 1]) return yArr[yArr.length - 1];
+      let lo = 0, hi = shiftArr.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (shiftArr[mid] <= targetX) lo = mid;
+        else hi = mid;
+      }
+      const dx = Math.max(1e-9, shiftArr[hi] - shiftArr[lo]);
+      const t = (targetX - shiftArr[lo]) / dx;
+      return yArr[lo] + t * (yArr[hi] - yArr[lo]);
+    };
+
+    const mergedSpectra = [];
+    const mergedLabels = [];
+    for (let mIdx = 0; mIdx < matrices.length; mIdx++) {
+      const m = matrices[mIdx];
+      const sameGrid = m.rowCount === nRows && Math.abs(m.shiftAxis[0] - baseShift[0]) < 1e-3 && Math.abs(m.shiftAxis[nRows - 1] - baseShift[nRows - 1]) < 1e-3;
+      for (let s = 0; s < m.spectra.length; s++) {
+        if (sameGrid) {
+          mergedSpectra.push(Float64Array.from(m.spectra[s]));
+        } else {
+          const col = new Float64Array(nRows);
+          for (let r = 0; r < nRows; r++) col[r] = interpY(m.shiftAxis, m.spectra[s], baseShift[r]);
+          mergedSpectra.push(col);
+        }
+        mergedLabels.push(m.spectra.length === 1 ? m.fileName.replace(/\.[^.]+$/, '') : `${m.fileName}_${s + 1}`);
+      }
+    }
+
+    return {
+      fileName: `${groupName} (${sorted.length} 文件)`,
+      hasHeader: false,
+      rowCount: nRows,
+      spectrumCount: mergedSpectra.length,
+      isSingleSpectrum: mergedSpectra.length === 1,
+      shiftAxis: Float64Array.from(baseShift),
+      spectra: mergedSpectra,
+      columnLabels: mergedLabels,
+      shiftMin: baseShift[0],
+      shiftMax: baseShift[nRows - 1],
+      witecMeta: parsedList[0]?.meta || {}
+    };
   }
 
   /**
    * Convert a 2D table (rows x cols) into a structured Raman spectral dataset.
    */
-  static buildSpectralMatrix(rows, fileName = 'dataset') {
+  static buildSpectralMatrix(rows, fileName = 'dataset', witecMeta = {}) {
     if (!Array.isArray(rows) || rows.length < 3) {
       throw new Error('数据行数不足（至少需要 3 行光谱数据）');
     }
@@ -326,7 +444,8 @@ class XlsxReader {
       spectra,
       columnLabels,
       shiftMin: Math.min(...shiftList),
-      shiftMax: Math.max(...shiftList)
+      shiftMax: Math.max(...shiftList),
+      witecMeta: witecMeta || {}
     };
   }
 }

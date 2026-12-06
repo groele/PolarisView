@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "1/2波片偏振分析与极坐标工作台",
   "short_name": "PLO Polar Studio",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "偏振、半波片旋转测量与 Raman 多峰偏振矩阵的可追溯预处理、三组周期统计、谐波拟合、质量门与科研报告工作台",
   "action": {
     "default_title": "点击直接打开 1/2波片偏振分析工作台 (全栏)",

@@ -2206,9 +2206,9 @@ class PolarizationApp {
 
   getAppVersion() {
     try {
-      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.1.6';
+      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.3.0';
     } catch (e) {
-      return '3.2.1';
+      return '3.3.0';
     }
   }
 

@@ -82,6 +82,96 @@ const angleDelta = (((off30.stats.thetaMax - off0.stats.thetaMax - 30) % 180) + 
 assert.ok(angleDelta < 1.0 || Math.abs(angleDelta - 180) < 1.0, `angleOffset shift mismatch: ${off0.stats.thetaMax} -> ${off30.stats.thetaMax}`);
 assert.ok(off0.stats.decayRatioPercent > 90 && off0.stats.decayRatioPercent < 110);
 
+// 3d. Test WITec ASCII [Header]/[Data] parsing & metadata extraction
+const witecAscii = [
+  '[Header]',
+  'FileName = ReS2_flake_01.wip',
+  'Excitation Wavelength : 532.04 nm',
+  'Integration Time = 2.5 s',
+  'Grating = 1800 g/mm',
+  '[Data]',
+  '100.0\t120\t140\t160',
+  '151.4\t520\t380\t240',
+  '520.7\t800\t790\t810'
+].join('\r\n');
+const witecParsed = XlsxReader.parseDelimitedTextWithMeta(witecAscii);
+assert.equal(witecParsed.rows.length, 3);
+assert.equal(witecParsed.meta.Grating, '1800 g/mm');
+assert.equal(witecParsed.meta['Integration Time'], '2.5 s');
+const witecMatrix = XlsxReader.buildSpectralMatrix(witecParsed.rows, 'witec_ascii.txt', witecParsed.meta);
+assert.equal(witecMatrix.rowCount, 3);
+assert.equal(witecMatrix.spectrumCount, 3);
+assert.equal(witecMatrix.witecMeta.Grating, '1800 g/mm');
+
+// 3e. Test WITec dual-file (X-Axis + Y-Axis) and multi-file single-spectrum natural-order merge
+const mergedXY = XlsxReader.mergeTextFiles([
+  { name: 'Scan_Y-Axis.txt', text: '10\t20\t30\n50\t80\t40\n12\t18\t25\n' },
+  { name: 'Scan_X-Axis.txt', text: '[Header]\nLaser = 532 nm\n[Data]\n100\n150\n200\n' }
+]);
+assert.equal(mergedXY.rowCount, 3);
+assert.equal(mergedXY.spectrumCount, 3);
+assert.equal(mergedXY.shiftAxis[1], 150);
+assert.equal(mergedXY.spectra[1][1], 80);
+assert.equal(mergedXY.witecMeta.Laser, '532 nm');
+
+const mergedMulti = XlsxReader.mergeTextFiles([
+  { name: 'angle_10deg.txt', text: '100\t30\n150\t300\n200\t35\n' },
+  { name: 'angle_0deg.txt', text: '100\t10\n150\t100\n200\t15\n' },
+  { name: 'angle_2deg.txt', text: '100\t20\n150\t200\n200\t25\n' }
+]);
+assert.equal(mergedMulti.spectrumCount, 3);
+assert.deepEqual(mergedMulti.columnLabels, ['angle_0deg', 'angle_2deg', 'angle_10deg']);
+assert.equal(mergedMulti.spectra[0][1], 100);
+assert.equal(mergedMulti.spectra[1][1], 200);
+assert.equal(mergedMulti.spectra[2][1], 300);
+
+// 3f. Test non-destructive cosmic ray removal + Si 520.7 calibration + CW rotation direction
+const spikedSpectra = demo.spectra.map(col => Float64Array.from(col));
+const spikeSpecIdx = 12;
+const spikeRowIdx = 350; // 300 cm^-1 flat region
+const origVal = spikedSpectra[spikeSpecIdx][spikeRowIdx];
+spikedSpectra[spikeSpecIdx][spikeRowIdx] = origVal + 5000;
+const spikedMatrix = { ...demo, spectra: spikedSpectra };
+const despikeRes = RamanEngine.removeCosmicRays(spikedMatrix, { rayleighMin: -50, rayleighMax: 50 });
+assert.ok(despikeRes.repairedPixels >= 1, 'Cosmic ray spike should be detected and repaired');
+assert.ok(Math.abs(despikeRes.matrix.spectra[spikeSpecIdx][spikeRowIdx] - origVal) < 20, 'Repaired pixel should match neighbors');
+assert.equal(spikedMatrix.spectra[spikeSpecIdx][spikeRowIdx], origVal + 5000, 'Input matrix must stay immutable');
+
+const siCal = RamanEngine.detectSiCalibrationOffset(demo, 520.7);
+assert.equal(siCal.found, true);
+assert.ok(Math.abs(siCal.detectedShift - 520) <= 1, `Unexpected demo Si peak: ${siCal.detectedShift}`);
+const calMatrix = RamanEngine.applyShiftOffset(demo, siCal.offset);
+const siAfter = RamanEngine.detectSiCalibrationOffset(calMatrix, 520.7);
+assert.ok(Math.abs(siAfter.detectedShift - 520.7) < 0.05, `Calibrated Si peak mismatch: ${siAfter.detectedShift}`);
+
+const ccwRes = RamanEngine.extractPeakWindow(demo, { id: 'dir1', name: '151.4', center: 151.4, halfWidth: 5 }, { startAngle: 0, stepAngle: 5, opticalFactor: 2, rotationDir: 1, selectedGroup: 'mean' }, MalusFitter);
+const cwRes = RamanEngine.extractPeakWindow(demo, { id: 'dir2', name: '151.4', center: 151.4, halfWidth: 5 }, { startAngle: 0, stepAngle: 5, opticalFactor: 2, rotationDir: -1, selectedGroup: 'mean' }, MalusFitter);
+const mirroredExpected = (180 - (ccwRes.stats.thetaMax % 180)) % 180;
+const cwDiff = Math.min(Math.abs(cwRes.stats.thetaMax - mirroredExpected), 180 - Math.abs(cwRes.stats.thetaMax - mirroredExpected));
+assert.ok(cwDiff < 1.0, `CW rotationDir mirroring mismatch: CCW=${ccwRes.stats.thetaMax}, CW=${cwRes.stats.thetaMax}`);
+
+// 3g. Test dual-config (|| + perp) XLSX workbook export with metadata & depolarization ratio
+const dualBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
+  matrix: { ...calMatrix, witecMeta: { Grating: '1800 g/mm' } },
+  refMatrix: calMatrix,
+  extractedList: [{ win: { id: 'p1', name: '151.4 cm^-1', center: 151.4, halfWidth: 5, method: 'area_local_bg', enabled: true }, result: ccwRes, refResult: cwRes, depolRatio: 0.42 }],
+  polarCfg: { startAngle: 0, stepAngle: 5, opticalFactor: 2, angleOffset: 0, rotationDir: -1, polarConfig: '||', selectedGroup: 'mean', normalize: false },
+  rayleighCfg: { enabled: true, min: -50, max: 50 },
+  stokesOnly: true,
+  shiftOffset: siCal.offset,
+  despikeEnabled: true,
+  despikeInfo: { repairedPixels: 1, affectedSpectra: 1 }
+});
+const dualAb = await dualBlob.arrayBuffer();
+const dualParsed = await XlsxReader.parseXlsxBuffer(dualAb);
+assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Depol_Ratio_rho'));
+assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Mean'));
+assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Fitted'));
+const metaMap = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
+assert.equal(metaMap.Rotation_Direction, 'CW (-1)');
+assert.ok(String(metaMap.Cosmic_Ray_Removal).startsWith('on'));
+assert.ok(String(metaMap.WITec_Header_Meta_JSON).includes('1800 g/mm'));
+
 // 4. Optional local real-data verification if ../Raman LP.xlsx is present
 let localTested = false;
 const lpUrl = new URL('../../Raman LP.xlsx', import.meta.url);

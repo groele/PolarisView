@@ -88,4 +88,4 @@ Pol.txt                        Optional measured example
 
 ## Version
 
-Current extension version: **v3.2.1** (adds the integrated **Raman Multi-Peak Matrix** polarization preview & export studio).
+Current extension version: **v3.3.0** (adds WITec ASCII/dual-file/multi-file merge, cross-angle cosmic ray removal, 1-click Si 520.7 cm⁻¹ calibration, dual-config `||`/`⊥` overlay with depolarization ratio `ρ`, and WITec rig profile JSON export/import).

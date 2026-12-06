@@ -9,7 +9,12 @@ class RamanStudioApp {
     this.viewMode = 'grid'; // 'grid' | 'overlay'
     this.plotType = 'polar'; // 'polar' | 'line' | 'both'
     this.workbook = null;
+    this.rawMatrix = null;
     this.matrix = null;
+    this.refRawMatrix = null;
+    this.refMatrix = null;
+    this.lastDespikeInfo = { repairedPixels: 0, affectedSpectra: 0 };
+    this.lastShiftOffset = 0;
     this.summary = null;
     this.windows = [];
     this.extractedList = [];
@@ -55,6 +60,23 @@ class RamanStudioApp {
         const el = document.getElementById('ramanInputStepAngle');
         if (el) el.value = String(saved.stepAngle);
       }
+      if (saved.rotationDir === -1 || saved.rotationDir === 1) {
+        const el = document.getElementById('ramanSelectRotationDir');
+        if (el) el.value = String(saved.rotationDir);
+      }
+      if (saved.angleOffset !== undefined) {
+        const el = document.getElementById('ramanInputAngleOffset');
+        if (el) el.value = String(saved.angleOffset);
+      }
+      if (saved.shiftOffset !== undefined) {
+        const el = document.getElementById('ramanInputShiftOffset');
+        if (el) el.value = String(saved.shiftOffset);
+        this.lastShiftOffset = Number(saved.shiftOffset) || 0;
+      }
+      if (saved.despike !== undefined) {
+        const el = document.getElementById('ramanChkDespike');
+        if (el) el.checked = Boolean(saved.despike);
+      }
       this.syncPillStates();
     } catch (_) {}
   }
@@ -67,7 +89,11 @@ class RamanStudioApp {
         plotType: this.plotType,
         opticalFactor: polarCfg.opticalFactor,
         polarConfig: polarCfg.polarConfig,
-        stepAngle: polarCfg.stepAngle
+        stepAngle: polarCfg.stepAngle,
+        rotationDir: polarCfg.rotationDir,
+        angleOffset: polarCfg.angleOffset,
+        shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+        despike: Boolean(document.getElementById('ramanChkDespike')?.checked)
       }));
     } catch (_) {}
   }
@@ -98,8 +124,10 @@ class RamanStudioApp {
     const k = Number(document.getElementById('ramanSelectOpticalFactor')?.value) || 2;
     const step = Number(document.getElementById('ramanInputStepAngle')?.value) || 5;
     const cfg = document.getElementById('ramanSelectPolarConfig')?.value || '';
+    const dir = Number(document.getElementById('ramanSelectRotationDir')?.value) === -1 ? 'CW' : '';
+    const despike = document.getElementById('ramanChkDespike')?.checked ? '去尖峰' : '';
     const stokes = document.getElementById('ramanChkStokesOnly')?.checked ? 'Stokes' : '全谱';
-    const parts = [k === 2 ? 'HWP 2×' : '1×', `${step}°`, cfg, stokes].filter(Boolean);
+    const parts = [k === 2 ? 'HWP 2×' : '1×', `${step}°`, cfg, dir, despike, stokes].filter(Boolean);
     badge.textContent = parts.join(' · ');
   }
 
@@ -386,22 +414,95 @@ class RamanStudioApp {
     dropZone.addEventListener('drop', (e) => {
       e.preventDefault();
       dropZone.classList.remove('dragover');
-      const file = e.dataTransfer?.files?.[0];
-      if (file) this.loadFile(file);
+      if (e.dataTransfer?.files?.length) this.loadFiles(e.dataTransfer.files, false);
     });
 
     const ramanStage = document.getElementById('ramanMainStage');
     ramanStage?.addEventListener('dragover', (e) => e.preventDefault());
     ramanStage?.addEventListener('drop', (e) => {
       e.preventDefault();
-      const file = e.dataTransfer?.files?.[0];
-      if (file) this.loadFile(file);
+      if (e.dataTransfer?.files?.length) this.loadFiles(e.dataTransfer.files, false);
     });
 
     fileInput.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (file) this.loadFile(file);
+      if (e.target.files?.length) this.loadFiles(e.target.files, false);
       fileInput.value = '';
+    });
+
+    // Dual-configuration reference matrix (⊥ / ||) upload & clear
+    const refInput = document.getElementById('ramanRefFileInput');
+    document.getElementById('ramanBtnLoadRef')?.addEventListener('click', () => refInput?.click());
+    refInput?.addEventListener('change', (e) => {
+      if (e.target.files?.length) this.loadFiles(e.target.files, true);
+      refInput.value = '';
+    });
+    document.getElementById('ramanBtnClearRef')?.addEventListener('click', () => {
+      this.refRawMatrix = null;
+      this.refMatrix = null;
+      const st = document.getElementById('ramanRefStatus');
+      const clr = document.getElementById('ramanBtnClearRef');
+      if (st) { st.style.display = 'none'; st.textContent = ''; }
+      if (clr) clr.style.display = 'none';
+      this.recomputeAndRender();
+      this.showToast('已清除对照构型数据');
+    });
+
+    // WITec scan preset selector
+    document.getElementById('ramanSelectScanPreset')?.addEventListener('change', (e) => {
+      const preset = RamanEngine.WITEC_SCAN_PRESETS.find(p => p.id === e.target.value);
+      if (!preset) return;
+      document.getElementById('ramanInputStartAngle').value = preset.startAngle;
+      document.getElementById('ramanInputStepAngle').value = preset.stepAngle;
+      document.getElementById('ramanSelectOpticalFactor').value = preset.opticalFactor;
+      this.updateParamSummaryBadge();
+      this.savePreferences();
+      this.recomputeAndRender();
+      this.showToast(`已切换扫描模板: ${preset.label}`);
+    });
+
+    // Si 520.7 cm^-1 1-click wavenumber calibration & reset
+    document.getElementById('ramanBtnCalibSi')?.addEventListener('click', () => {
+      if (!this.rawMatrix) return;
+      const res = RamanEngine.detectSiCalibrationOffset(this.rawMatrix, 520.7);
+      if (!res.found) {
+        this.showToast('未在 508~532 cm⁻¹ 范围内检测到明显硅基底峰');
+        return;
+      }
+      const prevOffset = this.lastShiftOffset || 0;
+      const delta = res.offset - prevOffset;
+      document.getElementById('ramanInputShiftOffset').value = res.offset;
+      this.lastShiftOffset = res.offset;
+      for (const w of this.windows) {
+        w.center = Number((w.center + delta).toFixed(2));
+        this.syncAutoWindowName(w);
+      }
+      this.savePreferences();
+      this.recomputeAndRender();
+      this.showToast(`硅峰 ${res.detectedShift} → 520.7 cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
+    });
+    document.getElementById('ramanBtnResetShift')?.addEventListener('click', () => {
+      const prevOffset = this.lastShiftOffset || 0;
+      document.getElementById('ramanInputShiftOffset').value = 0;
+      this.lastShiftOffset = 0;
+      if (Math.abs(prevOffset) > 1e-6) {
+        for (const w of this.windows) {
+          w.center = Number((w.center - prevOffset).toFixed(2));
+          this.syncAutoWindowName(w);
+        }
+      }
+      this.savePreferences();
+      this.recomputeAndRender();
+      this.showToast('已重置波数校准偏移为 0');
+    });
+
+    // WITec Rig Profile JSON export / import
+    const profileInput = document.getElementById('ramanProfileInput');
+    document.getElementById('ramanBtnExportProfile')?.addEventListener('click', () => this.exportRigProfile());
+    document.getElementById('ramanBtnImportProfile')?.addEventListener('click', () => profileInput?.click());
+    profileInput?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) this.importRigProfile(f);
+      profileInput.value = '';
     });
 
     const loadDemo = () => {
@@ -521,7 +622,9 @@ class RamanStudioApp {
 
     const reRenderIds = [
       'ramanChkStokesOnly', 'ramanChkRayleigh', 'ramanInputRayleighMin', 'ramanInputRayleighMax',
-      'ramanSelectOpticalFactor', 'ramanSelectPolarConfig', 'ramanInputStartAngle', 'ramanInputStepAngle', 'ramanInputAngleOffset',
+      'ramanChkDespike', 'ramanInputShiftOffset',
+      'ramanSelectOpticalFactor', 'ramanSelectPolarConfig', 'ramanSelectRotationDir',
+      'ramanInputStartAngle', 'ramanInputStepAngle', 'ramanInputAngleOffset',
       'ramanSelectSpectrumDisplay', 'ramanSelectGroup', 'ramanSelectCycleMode',
       'ramanChkNormalize', 'ramanChkShowFit', 'ramanChkShowThetaMax'
     ];
@@ -530,6 +633,20 @@ class RamanStudioApp {
         if (id === 'ramanSelectSpectrumDisplay') {
           const ctrl = document.getElementById('ramanSingleAngleCtrl');
           ctrl.style.display = document.getElementById(id).value === 'single' ? 'inline-flex' : 'none';
+        }
+        if (id === 'ramanInputShiftOffset') {
+          const nextOffset = Number(document.getElementById(id).value) || 0;
+          const delta = nextOffset - (this.lastShiftOffset || 0);
+          this.lastShiftOffset = nextOffset;
+          if (Math.abs(delta) > 1e-6) {
+            for (const w of this.windows) {
+              w.center = Number((w.center + delta).toFixed(2));
+              this.syncAutoWindowName(w);
+            }
+          }
+        }
+        if (['ramanInputStartAngle', 'ramanInputStepAngle', 'ramanSelectOpticalFactor'].includes(id)) {
+          this.syncScanPresetSelection();
         }
         this.updateParamSummaryBadge();
         this.savePreferences();
@@ -638,31 +755,71 @@ class RamanStudioApp {
     return this.windows.find(w => w.id === this.activeWindowId) || this.windows[0] || null;
   }
 
-  async loadFile(file) {
+  async decodeFileText(file) {
+    const buf = await file.arrayBuffer();
+    let text = new TextDecoder('utf-8').decode(buf);
+    if (text.includes('\uFFFD')) {
+      try { text = new TextDecoder('gbk').decode(buf); } catch (_) {}
+    }
+    return text;
+  }
+
+  async loadFiles(fileList, isRef = false) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    if (files.length === 1) {
+      return this.loadFile(files[0], isRef);
+    }
+    try {
+      const items = await Promise.all(files.map(async f => ({
+        name: f.name,
+        text: await this.decodeFileText(f)
+      })));
+      const merged = XlsxReader.mergeTextFiles(items, isRef ? 'WITec_Ref_Merged' : 'WITec_Merged');
+      if (isRef) {
+        this.applyRefMatrix(merged);
+      } else {
+        this.workbook = null;
+        document.getElementById('ramanSheetField').style.display = 'none';
+        this.applyMatrix(merged);
+      }
+      this.showToast(`已自动合并 ${files.length} 个 WITec 光谱文件 (${merged.spectrumCount} 条光谱)`);
+    } catch (err) {
+      alert(`多文件合并失败: ${err.message || err}`);
+    }
+  }
+
+  async loadFile(file, isRef = false) {
     try {
       const name = file.name;
       if (name.toLowerCase().endsWith('.xlsx')) {
         const ab = await file.arrayBuffer();
-        this.workbook = await XlsxReader.parseXlsxBuffer(ab);
-        const sheetSel = document.getElementById('ramanSheetSelect');
-        const sheetField = document.getElementById('ramanSheetField');
-        sheetSel.innerHTML = this.workbook.sheetNames
-          .map(s => `<option value="${this.escapeHtml(s)}">${this.escapeHtml(s)}</option>`)
-          .join('');
-        sheetField.style.display = this.workbook.sheetNames.length > 1 ? 'block' : 'none';
-        this.loadSheet(this.workbook.sheetNames[0], name);
-      } else {
-        this.workbook = null;
-        document.getElementById('ramanSheetField').style.display = 'none';
-        const buf = await file.arrayBuffer();
-        let text = new TextDecoder('utf-8').decode(buf);
-        if (text.includes('\uFFFD')) {
-          try { text = new TextDecoder('gbk').decode(buf); } catch (_) {}
+        const book = await XlsxReader.parseXlsxBuffer(ab);
+        if (isRef) {
+          this.applyRefMatrix(XlsxReader.buildSpectralMatrix(book.sheets[book.sheetNames[0]], name));
+        } else {
+          this.workbook = book;
+          const sheetSel = document.getElementById('ramanSheetSelect');
+          const sheetField = document.getElementById('ramanSheetField');
+          sheetSel.innerHTML = this.workbook.sheetNames
+            .map(s => `<option value="${this.escapeHtml(s)}">${this.escapeHtml(s)}</option>`)
+            .join('');
+          sheetField.style.display = this.workbook.sheetNames.length > 1 ? 'block' : 'none';
+          this.loadSheet(this.workbook.sheetNames[0], name);
         }
-        const rows = XlsxReader.parseDelimitedText(text);
-        this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, name));
+      } else {
+        const text = await this.decodeFileText(file);
+        const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(text);
+        const mat = XlsxReader.buildSpectralMatrix(rows, name, meta);
+        if (isRef) {
+          this.applyRefMatrix(mat);
+        } else {
+          this.workbook = null;
+          document.getElementById('ramanSheetField').style.display = 'none';
+          this.applyMatrix(mat);
+        }
       }
-      this.showToast(`已导入 ${name}`);
+      this.showToast(isRef ? `已叠加对照构型: ${name}` : `已导入 ${name}`);
     } catch (err) {
       alert(`文件加载失败: ${err.message || err}`);
     }
@@ -671,8 +828,8 @@ class RamanStudioApp {
   loadPastedText(text, sourceName = '粘贴文本数据') {
     this.workbook = null;
     document.getElementById('ramanSheetField').style.display = 'none';
-    const rows = XlsxReader.parseDelimitedText(text);
-    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, sourceName));
+    const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(text);
+    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, sourceName, meta));
     this.showToast(`已解析${sourceName}`);
   }
 
@@ -681,15 +838,84 @@ class RamanStudioApp {
     this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, `${fileName} [${sheetName}]`));
   }
 
+  applyRefMatrix(matrix) {
+    this.refRawMatrix = matrix;
+    const st = document.getElementById('ramanRefStatus');
+    const clr = document.getElementById('ramanBtnClearRef');
+    if (st) {
+      st.style.display = 'block';
+      st.textContent = `对照构型: ${matrix.fileName} (${matrix.spectrumCount} 谱)`;
+    }
+    if (clr) clr.style.display = 'inline-flex';
+    this.recomputeAndRender();
+  }
+
+  syncScanPresetSelection() {
+    const sel = document.getElementById('ramanSelectScanPreset');
+    if (!sel) return;
+    const s = Number(document.getElementById('ramanInputStartAngle')?.value) || 0;
+    const step = Number(document.getElementById('ramanInputStepAngle')?.value) || 5;
+    const k = Number(document.getElementById('ramanSelectOpticalFactor')?.value) || 2;
+    const count = this.rawMatrix?.spectrumCount;
+    const hit = RamanEngine.WITEC_SCAN_PRESETS.find(p =>
+      (!count || p.count === count) && p.startAngle === s && Math.abs(p.stepAngle - step) < 1e-6 && p.opticalFactor === k
+    );
+    sel.value = hit ? hit.id : 'custom';
+  }
+
+  prepareWorkingMatrix(rawMat, updateBadge = false) {
+    if (!rawMat) return null;
+    let working = rawMat;
+    const despikeOn = Boolean(document.getElementById('ramanChkDespike')?.checked);
+    if (despikeOn && working.spectra.length >= 3) {
+      const res = RamanEngine.removeCosmicRays(working);
+      working = res.matrix;
+      if (updateBadge) {
+        this.lastDespikeInfo = { repairedPixels: res.repairedPixels, affectedSpectra: res.affectedSpectra };
+        const badge = document.getElementById('ramanDespikeBadge');
+        if (badge) {
+          badge.textContent = res.repairedPixels > 0 ? `已修复 ${res.repairedPixels} 点` : '无尖峰';
+        }
+      }
+    } else if (updateBadge) {
+      this.lastDespikeInfo = { repairedPixels: 0, affectedSpectra: 0 };
+      const badge = document.getElementById('ramanDespikeBadge');
+      if (badge) badge.textContent = '关闭';
+    }
+    const shiftOffset = Number(document.getElementById('ramanInputShiftOffset')?.value) || 0;
+    if (Math.abs(shiftOffset) > 1e-6) {
+      working = RamanEngine.applyShiftOffset(working, shiftOffset);
+    }
+    return working;
+  }
+
   applyMatrix(matrix) {
-    this.matrix = matrix;
+    this.rawMatrix = matrix;
+    this.matrix = this.prepareWorkingMatrix(matrix, true);
     this.ensureSpectrumChart();
+
+    // Auto-match WITec scan preset for common point counts (19/37/73/145)
+    const suggested = RamanEngine.suggestScanPreset(matrix.spectrumCount);
+    if (suggested) {
+      const curStep = Number(document.getElementById('ramanInputStepAngle')?.value) || 5;
+      const curSpan = (matrix.spectrumCount - 1) * curStep * (Number(document.getElementById('ramanSelectOpticalFactor')?.value) || 2);
+      if (curSpan < 350 || curSpan > 1090) {
+        document.getElementById('ramanInputStartAngle').value = suggested.startAngle;
+        document.getElementById('ramanInputStepAngle').value = suggested.stepAngle;
+        document.getElementById('ramanSelectOpticalFactor').value = suggested.opticalFactor;
+      }
+      this.syncScanPresetSelection();
+      this.updateParamSummaryBadge();
+    }
 
     document.getElementById('ramanBtnAddWindow').disabled = false;
     document.getElementById('ramanBtnAutoPeaks').disabled = false;
     document.getElementById('ramanBtnSavePreset').disabled = false;
     document.getElementById('ramanBtnLoadPreset').disabled = false;
     document.getElementById('ramanBtnBrush').disabled = false;
+    document.getElementById('ramanBtnCalibSi').disabled = false;
+    const loadRefBtn = document.getElementById('ramanBtnLoadRef');
+    if (loadRefBtn) loadRefBtn.disabled = matrix.isSingleSpectrum;
     const resetBtn = document.getElementById('ramanBtnResetZoom');
     if (resetBtn) resetBtn.disabled = false;
     document.getElementById('ramanBtnExportCsv').disabled = matrix.isSingleSpectrum;
@@ -736,9 +962,85 @@ class RamanStudioApp {
       startAngle: Number(document.getElementById('ramanInputStartAngle').value) || 0,
       stepAngle: Number(document.getElementById('ramanInputStepAngle').value) || 5,
       angleOffset: Number(document.getElementById('ramanInputAngleOffset')?.value) || 0,
+      rotationDir: Number(document.getElementById('ramanSelectRotationDir')?.value) === -1 ? -1 : 1,
       selectedGroup: document.getElementById('ramanSelectGroup')?.value || 'mean',
       normalize: document.getElementById('ramanChkNormalize').checked
     };
+  }
+
+  exportRigProfile() {
+    const polarCfg = this.getPolarConfig();
+    const profile = {
+      app: 'PolarisView',
+      type: 'witec_rig_profile',
+      version: '3.3.0',
+      exportedAt: new Date().toISOString(),
+      settings: {
+        scanPreset: document.getElementById('ramanSelectScanPreset')?.value || 'custom',
+        opticalFactor: polarCfg.opticalFactor,
+        polarConfig: polarCfg.polarConfig,
+        startAngle: polarCfg.startAngle,
+        stepAngle: polarCfg.stepAngle,
+        angleOffset: polarCfg.angleOffset,
+        rotationDir: polarCfg.rotationDir,
+        shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+        despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
+        stokesOnly: Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
+        rayleighEnabled: Boolean(document.getElementById('ramanChkRayleigh')?.checked),
+        rayleighMin: Number(document.getElementById('ramanInputRayleighMin')?.value) || -50,
+        rayleighMax: Number(document.getElementById('ramanInputRayleighMax')?.value) || 50
+      },
+      windows: this.windows.map(({ name, customNamed, center, halfWidth, method, enabled, color }) => ({
+        name, customNamed: Boolean(customNamed), center, halfWidth, method, enabled, color
+      }))
+    };
+    const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `polarisview_witec_profile_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    this.showToast('已导出 WITec 机台配置 JSON');
+  }
+
+  async importRigProfile(file) {
+    try {
+      const text = await file.text();
+      const profile = JSON.parse(text);
+      const s = profile.settings || {};
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.value = String(v); };
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined) el.checked = Boolean(v); };
+      setVal('ramanSelectScanPreset', s.scanPreset);
+      setVal('ramanSelectOpticalFactor', s.opticalFactor);
+      setVal('ramanSelectPolarConfig', s.polarConfig);
+      setVal('ramanInputStartAngle', s.startAngle);
+      setVal('ramanInputStepAngle', s.stepAngle);
+      setVal('ramanInputAngleOffset', s.angleOffset);
+      setVal('ramanSelectRotationDir', s.rotationDir);
+      setVal('ramanInputShiftOffset', s.shiftOffset);
+      this.lastShiftOffset = Number(s.shiftOffset) || 0;
+      setChk('ramanChkDespike', s.despike);
+      setChk('ramanChkStokesOnly', s.stokesOnly);
+      setChk('ramanChkRayleigh', s.rayleighEnabled);
+      setVal('ramanInputRayleighMin', s.rayleighMin);
+      setVal('ramanInputRayleighMax', s.rayleighMax);
+      if (Array.isArray(profile.windows) && profile.windows.length > 0) {
+        localStorage.setItem('polarisview_raman_window_preset', JSON.stringify(profile.windows));
+        if (this.rawMatrix) {
+          this.windows = [];
+          this.nextWinId = 1;
+          for (const item of profile.windows) {
+            this.addWindow(item.center, item.halfWidth || 5, item.customNamed ? item.name : null, item.method || 'area_local_bg', item.enabled !== false, item.color || null);
+          }
+        }
+      }
+      this.updateParamSummaryBadge();
+      this.savePreferences();
+      if (this.rawMatrix) this.recomputeAndRender();
+      this.showToast('已导入 WITec 机台配置');
+    } catch (err) {
+      alert(`配置导入失败: ${err.message || err}`);
+    }
   }
 
   refreshGroupSelectorOptions() {
@@ -877,14 +1179,27 @@ class RamanStudioApp {
   }
 
   recomputeAndRender() {
-    if (!this.matrix) return;
+    if (!this.rawMatrix) return;
+    this.matrix = this.prepareWorkingMatrix(this.rawMatrix, true);
+    this.refMatrix = this.prepareWorkingMatrix(this.refRawMatrix, false);
+
     const rayleighCfg = this.getRayleighConfig();
     this.summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
     const polarCfg = this.getPolarConfig();
-    this.extractedList = this.windows.map(win => ({
-      win,
-      result: RamanEngine.extractPeakWindow(this.matrix, win, polarCfg, MalusFitter)
-    }));
+    this.extractedList = this.windows.map(win => {
+      const result = RamanEngine.extractPeakWindow(this.matrix, win, polarCfg, MalusFitter);
+      let refResult = null;
+      let depolRatio = null;
+      if (this.refMatrix && !this.refMatrix.isSingleSpectrum) {
+        refResult = RamanEngine.extractPeakWindow(this.refMatrix, win, polarCfg, MalusFitter);
+        const mainMaxRaw = (result.stats.fitMax || result.stats.yMax || 0) * (result.stats.normFactor || 1);
+        const refMaxRaw = (refResult.stats.fitMax || refResult.stats.yMax || 0) * (refResult.stats.normFactor || 1);
+        if (mainMaxRaw > 1e-6 && refMaxRaw >= 0) {
+          depolRatio = refMaxRaw / mainMaxRaw;
+        }
+      }
+      return { win, result, refResult, depolRatio };
+    });
 
     this.refreshGroupSelectorOptions();
     this.updateQuickBar();
@@ -1519,15 +1834,48 @@ class RamanStudioApp {
           z: 4
         });
       }
+
+      // Overlay secondary / cross-polarized reference configuration (⊥ / ||)
+      const refResult = items.length === 1 ? items[0].refResult : null;
+      if (refResult) {
+        const refTag = polarCfg.polarConfig === '||' ? '⊥' : (polarCfg.polarConfig === '⊥' ? '||' : '对照');
+        const refPts = (refResult.activePoints || refResult.meanCycle).map(p => [Math.max(0, p.yNorm), p.angle]);
+        if (refPts.length > 1 && Math.abs(refPts[0][1] - 0) < 1e-3 && refPts[refPts.length - 1][1] < 359) {
+          refPts.push([Math.max(0, refResult.closingYNorm ?? refPts[0][0]), 360]);
+        }
+        series.push({
+          name: `${win.name} (${refTag})`,
+          type: 'scatter',
+          coordinateSystem: 'polar',
+          symbol: 'diamond',
+          symbolSize: 6,
+          itemStyle: { color: isDark ? '#0f172a' : '#ffffff', borderColor: '#f97316', borderWidth: 1.8 },
+          data: refPts,
+          z: 3
+        });
+        if (showFit && refResult.fit) {
+          series.push({
+            name: `${win.name} (${refTag} 拟合)`,
+            type: 'line',
+            coordinateSystem: 'polar',
+            showSymbol: false,
+            lineStyle: { width: 1.8, type: 'dashed', color: '#f97316' },
+            data: refResult.fit.curve.map(p => [p.y, p.angle]),
+            z: 2
+          });
+        }
+      }
     }
 
     const graphics = [];
     if (polarCfg.polarConfig) {
+      const hasRef = items.length === 1 && Boolean(items[0].refResult);
+      const refTag = polarCfg.polarConfig === '||' ? '⊥' : (polarCfg.polarConfig === '⊥' ? '||' : 'Ref');
       graphics.push({
         type: 'text',
         right: 12,
         top: 6,
-        style: { text: polarCfg.polarConfig, font: 'bold 14px sans-serif', fill: textColor }
+        style: { text: hasRef ? `${polarCfg.polarConfig} / ${refTag}` : polarCfg.polarConfig, font: 'bold 14px sans-serif', fill: textColor }
       });
     }
     if (items.length === 1) {
@@ -1645,6 +1993,27 @@ class RamanStudioApp {
             data: result.fit.curve.map(p => [p.angle, p.y])
           });
         }
+        const refResult = items.length === 1 ? items[0].refResult : null;
+        if (refResult) {
+          const refPts = refResult.activePoints || refResult.meanCycle;
+          series.push({
+            name: `${win.name} (对照)`,
+            type: 'scatter',
+            symbol: 'diamond',
+            symbolSize: 6,
+            itemStyle: { color: '#f97316' },
+            data: refPts.map(p => [p.cycleAngle ?? p.angle, p.yNorm])
+          });
+          if (showFit && refResult.fit) {
+            series.push({
+              name: `${win.name} (对照拟合)`,
+              type: 'line',
+              showSymbol: false,
+              lineStyle: { width: 1.8, type: 'dashed', color: '#f97316' },
+              data: refResult.fit.curve.map(p => [p.angle, p.y])
+            });
+          }
+        }
       }
     }
 
@@ -1686,12 +2055,14 @@ class RamanStudioApp {
 
     section.style.display = 'block';
     tbody.innerHTML = '';
-    for (const { win, result } of enabled) {
+    for (const { win, result, depolRatio } of enabled) {
       const s = result.stats;
       const tr = document.createElement('tr');
       const cohVal = s.cycleCoherence;
       const cohStr = cohVal !== null && cohVal !== undefined ? cohVal.toFixed(3) : '--';
       const cohColor = cohVal === null || cohVal === undefined ? 'inherit' : (cohVal >= 0.95 ? '#059669' : (cohVal >= 0.85 ? '#d97706' : '#dc2626'));
+      const decayStr = s.decayRatioPercent !== null && s.decayRatioPercent !== undefined ? `${s.decayRatioPercent.toFixed(1)}%` : '--';
+      const depolStr = depolRatio !== null && depolRatio !== undefined ? depolRatio.toFixed(3) : '--';
       tr.innerHTML = `
         <td><span class="raman-color-dot" style="background:${win.color};margin-right:5px;"></span><strong>${this.escapeHtml(win.name)}</strong></td>
         <td>[${result.window.xLow.toFixed(1)}, ${result.window.xHigh.toFixed(1)}]</td>
@@ -1701,6 +2072,8 @@ class RamanStudioApp {
         <td>${s.dolpPercent !== null ? `${s.dolpPercent.toFixed(1)}%` : '--'}</td>
         <td>${s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '--'}</td>
         <td style="font-weight:700;color:${cohColor};">${cohStr}</td>
+        <td>${decayStr}</td>
+        <td style="font-weight:600;color:#ea580c;">${depolStr}</td>
         <td>${s.rmse !== null ? s.rmse.toFixed(2) : '--'}</td>
         <td>${this.escapeHtml(s.symmetryLabel)}</td>
         <td>
@@ -1804,10 +2177,14 @@ class RamanStudioApp {
     }
     const ok = XlsxExporter.exportRamanMultiPeak({
       matrix: this.matrix,
+      refMatrix: this.refMatrix,
       extractedList: this.extractedList,
       polarCfg: this.getPolarConfig(),
       rayleighCfg: this.getRayleighConfig(),
-      stokesOnly: Boolean(document.getElementById('ramanChkStokesOnly')?.checked)
+      stokesOnly: Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
+      despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+      despikeInfo: this.lastDespikeInfo,
+      shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0
     });
     if (ok) {
       this.showToast('已导出多峰偏振分析 Excel (.xlsx)');

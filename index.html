@@ -709,15 +709,21 @@
               </div>
               <div id="ramanDropZone" class="drop-zone" role="button" tabindex="0" style="padding:0.7rem 0.5rem;font-size:0.75rem;">
                 <svg class="drop-zone-icon"><use href="#i-import"/></svg>
-                <span>点击或拖入 .xlsx / .txt / .csv 光谱文件</span>
-                <input id="ramanFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" style="display:none;">
+                <span>点击或拖入 .xlsx / .txt / .csv (支持 WITec 多文件自动合并)</span>
+                <input id="ramanFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" multiple style="display:none;">
               </div>
               <div style="display:flex;gap:0.4rem;margin-top:0.45rem;">
                 <button id="ramanBtnPaste" class="btn btn-secondary btn-sm" type="button" style="flex:1;">粘贴矩阵</button>
                 <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled>导出 Excel</button>
                 <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
               </div>
-              <div id="ramanDatasetStatus" style="margin-top:0.4rem;font-size:0.7rem;color:var(--text-muted);">未加载光谱矩阵</div>
+              <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
+                <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" multiple style="display:none;">
+                <button id="ramanBtnLoadRef" class="btn btn-secondary btn-xs" type="button" disabled style="flex:1;" title="加载同一微区的垂直 (⊥) 或对照构型矩阵，在极化图上同图叠加并计算退偏比 ρ">+ 叠加对照构型 (⊥ / ||)</button>
+                <button id="ramanBtnClearRef" class="btn btn-secondary btn-xs" type="button" style="display:none;" title="清除对照构型数据">清除对照</button>
+              </div>
+              <div id="ramanDatasetStatus" style="margin-top:0.35rem;font-size:0.7rem;color:var(--text-muted);">未加载光谱矩阵</div>
+              <div id="ramanRefStatus" style="display:none;margin-top:0.15rem;font-size:0.69rem;color:#ea580c;font-weight:600;"></div>
 
               <div class="form-group" id="ramanSheetField" style="display:none;margin-top:0.45rem;">
                 <label class="form-label" for="ramanSheetSelect">Excel 工作表</label>
@@ -731,6 +737,19 @@
                 </summary>
                 <div style="padding-top:0.45rem;">
                   <div class="form-group">
+                    <label class="form-label" for="ramanSelectScanPreset">WITec 扫描点数模板</label>
+                    <select id="ramanSelectScanPreset" class="select-input">
+                      <option value="custom">自定义参数</option>
+                      <option value="witec_73_360" selected>WITec 73点 · HWP 0°→360° (5°, 2周期)</option>
+                      <option value="witec_73_180">WITec 73点 · HWP 0°→180° (2.5°, 1周期)</option>
+                      <option value="witec_37_180">WITec 37点 · HWP 0°→180° (5°, 1周期)</option>
+                      <option value="witec_37_360">WITec 37点 · HWP 0°→360° (10°, 2周期)</option>
+                      <option value="witec_19_180">WITec 19点 · HWP 0°→180° (10°, 1周期)</option>
+                      <option value="witec_145_360">WITec 145点 · HWP 0°→360° (2.5°, 2周期)</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group" style="margin-top:0.4rem;">
                     <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.75rem;cursor:pointer;">
                       <input type="checkbox" id="ramanChkStokesOnly" checked>
                       <span>仅显示 Stokes 区 (&gt; 20 cm⁻¹)</span>
@@ -742,6 +761,22 @@
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-top:0.25rem;">
                       <input type="number" id="ramanInputRayleighMin" class="input-text" value="-50" step="5" title="屏蔽下限">
                       <input type="number" id="ramanInputRayleighMax" class="input-text" value="50" step="5" title="屏蔽上限">
+                    </div>
+                  </div>
+
+                  <div class="form-group" style="margin-top:0.4rem;padding-top:0.35rem;border-top:1px dashed var(--border-subtle);">
+                    <label style="display:flex;align-items:center;justify-content:space-between;font-size:0.74rem;cursor:pointer;">
+                      <span style="display:flex;align-items:center;gap:0.35rem;">
+                        <input type="checkbox" id="ramanChkDespike">
+                        <span>自动剔除宇宙射线尖峰</span>
+                      </span>
+                      <span id="ramanDespikeBadge" class="badge badge-secondary" style="font-size:0.65rem;">关闭</span>
+                    </label>
+                    <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.35rem;">
+                      <label class="form-label" for="ramanInputShiftOffset" style="margin:0;white-space:nowrap;">波数校准 Δω:</label>
+                      <input type="number" id="ramanInputShiftOffset" class="input-text" value="0" step="0.1" style="width:68px;padding:0.2rem 0.3rem;">
+                      <button id="ramanBtnCalibSi" class="btn btn-secondary btn-xs" type="button" disabled title="自动定位 508~532 cm⁻¹ 硅基底峰并校准至 520.7 cm⁻¹">Si 520.7</button>
+                      <button id="ramanBtnResetShift" class="btn btn-secondary btn-xs" type="button" title="重置波数偏移为 0">归零</button>
                     </div>
                   </div>
 
@@ -776,6 +811,20 @@
                       <label class="form-label" for="ramanInputAngleOffset" title="旋转全部极化图与拟合主轴的零位角度补偿">零位偏置 (°)</label>
                       <input type="number" id="ramanInputAngleOffset" class="input-text" value="0" step="1">
                     </div>
+                  </div>
+
+                  <div class="form-group" style="margin-top:0.3rem;">
+                    <label class="form-label" for="ramanSelectRotationDir">旋转方向</label>
+                    <select id="ramanSelectRotationDir" class="select-input">
+                      <option value="1" selected>逆时针 CCW (+1 · 默认)</option>
+                      <option value="-1">顺时针 CW (-1 · 镜像反向)</option>
+                    </select>
+                  </div>
+
+                  <div style="display:flex;gap:0.35rem;margin-top:0.45rem;padding-top:0.4rem;border-top:1px dashed var(--border-subtle);">
+                    <button id="ramanBtnExportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导出当前 WITec 机台参数与峰位预设 JSON">导出机台配置</button>
+                    <button id="ramanBtnImportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导入团队共享的 WITec 机台配置 JSON">导入机台配置</button>
+                    <input id="ramanProfileInput" type="file" accept=".json" style="display:none;">
                   </div>
                 </div>
               </details>
@@ -1278,6 +1327,8 @@
                     <th>调制度 DoLP</th>
                     <th>拟合优度 R²</th>
                     <th>周期一致性 r</th>
+                    <th>衰减 G2/G1</th>
+                    <th>退偏比 ρ</th>
                     <th>RMSE</th>
                     <th>主导对称性</th>
                     <th>精处理</th>

@@ -149,6 +149,133 @@ class RamanEngine {
     return selected.sort((a, b) => a.center - b.center);
   }
 
+  static get WITEC_SCAN_PRESETS() {
+    return [
+      { id: 'witec_73_360', label: 'WITec 73点 · HWP 0°→360° (5°, 2周期)', count: 73, startAngle: 0, stepAngle: 5, opticalFactor: 2 },
+      { id: 'witec_73_180', label: 'WITec 73点 · HWP 0°→180° (2.5°, 1周期)', count: 73, startAngle: 0, stepAngle: 2.5, opticalFactor: 2 },
+      { id: 'witec_37_180', label: 'WITec 37点 · HWP 0°→180° (5°, 1周期)', count: 37, startAngle: 0, stepAngle: 5, opticalFactor: 2 },
+      { id: 'witec_37_360', label: 'WITec 37点 · HWP 0°→360° (10°, 2周期)', count: 37, startAngle: 0, stepAngle: 10, opticalFactor: 2 },
+      { id: 'witec_19_180', label: 'WITec 19点 · HWP 0°→180° (10°, 1周期)', count: 19, startAngle: 0, stepAngle: 10, opticalFactor: 2 },
+      { id: 'witec_145_360', label: 'WITec 145点 · HWP 0°→360° (2.5°, 2周期)', count: 145, startAngle: 0, stepAngle: 2.5, opticalFactor: 2 }
+    ];
+  }
+
+  static suggestScanPreset(spectrumCount) {
+    return this.WITEC_SCAN_PRESETS.find(p => p.count === spectrumCount) || null;
+  }
+
+  /**
+   * Non-destructive cross-angle cosmic ray spike removal for polarized Raman matrices.
+   */
+  static removeCosmicRays(matrix, options = {}) {
+    if (!matrix || !matrix.spectra || matrix.spectra.length < 3) {
+      return { matrix, repairedPixels: 0, affectedSpectra: 0 };
+    }
+    const { sigmaThreshold = 10, minAbsJump = 40, rayleighMin = -50, rayleighMax = 50 } = options;
+    const { shiftAxis, spectra } = matrix;
+    const nRows = shiftAxis.length;
+    const nSpec = spectra.length;
+    const cleaned = spectra.map(col => Float64Array.from(col));
+
+    let repairedPixels = 0;
+    let affectedSpectra = 0;
+    const diffBuf = new Float64Array(nRows);
+
+    for (let s = 0; s < nSpec; s++) {
+      const prev = spectra[s === 0 ? 1 : s - 1];
+      const next = spectra[s === nSpec - 1 ? nSpec - 2 : s + 1];
+      const cur = spectra[s];
+      const absDiffs = [];
+
+      for (let r = 0; r < nRows; r++) {
+        const nbr = 0.5 * (prev[r] + next[r]);
+        const d = cur[r] - nbr;
+        diffBuf[r] = d;
+        const x = shiftAxis[r];
+        if (x < rayleighMin || x > rayleighMax) absDiffs.push(Math.abs(d));
+      }
+      if (absDiffs.length < 10) continue;
+      absDiffs.sort((a, b) => a - b);
+      const mad = absDiffs[Math.floor(absDiffs.length * 0.5)] || 1;
+      const robustSigma = Math.max(1, 1.4826 * mad);
+      const threshCross = Math.max(minAbsJump, sigmaThreshold * robustSigma);
+      const threshLocal = Math.max(minAbsJump * 0.6, (sigmaThreshold * 0.6) * robustSigma);
+
+      let specHit = false;
+      for (let r = 2; r < nRows - 2; r++) {
+        const x = shiftAxis[r];
+        if (x >= rayleighMin && x <= rayleighMax) continue;
+        if (diffBuf[r] > threshCross) {
+          const localBase = 0.5 * (cur[r - 2] + cur[r + 2]);
+          if (cur[r] - localBase > threshLocal) {
+            cleaned[s][r] = 0.5 * (prev[r] + next[r]);
+            repairedPixels++;
+            specHit = true;
+          }
+        }
+      }
+      if (specHit) affectedSpectra++;
+    }
+
+    return {
+      matrix: { ...matrix, spectra: cleaned },
+      repairedPixels,
+      affectedSpectra
+    };
+  }
+
+  /**
+   * Detect the Si substrate peak near 520.7 cm^-1 and return calibration shift offset.
+   */
+  static detectSiCalibrationOffset(matrix, targetSi = 520.7, minShift = 508, maxShift = 532) {
+    if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) {
+      return { found: false, detectedShift: null, offset: 0 };
+    }
+    const { shiftAxis } = matrix;
+    const summary = this.computeSummarySpectra(matrix, { enabled: false });
+    const mean = summary.mean;
+
+    let bestIdx = -1;
+    let bestVal = -Infinity;
+    let minVal = Infinity;
+    for (let i = 0; i < shiftAxis.length; i++) {
+      const x = shiftAxis[i];
+      if (x >= minShift && x <= maxShift) {
+        if (mean[i] > bestVal) {
+          bestVal = mean[i];
+          bestIdx = i;
+        }
+        if (mean[i] < minVal) minVal = mean[i];
+      }
+    }
+    if (bestIdx < 0 || bestVal - minVal < 5) {
+      return { found: false, detectedShift: null, offset: 0 };
+    }
+    const detectedShift = Number(shiftAxis[bestIdx].toFixed(2));
+    const offset = Number((targetSi - detectedShift).toFixed(3));
+    return { found: true, detectedShift, offset };
+  }
+
+  /**
+   * Non-destructively apply a constant wavenumber calibration shift offset (cm^-1).
+   */
+  static applyShiftOffset(matrix, shiftOffset = 0) {
+    if (!matrix || !Number.isFinite(shiftOffset) || Math.abs(shiftOffset) < 1e-6) {
+      return matrix;
+    }
+    const shifted = new Float64Array(matrix.shiftAxis.length);
+    for (let i = 0; i < matrix.shiftAxis.length; i++) {
+      shifted[i] = matrix.shiftAxis[i] + shiftOffset;
+    }
+    return {
+      ...matrix,
+      shiftAxis: shifted,
+      shiftMin: shifted[0],
+      shiftMax: shifted[shifted.length - 1],
+      shiftOffset
+    };
+  }
+
   static evalHarmonicFit(coeffs, deg) {
     if (!coeffs) return null;
     const rad = (deg * Math.PI) / 180;
@@ -188,6 +315,7 @@ class RamanEngine {
     const stepAngle = Number.isFinite(Number(polarCfg.stepAngle)) && Number(polarCfg.stepAngle) > 0 ? Number(polarCfg.stepAngle) : 5;
     const opticalFactor = Number.isFinite(Number(polarCfg.opticalFactor)) && Number(polarCfg.opticalFactor) > 0 ? Number(polarCfg.opticalFactor) : 2;
     const angleOffset = Number.isFinite(Number(polarCfg.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
+    const rotationDir = Number(polarCfg.rotationDir) === -1 ? -1 : 1;
     const normalize = Boolean(polarCfg.normalize);
     const selectedGroup = String(polarCfg.selectedGroup || 'mean');
 
@@ -237,10 +365,10 @@ class RamanEngine {
       const mechAngle = startAngle + s * stepAngle;
       const rawOpticalAngle = mechAngle * opticalFactor;
       const rawRel = rawOpticalAngle - startAngle * opticalFactor;
-      const opticalAngle = rawOpticalAngle + angleOffset;
+      const opticalAngle = rotationDir * rawOpticalAngle + angleOffset;
       const wrappedAngle = Number((((opticalAngle % 360) + 360) % 360).toFixed(4));
       const cycleIndex = Math.floor(Math.max(0, rawRel - 1e-9) / 360) + 1;
-      const cycleAngle = (rawRel > 1e-6 && Math.abs(rawRel % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6) ? 360 : wrappedAngle;
+      const cycleAngle = (rawRel > 1e-6 && Math.abs(rawRel % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) ? 360 : wrappedAngle;
 
       rawSeries.push({
         index: s + 1,
@@ -262,7 +390,7 @@ class RamanEngine {
         .filter(pt => pt.rawRel >= startRel - 1e-6 && pt.rawRel <= endRel + 1e-6)
         .map(pt => {
           const sliceProgress = Number((pt.rawRel - startRel).toFixed(4));
-          const cycAngle = (!isOverlap && Math.abs(angleOffset) < 1e-6) ? sliceProgress : pt.wrappedAngle;
+          const cycAngle = (!isOverlap && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) ? sliceProgress : pt.wrappedAngle;
           return {
             ...pt,
             sliceProgress,
@@ -285,7 +413,7 @@ class RamanEngine {
         }));
 
       let closingRawY = null;
-      if (!isOverlap && Math.abs(angleOffset) < 1e-6) {
+      if (!isOverlap && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) {
         const endPt = pts.find(p => p.sliceProgress >= 359.99);
         if (endPt) closingRawY = endPt.y;
       }
