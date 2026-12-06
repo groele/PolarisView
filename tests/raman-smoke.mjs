@@ -172,6 +172,59 @@ assert.equal(metaMap.Rotation_Direction, 'CW (-1)');
 assert.ok(String(metaMap.Cosmic_Ray_Removal).startsWith('on'));
 assert.ok(String(metaMap.WITec_Header_Meta_JSON).includes('1800 g/mm'));
 
+// 3h. Test PL (Photoluminescence) wavelength (nm) & photon energy (eV) auto-detection, conversion, fitting & XLSX export
+const plDemo = RamanEngine.createDemoPlMatrix();
+assert.equal(plDemo.spectrumCount, 73);
+assert.equal(RamanEngine.detectSpectralMode(demo), 'raman_cm');
+assert.equal(RamanEngine.detectSpectralMode(plDemo), 'pl_nm');
+const plSummary = RamanEngine.computeSummarySpectra(plDemo, { enabled: false });
+const plPeaks = RamanEngine.findTopPeaks(plDemo.shiftAxis, plSummary.mean, {
+  rayleighCfg: { enabled: false },
+  maxPeaks: 3,
+  minDistance: 15,
+  prominenceSpan: 35
+});
+assert.equal(plPeaks.length, 2, `Expected 2 PL peaks, got ${plPeaks.length}`);
+assert.ok(Math.abs(plPeaks[0].center - 652.0) < 1.0, `Unexpected PL exciton peak: ${plPeaks[0].center}`);
+assert.ok(Math.abs(plPeaks[1].center - 718.0) < 1.0, `Unexpected PL trion peak: ${plPeaks[1].center}`);
+
+const plNmFit = RamanEngine.extractPeakWindow(
+  plDemo,
+  { id: 'pl1', name: '652.0 nm', center: 652.0, halfWidth: 12, method: 'area_local_bg', enabled: true },
+  { startAngle: 0, stepAngle: 5, opticalFactor: 2, selectedGroup: 'mean' },
+  MalusFitter
+);
+assert.ok(plNmFit.stats.rSquaredPercent > 98, `PL nm fit R2 too low: ${plNmFit.stats.rSquaredPercent}`);
+assert.ok(Math.abs(plNmFit.stats.thetaMax - 42.0) < 1.5, `PL nm thetaMax mismatch: ${plNmFit.stats.thetaMax}`);
+
+const plEv = RamanEngine.convertSpectralAxis(plDemo, 'pl_nm', 'pl_ev');
+assert.equal(RamanEngine.detectSpectralMode({ ...plEv, fileName: 'sample_pl.xlsx', xAxisHeader: '' }), 'pl_ev');
+assert.ok(plEv.shiftAxis[0] < plEv.shiftAxis[plEv.shiftAxis.length - 1], 'Converted eV axis must be ascending');
+const evCenter = RamanEngine.HC_EV_NM / 652.0; // ~1.9016 eV
+const plEvFit = RamanEngine.extractPeakWindow(
+  plEv,
+  { id: 'pl_ev1', name: `${evCenter.toFixed(3)} eV`, center: evCenter, halfWidth: 0.03, method: 'area_local_bg', enabled: true },
+  { startAngle: 0, stepAngle: 5, opticalFactor: 2, selectedGroup: 'mean' },
+  MalusFitter
+);
+assert.ok(Math.abs((plEvFit.window.xHigh - plEvFit.window.xLow) - 0.06) < 0.005, 'eV halfWidth must not be clamped to 0.5');
+assert.ok(plEvFit.stats.rSquaredPercent > 98, `PL eV fit R2 too low: ${plEvFit.stats.rSquaredPercent}`);
+assert.ok(Math.abs(plEvFit.stats.thetaMax - 42.0) < 1.5, `PL eV thetaMax mismatch: ${plEvFit.stats.thetaMax}`);
+
+const plXlsxBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
+  matrix: plEv,
+  extractedList: [{ win: { id: 'pl_ev1', name: '1.902 eV', center: Number(evCenter.toFixed(3)), halfWidth: 0.03, method: 'area_local_bg', enabled: true }, result: plEvFit }],
+  polarCfg: { startAngle: 0, stepAngle: 5, opticalFactor: 2, selectedGroup: 'mean', normalize: false },
+  rayleighCfg: { enabled: false },
+  stokesOnly: false,
+  spectralMode: 'pl_ev'
+});
+const plParsed = await XlsxReader.parseXlsxBuffer(await plXlsxBlob.arrayBuffer());
+assert.ok(plParsed.sheets.Fit_Summary[0].includes('Center_eV'));
+const plMetaMap = Object.fromEntries(plParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
+assert.equal(plMetaMap.Spectral_Mode, 'pl_ev');
+assert.equal(plMetaMap.X_Axis_Unit, 'eV');
+
 // 4. Optional local real-data verification if ../Raman LP.xlsx is present
 let localTested = false;
 const lpUrl = new URL('../../Raman LP.xlsx', import.meta.url);

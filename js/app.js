@@ -1798,7 +1798,7 @@ class PolarizationApp {
     if (matrixLines.length >= 10) {
       window.ramanStudio.setWorkspaceMode('raman');
       window.ramanStudio.loadPastedText(text, sourceName);
-      window.ramanStudio.showToast('检测到多列光谱矩阵，已自动切换至 Raman 多峰矩阵模式');
+      window.ramanStudio.showToast('检测到多列光谱矩阵，已自动切换至光谱矩阵模式 (Raman/PL)');
       return true;
     }
     return false;
@@ -1838,7 +1838,7 @@ class PolarizationApp {
           if (window.ramanStudio) {
             window.ramanStudio.setWorkspaceMode('raman');
             await window.ramanStudio.loadFile(file);
-            window.ramanStudio.showToast('检测到光谱矩阵，已自动切换至 Raman 多峰矩阵模式');
+            window.ramanStudio.showToast('检测到光谱矩阵，已自动切换至光谱矩阵模式 (Raman/PL)');
           }
           return;
         }
@@ -2206,9 +2206,9 @@ class PolarizationApp {
 
   getAppVersion() {
     try {
-      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.3.0';
+      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.4.0';
     } catch (e) {
-      return '3.3.0';
+      return '3.4.0';
     }
   }
 

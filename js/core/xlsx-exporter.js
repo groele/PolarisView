@@ -74,15 +74,18 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, spectralMode } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled);
     if (!matrix || enabled.length === 0) return null;
 
     const hasRef = enabled.some(e => Boolean(e.refResult));
+    const modeId = spectralMode || 'raman_cm';
+    const unitTag = modeId === 'pl_nm' ? 'nm' : (modeId === 'pl_ev' ? 'eV' : 'cm-1');
+    const axisPrec = modeId === 'pl_ev' ? 4 : 2;
 
     // Sheet 1: Fit Summary & Peak Parameters
     const summaryRows = [[
-      'Peak_Name', 'Center_cm-1', 'HalfWidth_cm-1', 'Range_Low_cm-1', 'Range_High_cm-1',
+      'Peak_Name', `Center_${unitTag}`, `HalfWidth_${unitTag}`, `Range_Low_${unitTag}`, `Range_High_${unitTag}`,
       'Extraction_Method', 'Theta_Max_deg', 'Theta_Min_deg', 'Extinction_Ratio',
       'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'Depol_Ratio_rho', 'RMSE', 'Symmetry',
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
@@ -98,8 +101,8 @@ class XlsxExporter {
         win.name,
         win.center,
         win.halfWidth,
-        Number(result.window.xLow.toFixed(2)),
-        Number(result.window.xHigh.toFixed(2)),
+        Number(result.window.xLow.toFixed(axisPrec)),
+        Number(result.window.xHigh.toFixed(axisPrec)),
         win.method,
         s.thetaMax ?? '',
         s.thetaMin ?? '',
@@ -205,12 +208,14 @@ class XlsxExporter {
     const metaRows = [
       ['Field', 'Value'],
       ['Source_File', matrix.fileName || ''],
+      ['Spectral_Mode', modeId],
+      ['X_Axis_Unit', unitTag],
       ['Reference_Config_File', refMatrix?.fileName || 'none'],
       ['Exported_UTC', new Date().toISOString()],
       ['Spectrum_Rows', matrix.rowCount],
       ['Spectrum_Count', matrix.spectrumCount],
-      ['Shift_Range_cm-1', `${matrix.shiftMin.toFixed(2)} to ${matrix.shiftMax.toFixed(2)}`],
-      ['Wavenumber_Shift_Offset_cm-1', shiftOffset || 0],
+      [`Axis_Range_${unitTag}`, `${matrix.shiftMin.toFixed(axisPrec)} to ${matrix.shiftMax.toFixed(axisPrec)}`],
+      [`Axis_Shift_Offset_${unitTag}`, shiftOffset || 0],
       ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts in ${despikeInfo?.affectedSpectra || 0} spectra)` : 'off'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
@@ -237,7 +242,8 @@ class XlsxExporter {
   static exportRamanMultiPeak(payload) {
     const blob = this.buildRamanMultiPeakWorkbook(payload);
     if (!blob) return false;
-    this.download(blob, `raman_multipeak_polar_${this.fileStamp()}.xlsx`);
+    const prefix = String(payload?.spectralMode || '').startsWith('pl_') ? 'pl' : 'raman';
+    this.download(blob, `${prefix}_multipeak_polar_${this.fileStamp()}.xlsx`);
     return true;
   }
 

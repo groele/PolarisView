@@ -361,6 +361,7 @@ class XlsxReader {
     return {
       fileName: `${groupName} (${sorted.length} 文件)`,
       hasHeader: false,
+      xAxisHeader: matrices[0]?.xAxisHeader || '',
       rowCount: nRows,
       spectrumCount: mergedSpectra.length,
       isSingleSpectrum: mergedSpectra.length === 1,
@@ -374,7 +375,7 @@ class XlsxReader {
   }
 
   /**
-   * Convert a 2D table (rows x cols) into a structured Raman spectral dataset.
+   * Convert a 2D table (rows x cols) into a structured spectral dataset (Raman / PL).
    */
   static buildSpectralMatrix(rows, fileName = 'dataset', witecMeta = {}) {
     if (!Array.isArray(rows) || rows.length < 3) {
@@ -384,9 +385,10 @@ class XlsxReader {
     // Detect if row 0 is a header row (contains non-numeric text)
     const firstRow = rows[0];
     const hasHeader = firstRow.some(cell => typeof cell === 'string' && cell.trim() !== '' && !Number.isFinite(Number(cell)));
+    const xAxisHeader = hasHeader && firstRow[0] !== null && firstRow[0] !== undefined ? String(firstRow[0]).trim() : '';
     const dataRows = hasHeader ? rows.slice(1) : rows;
     const numCols = Math.max(...dataRows.map(r => r.length));
-    if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为拉曼位移，第 2 列起为光谱强度）');
+    if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为光谱横轴，第 2 列起为光谱强度）');
 
     const pairs = [];
     const colHasNumeric = new Array(numCols - 1).fill(false);
@@ -410,7 +412,7 @@ class XlsxReader {
       if (colHasNumeric[c]) validColIndices.push(c);
     }
     if (pairs.length < 3 || validColIndices.length === 0) {
-      throw new Error('未解析到足够的有效拉曼位移或光谱强度数值行');
+      throw new Error('未解析到足够的有效光谱横轴或强度数值行');
     }
 
     let needsSort = false;
@@ -437,6 +439,7 @@ class XlsxReader {
     return {
       fileName,
       hasHeader,
+      xAxisHeader,
       rowCount: shiftAxis.length,
       spectrumCount: spectra.length,
       isSingleSpectrum: spectra.length === 1,

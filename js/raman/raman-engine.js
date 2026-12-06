@@ -5,6 +5,186 @@
  */
 
 class RamanEngine {
+  static get HC_EV_NM() {
+    return 1239.841984;
+  }
+
+  static get SPECTRAL_MODES() {
+    return {
+      raman_cm: {
+        id: 'raman_cm',
+        kind: 'raman',
+        label: 'Raman (cm⁻¹)',
+        shortLabel: 'Raman',
+        axisTitle: 'Raman Shift (cm⁻¹)',
+        unit: 'cm⁻¹',
+        symbol: 'ω₀',
+        hwSymbol: '±Δω',
+        decimals: 1,
+        hwDecimals: 1,
+        defaultHalfWidth: 5,
+        minHalfWidth: 0.5,
+        maxSliderHw: 30,
+        centerStep: 1,
+        centerFineStep: 0.5,
+        hwStep: 0.5,
+        minPeakDistance: 12,
+        prominenceSpan: 20,
+        snapRadius: 6,
+        defaultStokesOnly: true,
+        defaultRayleigh: true,
+        supportsSiCalib: true
+      },
+      pl_nm: {
+        id: 'pl_nm',
+        kind: 'pl',
+        label: 'PL 波长 (nm)',
+        shortLabel: 'PL nm',
+        axisTitle: 'Wavelength (nm)',
+        unit: 'nm',
+        symbol: 'λ₀',
+        hwSymbol: '±Δλ',
+        decimals: 1,
+        hwDecimals: 1,
+        defaultHalfWidth: 12,
+        minHalfWidth: 0.5,
+        maxSliderHw: 80,
+        centerStep: 2,
+        centerFineStep: 0.5,
+        hwStep: 1,
+        minPeakDistance: 15,
+        prominenceSpan: 35,
+        snapRadius: 8,
+        defaultStokesOnly: false,
+        defaultRayleigh: false,
+        supportsSiCalib: false
+      },
+      pl_ev: {
+        id: 'pl_ev',
+        kind: 'pl',
+        label: 'PL 能量 (eV)',
+        shortLabel: 'PL eV',
+        axisTitle: 'Photon Energy (eV)',
+        unit: 'eV',
+        symbol: 'E₀',
+        hwSymbol: '±ΔE',
+        decimals: 3,
+        hwDecimals: 3,
+        defaultHalfWidth: 0.03,
+        minHalfWidth: 0.002,
+        maxSliderHw: 0.2,
+        centerStep: 0.01,
+        centerFineStep: 0.002,
+        hwStep: 0.005,
+        minPeakDistance: 0.04,
+        prominenceSpan: 0.1,
+        snapRadius: 0.025,
+        defaultStokesOnly: false,
+        defaultRayleigh: false,
+        supportsSiCalib: false
+      }
+    };
+  }
+
+  static getSpectralMode(modeId = 'raman_cm') {
+    return this.SPECTRAL_MODES[modeId] || this.SPECTRAL_MODES.raman_cm;
+  }
+
+  static formatCompanionUnit(val, modeId = 'raman_cm') {
+    const v = Number(val);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    if (modeId === 'pl_nm') return `${(this.HC_EV_NM / v).toFixed(3)} eV`;
+    if (modeId === 'pl_ev') return `${(this.HC_EV_NM / v).toFixed(1)} nm`;
+    return '';
+  }
+
+  /**
+   * Auto-detect whether a spectral matrix is Raman (cm^-1), PL wavelength (nm), or PL photon energy (eV).
+   */
+  static detectSpectralMode(matrix) {
+    if (!matrix || !matrix.shiftAxis || matrix.shiftAxis.length === 0) return 'raman_cm';
+    const xMin = matrix.shiftMin;
+    const xMax = matrix.shiftMax;
+    const xHeader = String(matrix.xAxisHeader || '').toLowerCase();
+    const fileName = String(matrix.fileName || '').toLowerCase();
+    const metaText = Object.entries(matrix.witecMeta || {})
+      .map(([k, v]) => `${k}:${v}`)
+      .join(' ')
+      .toLowerCase();
+    const hintText = `${xHeader} ${metaText}`;
+
+    // 1. Explicit axis/metadata unit hints
+    if (/\bev\b|photon\s*energy|能量/.test(hintText) && !/cm-?1|1\/cm/.test(hintText) && xMax <= 15) {
+      return 'pl_ev';
+    }
+    if (/\bnm\b|wavelength|波长/.test(xHeader) && !/cm-?1|1\/cm/.test(xHeader) && xMin > 100 && xMax <= 3500) {
+      return 'pl_nm';
+    }
+    if (/cm-?1|cm\^-1|1\/cm|raman\s*shift|wavenumber|拉曼/.test(xHeader)) {
+      return 'raman_cm';
+    }
+
+    // 2. Explicit filename hints
+    const isPlName = /(^|[\s_\-.])pl([\s_\-.]|$)|photoluminescence|luminescence|荧光|发光/.test(fileName);
+    const isRamanName = /raman|拉曼/.test(fileName);
+    if (isPlName && !isRamanName) {
+      return (xMin >= 0.2 && xMax <= 10) ? 'pl_ev' : 'pl_nm';
+    }
+    if (isRamanName && !isPlName) {
+      return 'raman_cm';
+    }
+
+    // 3. Headerless numeric range fallback (e.g. WITec Excel exports)
+    if (xMin >= 0.2 && xMax <= 10 && (xMax - xMin) <= 8) {
+      return 'pl_ev';
+    }
+    if (xMin >= 350 && xMax <= 2200) {
+      return 'pl_nm';
+    }
+    return 'raman_cm';
+  }
+
+  /**
+   * Non-destructively convert a PL spectral matrix between wavelength (nm) and photon energy (eV).
+   * Preserves strictly ascending X-axis order.
+   */
+  static convertSpectralAxis(matrix, fromMode, toMode) {
+    if (!matrix || fromMode === toMode) return matrix;
+    const isPlPair = (fromMode === 'pl_nm' && toMode === 'pl_ev') || (fromMode === 'pl_ev' && toMode === 'pl_nm');
+    if (!isPlPair) return matrix;
+
+    const { shiftAxis, spectra } = matrix;
+    const validRows = [];
+    for (let i = 0; i < shiftAxis.length; i++) {
+      if (shiftAxis[i] > 1e-6) {
+        validRows.push({ origIdx: i, newX: this.HC_EV_NM / shiftAxis[i] });
+      }
+    }
+    if (validRows.length < 3) return matrix;
+    validRows.sort((a, b) => a.newX - b.newX);
+
+    const n = validRows.length;
+    const newShift = new Float64Array(n);
+    for (let i = 0; i < n; i++) newShift[i] = validRows[i].newX;
+
+    const newSpectra = spectra.map(col => {
+      const out = new Float64Array(n);
+      for (let i = 0; i < n; i++) out[i] = col[validRows[i].origIdx];
+      return out;
+    });
+
+    return {
+      ...matrix,
+      rowCount: n,
+      shiftAxis: newShift,
+      spectra: newSpectra,
+      shiftMin: newShift[0],
+      shiftMax: newShift[n - 1],
+      convertedFrom: fromMode,
+      convertedTo: toMode
+    };
+  }
+
   static get DEFAULT_PALETTE() {
     return [
       '#2563eb', // blue
@@ -53,6 +233,7 @@ class RamanEngine {
     return {
       fileName: 'Demo_ReS2_Si_Polarized_Raman',
       hasHeader: false,
+      xAxisHeader: 'Raman Shift (cm-1)',
       rowCount: nRows,
       spectrumCount: nSpec,
       isSingleSpectrum: false,
@@ -61,6 +242,50 @@ class RamanEngine {
       columnLabels,
       shiftMin: shiftList[0],
       shiftMax: shiftList[nRows - 1]
+    };
+  }
+
+  /**
+   * Generate a realistic 2-peak polarized PL matrix (anisotropic 2D exciton X @ 652 nm + trion/defect @ 718 nm, 73 HWP angles).
+   */
+  static createDemoPlMatrix() {
+    const wlList = [];
+    for (let x = 550; x <= 840; x += 0.5) wlList.push(Number(x.toFixed(2)));
+    const nRows = wlList.length;
+    const nSpec = 73;
+    const gauss = (x, x0, sigma) => Math.exp(-0.5 * Math.pow((x - x0) / sigma, 2));
+
+    const spectra = [];
+    const columnLabels = [];
+    for (let s = 0; s < nSpec; s++) {
+      const alpha = s * 5;
+      const thetaRad = (2 * alpha * Math.PI) / 180;
+      const iExciton = 3200 * (0.12 + 0.88 * Math.pow(Math.cos(thetaRad - (42 * Math.PI) / 180), 2));
+      const iTrion = 1450 * (0.30 + 0.70 * Math.pow(Math.cos(thetaRad - (125 * Math.PI) / 180), 2));
+
+      const col = new Float64Array(nRows);
+      for (let r = 0; r < nRows; r++) {
+        const x = wlList[r];
+        const bg = 180 + 0.08 * (x - 550);
+        const noise = Math.sin(r * 1.9 + s * 2.7) * 9.0;
+        col[r] = bg + iExciton * gauss(x, 652.0, 10.5) + iTrion * gauss(x, 718.0, 16.0) + noise;
+      }
+      spectra.push(col);
+      columnLabels.push(`${alpha}°`);
+    }
+
+    return {
+      fileName: 'Demo_2D_Exciton_Polarized_PL',
+      hasHeader: true,
+      xAxisHeader: 'Wavelength (nm)',
+      rowCount: nRows,
+      spectrumCount: nSpec,
+      isSingleSpectrum: false,
+      shiftAxis: Float64Array.from(wlList),
+      spectra,
+      columnLabels,
+      shiftMin: wlList[0],
+      shiftMax: wlList[nRows - 1]
     };
   }
 
@@ -105,6 +330,8 @@ class RamanEngine {
     const {
       rayleighCfg = { enabled: true, min: -50, max: 50 },
       minDistanceCm = 12,
+      minDistance = minDistanceCm,
+      prominenceSpan = Math.max(minDistance * 1.8, 1e-4),
       maxPeaks = 6,
       minProminenceRatio = 0.04
     } = options;
@@ -121,15 +348,15 @@ class RamanEngine {
       if (y > globalMax) globalMax = y;
       if (y > meanSpectrum[i - 1] && y >= meanSpectrum[i + 1]) {
         let leftMin = y;
-        for (let l = i - 1; l >= 0 && shiftAxis[i] - shiftAxis[l] <= 20; l--) {
+        for (let l = i - 1; l >= 0 && shiftAxis[i] - shiftAxis[l] <= prominenceSpan; l--) {
           if (meanSpectrum[l] < leftMin) leftMin = meanSpectrum[l];
         }
         let rightMin = y;
-        for (let r = i + 1; r < shiftAxis.length && shiftAxis[r] - shiftAxis[i] <= 20; r++) {
+        for (let r = i + 1; r < shiftAxis.length && shiftAxis[r] - shiftAxis[i] <= prominenceSpan; r++) {
           if (meanSpectrum[r] < rightMin) rightMin = meanSpectrum[r];
         }
         const prominence = y - Math.max(leftMin, rightMin);
-        candidates.push({ index: i, center: Number(x.toFixed(2)), intensity: y, prominence });
+        candidates.push({ index: i, center: Number(x.toFixed(4)), intensity: y, prominence });
       }
     }
 
@@ -141,7 +368,7 @@ class RamanEngine {
 
     const selected = [];
     for (const cand of filtered) {
-      if (selected.every(p => Math.abs(p.center - cand.center) >= minDistanceCm)) {
+      if (selected.every(p => Math.abs(p.center - cand.center) >= minDistance)) {
         selected.push(cand);
         if (selected.length >= maxPeaks) break;
       }
@@ -171,7 +398,8 @@ class RamanEngine {
     if (!matrix || !matrix.spectra || matrix.spectra.length < 3) {
       return { matrix, repairedPixels: 0, affectedSpectra: 0 };
     }
-    const { sigmaThreshold = 10, minAbsJump = 40, rayleighMin = -50, rayleighMax = 50 } = options;
+    const { sigmaThreshold = 10, minAbsJump = 40, rayleighEnabled = true, rayleighMin = -50, rayleighMax = 50 } = options;
+    const inMask = (x) => rayleighEnabled && x >= rayleighMin && x <= rayleighMax;
     const { shiftAxis, spectra } = matrix;
     const nRows = shiftAxis.length;
     const nSpec = spectra.length;
@@ -192,7 +420,7 @@ class RamanEngine {
         const d = cur[r] - nbr;
         diffBuf[r] = d;
         const x = shiftAxis[r];
-        if (x < rayleighMin || x > rayleighMax) absDiffs.push(Math.abs(d));
+        if (!inMask(x)) absDiffs.push(Math.abs(d));
       }
       if (absDiffs.length < 10) continue;
       absDiffs.sort((a, b) => a - b);
@@ -204,7 +432,7 @@ class RamanEngine {
       let specHit = false;
       for (let r = 2; r < nRows - 2; r++) {
         const x = shiftAxis[r];
-        if (x >= rayleighMin && x <= rayleighMax) continue;
+        if (inMask(x)) continue;
         if (diffBuf[r] > threshCross) {
           const localBase = 0.5 * (cur[r - 2] + cur[r + 2]);
           if (cur[r] - localBase > threshLocal) {
@@ -286,7 +514,7 @@ class RamanEngine {
   static extractPeakWindow(matrix, windowCfg, polarCfg = {}, fitterClass = null) {
     const { shiftAxis, spectra } = matrix;
     const center = Number(windowCfg.center);
-    const halfWidth = Math.max(0.5, Number(windowCfg.halfWidth) || 5);
+    const halfWidth = Math.max(1e-4, Number(windowCfg.halfWidth) || 5);
     const method = windowCfg.method || 'area_local_bg';
     const xLow = center - halfWidth;
     const xHigh = center + halfWidth;

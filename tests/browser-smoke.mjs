@@ -69,7 +69,26 @@ frame.addEventListener('load',async()=>{
     errors
   };
 
-  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck}); document.title='POLARISVIEW_TEST_DONE';
+  // Exercise PL (nm -> eV) workflow in real browser
+  d.getElementById('ramanBtnLoadPlDemo').click();
+  await new Promise(r=>setTimeout(r,300));
+  const plNmMode=w.ramanStudio.spectralMode;
+  const plNmCount=w.ramanStudio.extractedList.length;
+  const plNmFirstCenter=w.ramanStudio.windows[0]?.center;
+  d.getElementById('ramanBtnConvertPlAxis').click();
+  await new Promise(r=>setTimeout(r,300));
+  const plCheck={
+    plNmMode,
+    plNmCount,
+    plNmFirstCenter,
+    plEvMode:w.ramanStudio.spectralMode,
+    plEvFirstCenter:w.ramanStudio.windows[0]?.center,
+    plEvFirstHw:w.ramanStudio.windows[0]?.halfWidth,
+    plEvCardCount:d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length,
+    errors:errors.slice()
+  };
+
+  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck}); document.title='POLARISVIEW_TEST_DONE';
   } catch (err) {
     document.getElementById('result').textContent=JSON.stringify({fatal:String(err && err.stack || err)});
     document.title='POLARISVIEW_TEST_DONE';
@@ -98,7 +117,7 @@ try {
     '--headless=new', '--disable-gpu', '--disable-software-rasterizer',
     '--disable-extensions', '--disable-gpu-shader-disk-cache',
     '--no-first-run', '--no-default-browser-check', '--dump-dom',
-    '--virtual-time-budget=6000', `http://127.0.0.1:${port}/__browser_test__.html`
+    '--virtual-time-budget=8000', `http://127.0.0.1:${port}/__browser_test__.html`
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   chrome.stdout.setEncoding('utf8'); chrome.stderr.setEncoding('utf8');
@@ -128,7 +147,15 @@ try {
   assert.equal(result.ramanCheck.summaryRows, 3);
   assert.ok(result.ramanCheck.depolValues.every(v => Number.isFinite(v) && Math.abs(v - 1.0) < 0.05));
   assert.equal(result.ramanCheck.presetVal, 'witec_73_360');
-  console.log('PASS browser: honest empty state, independent-cycle analysis, sample overlay view, and integrated Raman WITec workflow');
+  assert.deepEqual(result.plCheck.errors, []);
+  assert.equal(result.plCheck.plNmMode, 'pl_nm');
+  assert.equal(result.plCheck.plNmCount, 2);
+  assert.ok(Math.abs(result.plCheck.plNmFirstCenter - 652) < 2, `Unexpected PL nm center: ${result.plCheck.plNmFirstCenter}`);
+  assert.equal(result.plCheck.plEvMode, 'pl_ev');
+  assert.ok(Math.abs(result.plCheck.plEvFirstCenter - 1.902) < 0.02, `Unexpected PL eV center: ${result.plCheck.plEvFirstCenter}`);
+  assert.ok(result.plCheck.plEvFirstHw > 0.01 && result.plCheck.plEvFirstHw < 0.1, `Unexpected PL eV halfWidth: ${result.plCheck.plEvFirstHw}`);
+  assert.equal(result.plCheck.plEvCardCount, 2);
+  console.log('PASS browser: honest empty state, independent-cycle analysis, sample overlay view, and integrated Raman/PL WITec workflow');
 } finally {
   server.close();
 }
