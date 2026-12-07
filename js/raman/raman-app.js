@@ -11,6 +11,8 @@ class RamanStudioApp {
     this.viewMode = 'grid'; // 'grid' | 'overlay'
     this.plotType = 'polar'; // 'polar' | 'line' | 'both'
     this.workbook = null;
+    this.primaryImportId = 0;
+    this.referenceImportId = 0;
     this.rawMatrix = null;
     this.matrix = null;
     this.refRawMatrix = null;
@@ -110,15 +112,15 @@ class RamanStudioApp {
     });
   }
 
-  showToast(message) {
+  showToast(message, isError = false) {
     const el = document.getElementById('ramanToast');
     if (!el) return;
     el.textContent = message;
-    el.style.display = 'block';
+    el.dataset.error = String(isError);
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
-      el.style.display = 'none';
-    }, 2200);
+      el.textContent = '';
+    }, isError ? 6500 : 2500);
   }
 
   getAxisSpec() {
@@ -528,6 +530,12 @@ class RamanStudioApp {
 
     const triggerImport = () => fileInput.click();
     dropZone.addEventListener('click', triggerImport);
+    dropZone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        triggerImport();
+      }
+    });
     document.getElementById('ramanBtnEmptyImport')?.addEventListener('click', triggerImport);
 
     dropZone.addEventListener('dragover', (e) => {
@@ -561,12 +569,7 @@ class RamanStudioApp {
       refInput.value = '';
     });
     document.getElementById('ramanBtnClearRef')?.addEventListener('click', () => {
-      this.refRawMatrix = null;
-      this.refMatrix = null;
-      const st = document.getElementById('ramanRefStatus');
-      const clr = document.getElementById('ramanBtnClearRef');
-      if (st) { st.style.display = 'none'; st.textContent = ''; }
-      if (clr) clr.style.display = 'none';
+      this.clearReference();
       this.recomputeAndRender();
       this.showToast('已清除对照构型数据');
     });
@@ -645,14 +648,10 @@ class RamanStudioApp {
     });
 
     const loadDemo = () => {
-      this.workbook = null;
-      document.getElementById('ramanSheetField').style.display = 'none';
       this.applyMatrix(RamanEngine.createDemoMatrix());
       this.showToast('已载入 3 峰偏振拉曼演示数据');
     };
     const loadPlDemo = () => {
-      this.workbook = null;
-      document.getElementById('ramanSheetField').style.display = 'none';
       this.applyMatrix(RamanEngine.createDemoPlMatrix());
       this.showToast('已载入 2 峰二维激子偏振 PL 演示数据 (nm)');
     };
@@ -682,11 +681,13 @@ class RamanStudioApp {
     // Paste modal
     const pasteModal = document.getElementById('ramanPasteModal');
     const pasteTextarea = document.getElementById('ramanPasteTextarea');
+    const pasteError = document.getElementById('ramanPasteError');
     const openPaste = () => {
-      pasteModal.style.display = 'flex';
-      pasteTextarea.focus();
+      pasteError.textContent = '';
+      pasteModal.showModal();
     };
-    const closePaste = () => { pasteModal.style.display = 'none'; };
+    const closePaste = () => pasteModal.close();
+    pasteTextarea.addEventListener('input', () => { pasteError.textContent = ''; });
 
     document.getElementById('ramanBtnPaste').addEventListener('click', openPaste);
     document.getElementById('ramanBtnEmptyPaste')?.addEventListener('click', openPaste);
@@ -695,32 +696,38 @@ class RamanStudioApp {
     document.getElementById('ramanBtnConfirmPaste').addEventListener('click', () => {
       const text = pasteTextarea.value;
       if (!text || !text.trim()) {
-        alert('请先粘贴光谱矩阵数据');
+        pasteError.textContent = '请先粘贴光谱矩阵数据。';
+        pasteTextarea.focus();
         return;
       }
       try {
         this.loadPastedText(text, '粘贴文本数据');
+        pasteTextarea.value = '';
         closePaste();
       } catch (err) {
-        alert(`解析失败: ${err.message || err}`);
+        pasteError.textContent = `解析失败：${err.message || err}`;
+        pasteTextarea.focus();
       }
     });
 
     window.addEventListener('paste', (e) => {
-      if (this.mode !== 'raman') return;
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (this.mode !== 'raman' || pasteModal.open || e.defaultPrevented) return;
+      const target = e.target;
+      if (target?.isContentEditable || target?.closest?.('input, textarea, select')) return;
       const text = e.clipboardData?.getData('text/plain');
       if (text && text.includes('\n')) {
         try {
           this.loadPastedText(text, '剪贴板数据');
-        } catch (_) {}
+          e.preventDefault();
+        } catch (err) {
+          this.showToast(`粘贴失败：${err.message || err}`, true);
+        }
       }
     });
 
     // Keyboard shortcuts in Raman mode
     window.addEventListener('keydown', (e) => {
-      if (this.mode !== 'raman' || !this.matrix) return;
+      if (this.mode !== 'raman' || !this.matrix || pasteModal.open || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -764,8 +771,13 @@ class RamanStudioApp {
     });
 
     document.getElementById('ramanSheetSelect').addEventListener('change', (e) => {
-      if (this.workbook && e.target.value) {
-        this.loadSheet(e.target.value, this.matrix?.fileName || 'workbook.xlsx');
+      if (!this.workbook || !e.target.value) return;
+      const { book, fileName, sheetName } = this.workbook;
+      try {
+        this.applyWorkbook(book, fileName, e.target.value);
+      } catch (err) {
+        e.target.value = sheetName;
+        this.showToast(`工作表读取失败：${err.message || err}`, true);
       }
     });
 
@@ -911,90 +923,94 @@ class RamanStudioApp {
     return this.windows.find(w => w.id === this.activeWindowId) || this.windows[0] || null;
   }
 
-  async decodeFileText(file) {
-    const buf = await file.arrayBuffer();
-    let text = new TextDecoder('utf-8').decode(buf);
-    if (text.includes('\uFFFD')) {
-      try { text = new TextDecoder('gbk').decode(buf); } catch (_) {}
-    }
-    return text;
-  }
-
-  async loadFiles(fileList, isRef = false) {
+  async loadFiles(fileList, isRef = false, { switchWorkspace = false, isCurrent = () => true } = {}) {
     const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-    if (files.length === 1) {
-      return this.loadFile(files[0], isRef);
-    }
+    if (files.length === 0) return false;
+    const importKey = isRef ? 'referenceImportId' : 'primaryImportId';
+    const requestId = ++this[importKey];
+    const canApply = () => requestId === this[importKey] && isCurrent();
+    const name = files[0].name;
+    this.showToast(files.length === 1 ? `正在读取 ${name}…` : `正在读取 ${files.length} 个光谱文件…`);
     try {
-      const items = await Promise.all(files.map(async f => ({
-        name: f.name,
-        text: await this.decodeFileText(f)
-      })));
-      const merged = XlsxReader.mergeTextFiles(items, isRef ? 'WITec_Ref_Merged' : 'WITec_Merged');
-      if (isRef) {
-        this.applyRefMatrix(merged);
-      } else {
-        this.workbook = null;
-        document.getElementById('ramanSheetField').style.display = 'none';
-        this.applyMatrix(merged);
+      if (files.length > 1 && files.some(file => /\.xlsx$/i.test(file.name))) {
+        throw new Error('Excel 请逐个导入。WITec 多文件合并支持 TXT、CSV、TSV 和 DAT。');
       }
-      this.showToast(`已自动合并 ${files.length} 个 WITec 光谱文件 (${merged.spectrumCount} 条光谱)`);
-    } catch (err) {
-      alert(`多文件合并失败: ${err.message || err}`);
-    }
-  }
-
-  async loadFile(file, isRef = false) {
-    try {
-      const name = file.name;
-      if (name.toLowerCase().endsWith('.xlsx')) {
-        const ab = await file.arrayBuffer();
-        const book = await XlsxReader.parseXlsxBuffer(ab);
+      if (/\.xlsx$/i.test(name)) {
+        const book = await XlsxReader.parseXlsxBuffer(await files[0].arrayBuffer());
+        if (!canApply()) return false;
         if (isRef) {
-          this.applyRefMatrix(XlsxReader.buildSpectralMatrix(book.sheets[book.sheetNames[0]], name));
+          this.applyRefMatrix(this.readWorkbookMatrix(book, name).matrix);
         } else {
-          this.workbook = book;
-          const sheetSel = document.getElementById('ramanSheetSelect');
-          const sheetField = document.getElementById('ramanSheetField');
-          sheetSel.innerHTML = this.workbook.sheetNames
-            .map(s => `<option value="${this.escapeHtml(s)}">${this.escapeHtml(s)}</option>`)
-            .join('');
-          sheetField.style.display = this.workbook.sheetNames.length > 1 ? 'block' : 'none';
-          this.loadSheet(this.workbook.sheetNames[0], name);
+          this.applyWorkbook(book, name);
         }
       } else {
-        const text = await this.decodeFileText(file);
-        const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(text);
-        const mat = XlsxReader.buildSpectralMatrix(rows, name, meta);
-        if (isRef) {
-          this.applyRefMatrix(mat);
+        const items = await Promise.all(files.map(async file => ({
+          name: file.name,
+          text: (await XlsxReader.readTextFile(file)).text
+        })));
+        if (!canApply()) return false;
+        let matrix;
+        if (items.length === 1) {
+          const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(items[0].text);
+          matrix = XlsxReader.buildSpectralMatrix(rows, name, meta);
         } else {
-          this.workbook = null;
-          document.getElementById('ramanSheetField').style.display = 'none';
-          this.applyMatrix(mat);
+          matrix = XlsxReader.mergeTextFiles(items, isRef ? 'WITec_Ref_Merged' : 'WITec_Merged');
+        }
+        if (isRef) {
+          this.applyRefMatrix(matrix);
+        } else {
+          this.applyMatrix(matrix);
         }
       }
-      this.showToast(isRef ? `已叠加对照构型: ${name}` : `已导入 ${name}`);
+      if (switchWorkspace) this.setWorkspaceMode('raman');
+      const action = isRef ? '已叠加对照构型' : '已导入';
+      this.showToast(files.length === 1 ? `${action}：${name}` : `${action}：${files.length} 个 WITec 文件（${(isRef ? this.refRawMatrix : this.rawMatrix).spectrumCount} 条光谱）`);
+      return true;
     } catch (err) {
-      alert(`文件加载失败: ${err.message || err}`);
+      if (canApply()) {
+        this.showToast(`${isRef ? '对照谱' : '光谱'}导入失败：${err.message || err}`, true);
+      }
+      return false;
     }
   }
 
   loadPastedText(text, sourceName = '粘贴文本数据') {
-    this.workbook = null;
-    document.getElementById('ramanSheetField').style.display = 'none';
     const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(text);
     this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, sourceName, meta));
-    this.showToast(`已解析${sourceName}`);
+    this.showToast(`已导入：${sourceName}`);
   }
 
-  loadSheet(sheetName, fileName) {
-    const rows = this.workbook.sheets[sheetName];
-    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, `${fileName} [${sheetName}]`));
+  readWorkbookMatrix(book, fileName, selectedSheet) {
+    for (const sheetName of selectedSheet ? [selectedSheet] : book.sheetNames) {
+      try {
+        const matrix = XlsxReader.buildSpectralMatrix(book.sheets[sheetName], `${fileName} [${sheetName}]`);
+        return { matrix, sheetName };
+      } catch (err) {
+        if (selectedSheet) throw err;
+      }
+    }
+    throw new Error('工作簿中没有可读取的光谱数据表。');
+  }
+
+  applyWorkbook(book, fileName, selectedSheet) {
+    const { matrix, sheetName } = this.readWorkbookMatrix(book, fileName, selectedSheet);
+    this.applyMatrix(matrix, { book, fileName, sheetName });
+  }
+
+  clearReference() {
+    this.referenceImportId++;
+    this.refRawMatrix = null;
+    this.refMatrix = null;
+    const status = document.getElementById('ramanRefStatus');
+    status.textContent = '';
+    status.style.display = 'none';
+    document.getElementById('ramanBtnClearRef').style.display = 'none';
   }
 
   applyRefMatrix(matrix) {
+    if (!this.rawMatrix || this.rawMatrix.isSingleSpectrum || matrix.isSingleSpectrum) {
+      throw new Error('叠加对照需要两份偏振光谱矩阵，每份至少包含两条光谱。');
+    }
     this.refRawMatrix = matrix;
     const st = document.getElementById('ramanRefStatus');
     const clr = document.getElementById('ramanBtnClearRef');
@@ -1054,7 +1070,15 @@ class RamanStudioApp {
     return working;
   }
 
-  applyMatrix(matrix) {
+  applyMatrix(matrix, workbook = null) {
+    const hadReference = Boolean(this.refRawMatrix);
+    this.primaryImportId++;
+    this.clearReference();
+    this.workbook = workbook;
+    const sheetSelect = document.getElementById('ramanSheetSelect');
+    sheetSelect.replaceChildren(...(workbook?.book.sheetNames || []).map(name => new Option(name, name)));
+    if (workbook) sheetSelect.value = workbook.sheetName;
+    document.getElementById('ramanSheetField').style.display = workbook?.book.sheetNames.length > 1 ? 'block' : 'none';
     this.rawMatrix = matrix;
     const detectedMode = RamanEngine.detectSpectralMode(matrix);
     this.nativeSpectralMode = detectedMode;
@@ -1114,7 +1138,8 @@ class RamanStudioApp {
     rangeEl.value = 0;
 
     document.getElementById('ramanDatasetStatus').textContent =
-      `已加载 [${detectedSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)`;
+      `已加载 [${detectedSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)` +
+      (hadReference ? ' · 已解除上一份对照谱的关联' : '');
     document.getElementById('ramanSpectrumHint').textContent =
       `快捷键: ←/→ 调峰位 · [/] 调缝宽 · 1~9 切窗口`;
 
@@ -1158,7 +1183,7 @@ class RamanStudioApp {
     const profile = {
       app: 'PolarisView',
       type: 'witec_rig_profile',
-      version: '3.4.0',
+      version: '3.4.1',
       exportedAt: new Date().toISOString(),
       settings: {
         spectralMode: this.spectralMode,

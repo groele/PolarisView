@@ -17,8 +17,8 @@ PolarisView is designed for polarization-optics workflows such as rotating-HWP/a
 
 ### Data import and quality gate
 
-- Supports editable point tables, pasted text, and dropped `.txt` / `.csv` / `.dat` files, with UTF-8 and GBK decoding attempts.
-- Accepts two-column `x, intensity` or one-column intensity input; mixed headers and extra numeric columns are rejected with line-level diagnostics.
+- Paste text or select or drop `.xlsx`, `.txt`, `.csv`, `.tsv`, and `.dat` files. Text import tries UTF-8 and GBK. One-column intensity and two-column angle–intensity sequences open in the single-channel workspace. Multi-column spectral matrices open in the Raman/PL workspace.
+- Select or drop multiple WITec text files from either import area. If a spectral matrix has a missing intensity, the import reports the affected row and column and keeps the current dataset available.
 - Audits point count, angular coverage, duplicate x values, ordering, cycle coherence, reused source points, clipping, phase alignment, and fit-matrix stability.
 - Hiding a data group from the legend also excludes it from mean, SD/SE, smoothing, and harmonic fitting; showing it again immediately restores it to analysis.
 - Independent-cycle mode is the default and counts each source point exactly once; legacy sliding windows are diagnostic only.
@@ -88,4 +88,4 @@ Pol.txt                        Optional measured example
 
 ## Version
 
-Current extension version: **v3.4.0** (unified polarized Raman `cm⁻¹` and PL `nm`/`eV` spectral matrix studio with auto-detection, lossless `nm ↔ eV` conversion, WITec multi-file merge, cross-angle cosmic ray removal, dual-config `||`/`⊥` overlay, and rig profiles).
+Current extension version: **v3.4.1** (unified polarized Raman `cm⁻¹` and PL `nm`/`eV` spectral matrix studio with auto-detection, lossless `nm ↔ eV` conversion, WITec multi-file merge, cross-angle cosmic ray removal, dual-config `||`/`⊥` overlay, and rig profiles; a failed import keeps the previous dataset).

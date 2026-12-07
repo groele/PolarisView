@@ -15,14 +15,14 @@ const candidates = process.platform === 'win32'
   : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 
 let chromePath = '';
-for (const candidate of candidates) {
+for (const candidate of [process.env.POLARISVIEW_BROWSER_PATH, ...candidates].filter(Boolean)) {
   try { await readFile(candidate); chromePath = candidate; break; } catch {}
 }
 if (!chromePath) throw new Error('Chrome/Chromium executable not found.');
 
 const sample = await readFile('Pol.txt', 'utf8');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain' };
-const runner = `<!doctype html><meta charset="utf-8"><title>RUNNING</title><iframe id="app" src="/index.html" style="width:1440px;height:900px;border:0"></iframe><pre id="result">RUNNING</pre><script>
+const runner = String.raw`<!doctype html><meta charset="utf-8"><title>RUNNING</title><iframe id="app" src="/index.html" style="width:1440px;height:900px;border:0"></iframe><pre id="result">RUNNING</pre><script>
 const frame=document.getElementById('app');
 frame.addEventListener('load',async()=>{
   try {
@@ -85,10 +85,86 @@ frame.addEventListener('load',async()=>{
     plEvFirstCenter:w.ramanStudio.windows[0]?.center,
     plEvFirstHw:w.ramanStudio.windows[0]?.halfWidth,
     plEvCardCount:d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length,
+    previousRefCleared:!w.ramanStudio.refRawMatrix && w.ramanStudio.extractedList.every(item=>item.depolRatio===null),
     errors:errors.slice()
   };
 
-  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck}); document.title='POLARISVIEW_TEST_DONE';
+  const el=id=>d.getElementById(id);
+  const pause=()=>new Promise(r=>setTimeout(r,40));
+  const waitFor=async predicate=>{
+    for(let i=0;i<25;i++){if(predicate())return;await pause();}
+    throw new Error('Import did not finish');
+  };
+  const studio=w.ramanStudio;
+  let pickerOpened=false;
+  const inputClick=el('ramanFileInput').click;
+  el('ramanFileInput').click=()=>{pickerOpened=true;};
+  el('ramanDropZone').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  el('ramanFileInput').click=inputClick;
+  el('ramanBtnPaste').focus();
+  el('ramanBtnPaste').click();
+  const dialog=el('ramanPasteModal'), draft=el('ramanPasteTextarea');
+  const pasteFocused=d.activeElement===draft;
+  const currentSpectra=studio.rawMatrix;
+  draft.value='Shift,A,B\n100,10,20\n150,,40\n200,50,60';
+  el('ramanBtnConfirmPaste').click();
+  const invalidPastePreserved=dialog.open && draft.value.includes('150,,40') &&
+    el('ramanPasteError').textContent.includes('第 2 列') && studio.rawMatrix===currentSpectra;
+  el('ramanBtnCancelPaste').click();
+  const pasteFocusRestored=d.activeElement===el('ramanBtnPaste');
+
+  studio.setWorkspaceMode('single');
+  const makeBook=sheets=>w.eval('XlsxExporter').createWorkbook(sheets);
+  const twoColumn=new w.File([makeBook([{name:'Angle',rows:Array.from({length:361},(_,i)=>[i,100+Math.cos(i/10)])}])],'long-scan.xlsx');
+  const chooseFiles=(picker,...files)=>{
+    const transfer=new w.DataTransfer();
+    files.forEach(file=>transfer.items.add(file));
+    picker.files=transfer.files;
+    picker.dispatchEvent(new w.Event('change',{bubbles:true}));
+  };
+  chooseFiles(el('fileInput'),twoColumn);
+  await waitFor(()=>w.app.sourceMetadata.fileName==='long-scan.xlsx');
+  const singleScan=studio.mode==='single' && w.app.currentRawPoints.length===361 && !el('fileInput').value;
+  const keptSingleText=el('rawDataInput').value;
+  el('rawDataInput').value='Shift,A,B\n100,1,2\n150,3,4\n200,5,6';
+  el('rawDataInput').dispatchEvent(new w.Event('input',{bubbles:true}));
+  const matrixPaste=studio.mode==='raman' && studio.rawMatrix.spectrumCount===2 && el('rawDataInput').value===keptSingleText;
+
+  studio.setWorkspaceMode('single');
+  const transfer=new w.DataTransfer();
+  transfer.items.add(new w.File(['100\n150\n200'],'Scan_X-Axis.txt',{type:'text/plain'}));
+  transfer.items.add(new w.File(['1,2\n4,6\n2,3'],'Scan_Y-Axis.txt',{type:'text/plain'}));
+  el('chartViewport').dispatchEvent(new w.DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+  await waitFor(()=>studio.rawMatrix?.fileName.includes('Scan_X-Axis'));
+  const mergedFromStage=studio.mode==='raman' && studio.rawMatrix.spectrumCount===2;
+
+  const spectralBook=new w.File([makeBook([
+    {name:'Notes',rows:[['Export notes']]},
+    {name:'First spectrum',rows:[['Shift','A','B'],[100,3,6],[150,5,8],[200,4,7]]},
+    {name:'Second spectrum',rows:[['Shift','A','B'],[100,9,6],[150,12,8],[200,10,7]]}
+  ])],'spectra.xlsx');
+  chooseFiles(el('ramanFileInput'),spectralBook);
+  await waitFor(()=>studio.rawMatrix?.fileName==='spectra.xlsx [First spectrum]');
+  const sheetPicker=el('ramanSheetSelect');
+  sheetPicker.value='Notes';
+  sheetPicker.dispatchEvent(new w.Event('change',{bubbles:true}));
+  const failedSheetPreserved=sheetPicker.value==='First spectrum' && studio.rawMatrix.fileName==='spectra.xlsx [First spectrum]';
+  sheetPicker.value='Second spectrum';
+  sheetPicker.dispatchEvent(new w.Event('change',{bubbles:true}));
+  const sheetNameStable=studio.rawMatrix.fileName==='spectra.xlsx [Second spectrum]';
+
+  studio.setWorkspaceMode('single');
+  let finishOldRead;
+  const oldImport=w.app.readFiles([{name:'old.txt',arrayBuffer:()=>new Promise(resolve=>{finishOldRead=resolve;})}]);
+  await w.app.readFiles([new w.File(['0,7\n1,8\n2,9'],'latest.csv')]);
+  finishOldRead(new w.TextEncoder().encode('0,1\n1,2\n2,3').buffer);
+  await oldImport;
+  const latestImportWins=w.app.sourceMetadata.fileName==='latest.csv';
+  await w.app.readFiles([new w.File(['unreadable'],'bad.txt')]);
+  const failedFilePreserved=w.app.sourceMetadata.fileName==='latest.csv' && el('ramanToast').dataset.error==='true';
+  const importCheck={pickerOpened,pasteFocused,invalidPastePreserved,pasteFocusRestored,singleScan,matrixPaste,mergedFromStage,failedSheetPreserved,sheetNameStable,latestImportWins,failedFilePreserved};
+
+  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck,importCheck,errors}); document.title='POLARISVIEW_TEST_DONE';
   } catch (err) {
     document.getElementById('result').textContent=JSON.stringify({fatal:String(err && err.stack || err)});
     document.title='POLARISVIEW_TEST_DONE';
@@ -155,7 +231,10 @@ try {
   assert.ok(Math.abs(result.plCheck.plEvFirstCenter - 1.902) < 0.02, `Unexpected PL eV center: ${result.plCheck.plEvFirstCenter}`);
   assert.ok(result.plCheck.plEvFirstHw > 0.01 && result.plCheck.plEvFirstHw < 0.1, `Unexpected PL eV halfWidth: ${result.plCheck.plEvFirstHw}`);
   assert.equal(result.plCheck.plEvCardCount, 2);
-  console.log('PASS browser: honest empty state, independent-cycle analysis, sample overlay view, and integrated Raman/PL WITec workflow');
+  assert.equal(result.plCheck.previousRefCleared, true);
+  assert.deepEqual(result.errors, []);
+  for (const [name, passed] of Object.entries(result.importCheck)) assert.equal(passed, true, name);
+  console.log('PASS browser: single-channel analysis, overlay, Raman/PL, keyboard import, Excel sheets, WITec drop, and failed or stale imports');
 } finally {
   server.close();
 }

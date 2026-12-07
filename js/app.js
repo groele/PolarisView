@@ -11,6 +11,8 @@ class PolarizationApp {
     this.overlayManager = null;
     this.parsedState = null;
     this.currentRawPoints = [];
+    this.dataImportId = 0;
+    this.currentRawText = '';
     this.isSyncing = false;
     this.activeView = 'polar';
     this.analysisGroupVisibility = { group1: true, group2: true, group3: true };
@@ -121,7 +123,7 @@ class PolarizationApp {
     if (rawDataInput) {
       rawDataInput.addEventListener('input', () => {
         if (!this.isSyncing) {
-          if (this.tryRouteMatrixText(rawDataInput.value, '粘贴光谱矩阵')) return;
+          if (this.tryRouteMatrixText(rawDataInput.value, '粘贴光谱矩阵', true)) return;
           const mult = parseFloat(document.getElementById('angleMultiplier').value);
           this.ingestText(rawDataInput.value, mult, { sourceType: 'text', fileName: 'pasted-text', encoding: 'text' });
         }
@@ -141,30 +143,44 @@ class PolarizationApp {
 
     // 快捷粘贴与清空按钮
     document.getElementById('btnSinglePasteText')?.addEventListener('click', async () => {
+      const requestId = ++this.dataImportId;
       try {
         const text = await navigator.clipboard.readText();
-        if (!text || !text.trim()) return;
+        if (requestId !== this.dataImportId) return;
+        if (!text?.trim()) {
+          window.ramanStudio.showToast('剪贴板中没有文本。', true);
+          return;
+        }
         if (this.tryRouteMatrixText(text, '剪贴板矩阵')) return;
-        if (rawDataInput) rawDataInput.value = text;
         const mult = parseFloat(document.getElementById('angleMultiplier').value);
-        this.ingestText(text, mult, { sourceType: 'clipboard', fileName: 'pasted-text', encoding: 'text' });
+        const parsed = DataParser.parseRawDataDetailed(text, mult);
+        if (!parsed.points.length) {
+          window.ramanStudio.showToast('剪贴板中没有可用的数值数据，请检查列与分隔符。', true);
+          return;
+        }
+        if (rawDataInput) rawDataInput.value = text;
+        this.ingestText(text, mult, { sourceType: 'clipboard', fileName: 'pasted-text', encoding: 'text' }, parsed);
       } catch (_) {
+        if (requestId !== this.dataImportId) return;
         rawDataInput?.focus();
+        window.ramanStudio.showToast('浏览器未允许读取剪贴板。可在原始文本框按 Ctrl+V 或 ⌘V 粘贴。', true);
       }
     });
     document.getElementById('btnSingleClearText')?.addEventListener('click', () => {
       this.initializeEmptyDataset();
     });
 
-    // 主舞台空白区直接拖入数据文件（非图像文件）
-    const emptyStage = document.getElementById('emptyWorkspaceState');
-    if (emptyStage) {
-      emptyStage.addEventListener('dragover', (e) => { e.preventDefault(); });
-      emptyStage.addEventListener('drop', (e) => {
-        const file = e.dataTransfer?.files?.[0];
-        if (!file || (file.type && file.type.startsWith('image/'))) return;
+    // 图表区支持拖入新数据，样品叠加区的图像事件仍由画布处理。
+    const dataDropStage = document.getElementById('chartViewport');
+    if (dataDropStage) {
+      dataDropStage.addEventListener('dragover', (e) => {
+        if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+      });
+      dataDropStage.addEventListener('drop', (e) => {
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (e.defaultPrevented || !files.length || files.some(file => file.type.startsWith('image/'))) return;
         e.preventDefault();
-        this.readFile(file);
+        this.readFiles(files);
       });
     }
 
@@ -187,7 +203,7 @@ class PolarizationApp {
       dropZone.addEventListener('drop', (e) => {
         e.preventDefault();
         dropZone.classList.remove('dragover');
-        if (e.dataTransfer.files.length > 0) this.readFile(e.dataTransfer.files[0]);
+        this.readFiles(e.dataTransfer?.files);
       });
       dropZone.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -196,7 +212,8 @@ class PolarizationApp {
         }
       });
       fileInput.addEventListener('change', (e) => {
-        if (e.target.files.length > 0) this.readFile(e.target.files[0]);
+        this.readFiles(e.target.files);
+        fileInput.value = '';
       });
     }
 
@@ -1756,6 +1773,9 @@ class PolarizationApp {
     if (rawDataInput) rawDataInput.value = '';
     if (presetSelector) presetSelector.value = '';
 
+    this.dataImportId++;
+    this.fingerprintRequestId = (this.fingerprintRequestId || 0) + 1;
+    this.currentRawText = '';
     this.currentRawPoints = [];
     this.parsedState = null;
     this.parserDiagnostics = { totalLines: 0, acceptedLines: 0, rejectedLines: 0, skippedLines: 0, rejected: [] };
@@ -1775,8 +1795,9 @@ class PolarizationApp {
     }
   }
 
-  ingestText(text, multiplier, source = {}) {
-    const parsed = DataParser.parseRawDataDetailed(text, multiplier);
+  ingestText(text, multiplier, source = {}, parsed = DataParser.parseRawDataDetailed(text, multiplier)) {
+    this.dataImportId++;
+    this.currentRawText = text;
     this.currentRawPoints = parsed.points;
     this.parserDiagnostics = parsed.diagnostics;
     this.sourceMetadata = {
@@ -1791,17 +1812,19 @@ class PolarizationApp {
     this.processAndRender();
   }
 
-  tryRouteMatrixText(text, sourceName = '多列光谱矩阵') {
+  tryRouteMatrixText(text, sourceName = '多列光谱矩阵', restoreInput = false) {
     if (!text || typeof XlsxReader === 'undefined' || !window.ramanStudio) return false;
     const rows = XlsxReader.parseDelimitedText(text);
-    const matrixLines = rows.filter(r => r.filter(v => typeof v === 'number' && Number.isFinite(v)).length >= 4);
-    if (matrixLines.length >= 10) {
-      window.ramanStudio.setWorkspaceMode('raman');
+    if (!XlsxReader.hasMatrixColumns(rows)) return false;
+    this.dataImportId++;
+    if (restoreInput) document.getElementById('rawDataInput').value = this.currentRawText;
+    try {
       window.ramanStudio.loadPastedText(text, sourceName);
-      window.ramanStudio.showToast('检测到多列光谱矩阵，已自动切换至光谱矩阵模式 (Raman/PL)');
-      return true;
+      window.ramanStudio.setWorkspaceMode('raman');
+    } catch (err) {
+      window.ramanStudio.showToast(`光谱导入失败：${err.message || err}`, true);
     }
-    return false;
+    return true;
   }
 
   async refreshFingerprint(text) {
@@ -1820,86 +1843,75 @@ class PolarizationApp {
       }
       this.updateSourceFingerprintDisplay();
     } catch (e) {
+      if (requestId !== this.fingerprintRequestId) return;
       this.sourceMetadata.sha256 = 'unavailable';
       this.updateSourceFingerprintDisplay();
     }
   }
 
-  async readFile(file) {
-    if (!file) return;
-    const lowerName = (file.name || '').toLowerCase();
-    if (lowerName.endsWith('.xlsx') && typeof XlsxReader !== 'undefined') {
-      try {
-        const ab = await file.arrayBuffer();
-        const book = await XlsxReader.parseXlsxBuffer(ab);
-        const rows = book.sheets[book.sheetNames[0]] || [];
-        const maxCols = rows.reduce((mx, r) => Math.max(mx, r.filter(v => v !== null && v !== undefined && String(v).trim() !== '').length), 0);
-        if (maxCols >= 3 || rows.length > 250) {
-          if (window.ramanStudio) {
-            window.ramanStudio.setWorkspaceMode('raman');
-            await window.ramanStudio.loadFile(file);
-            window.ramanStudio.showToast('检测到光谱矩阵，已自动切换至光谱矩阵模式 (Raman/PL)');
-          }
-          return;
-        }
-        const content = rows
-          .map(r => r.filter(v => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 2))
-          .filter(r => r.length >= 1 && Number.isFinite(Number(r[0])))
-          .map(r => r.join('\t'))
-          .join('\n');
-        const rawDataInput = document.getElementById('rawDataInput');
-        if (rawDataInput) rawDataInput.value = content;
-        const mult = parseFloat(document.getElementById('angleMultiplier').value);
-        this.store.setState({ currentDatasetName: file.name || '本地 Excel' });
-        this.ingestText(content, mult, {
-          sourceType: 'file',
-          fileName: file.name || 'local-file.xlsx',
-          sizeBytes: file.size,
-          lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : '',
-          encoding: 'XLSX'
-        });
-      } catch (err) {
-        alert(`Excel 读取失败: ${err.message || err}`);
-      }
+  async readFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const studio = window.ramanStudio;
+    const requestId = ++this.dataImportId;
+    if (files.length > 1) {
+      await studio.loadFiles(files, false, {
+        switchWorkspace: true,
+        isCurrent: () => requestId === this.dataImportId
+      });
       return;
     }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const buffer = e.target.result;
-      let content = '';
-      let encoding = 'UTF-8';
-      try {
-        const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-        content = utf8Decoder.decode(buffer);
-      } catch (err) {
-        try {
-          const gbkDecoder = new TextDecoder('gbk');
-          content = gbkDecoder.decode(buffer);
-          encoding = 'GBK';
-        } catch (err2) {
-          content = new TextDecoder().decode(buffer);
-          encoding = 'UTF-8 replacement mode';
+    const [file] = files;
+    studio.showToast(`正在读取 ${file.name}…`);
+    try {
+      let content;
+      let encoding;
+      if (/\.xlsx$/i.test(file.name)) {
+        const book = await XlsxReader.parseXlsxBuffer(await file.arrayBuffer());
+        if (requestId !== this.dataImportId) return;
+        const sheetName = book.sheetNames.find(name => book.sheets[name].some(row => Number.isFinite(XlsxReader.numericCell(row[0]))));
+        if (!sheetName) throw new Error('工作簿没有包含有效数值的数据表。');
+        const rows = book.sheets[sheetName];
+        if (XlsxReader.hasMatrixColumns(rows)) {
+          studio.applyWorkbook(book, file.name, sheetName);
+          studio.setWorkspaceMode('raman');
+          studio.showToast(`已导入光谱矩阵：${file.name}`);
+          return;
         }
+        const numericRows = rows.filter(row => Number.isFinite(XlsxReader.numericCell(row[0])));
+        const rowWithIntensity = numericRows.find(row => row.slice(1).some(cell => Number.isFinite(XlsxReader.numericCell(cell))));
+        const intensityColumn = rowWithIntensity?.findIndex((cell, col) => col > 0 && Number.isFinite(XlsxReader.numericCell(cell))) ?? -1;
+        content = intensityColumn > 0
+          ? numericRows.filter(row => Number.isFinite(XlsxReader.numericCell(row[intensityColumn])))
+            .map(row => `${XlsxReader.numericCell(row[0])}\t${XlsxReader.numericCell(row[intensityColumn])}`).join('\n')
+          : numericRows.map(row => String(XlsxReader.numericCell(row[0]))).join('\n');
+        encoding = 'XLSX';
+      } else {
+        const decoded = await XlsxReader.readTextFile(file);
+        if (requestId !== this.dataImportId) return;
+        ({ text: content, encoding } = decoded);
+        if (this.tryRouteMatrixText(content, file.name)) return;
       }
 
-      if (this.tryRouteMatrixText(content, file.name || 'local-matrix')) {
-        return;
-      }
-
-      const rawDataInput = document.getElementById('rawDataInput');
-      if (rawDataInput) rawDataInput.value = content;
       const mult = parseFloat(document.getElementById('angleMultiplier').value);
-      this.store.setState({ currentDatasetName: file.name || '本地文件' });
+      const parsed = DataParser.parseRawDataDetailed(content, mult);
+      if (parsed.points.length === 0) throw new Error('未找到可用数据，请检查数值列和分隔符。');
+      document.getElementById('rawDataInput').value = content;
+      document.getElementById('presetSelector').value = '';
+      this.store.setState({ currentDatasetName: file.name });
       this.ingestText(content, mult, {
         sourceType: 'file',
-        fileName: file.name || 'local-file',
+        fileName: file.name,
         sizeBytes: file.size,
         lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : '',
         encoding
-      });
-    };
-    reader.readAsArrayBuffer(file);
+      }, parsed);
+      studio.showToast(`已导入：${file.name}（${parsed.points.length} 个有效点）`);
+    } catch (err) {
+      if (requestId === this.dataImportId) {
+        studio.showToast(`文件读取失败：${err.message || err}`, true);
+      }
+    }
   }
 
   updateBaselineControls(algo) {
@@ -2206,9 +2218,9 @@ class PolarizationApp {
 
   getAppVersion() {
     try {
-      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.4.0';
+      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.4.1';
     } catch (e) {
-      return '3.4.0';
+      return '3.4.1';
     }
   }
 

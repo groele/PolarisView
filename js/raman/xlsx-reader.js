@@ -263,9 +263,9 @@ class XlsxReader {
 
     const rows = lines.map(line => {
       const trimmed = line.trim();
-      const tokens = trimmed.includes('\t')
-        ? trimmed.split(/\t+/)
-        : (/[,;]/.test(trimmed) ? trimmed.split(/[,;]+/) : trimmed.split(/\s+/));
+      const tokens = line.includes('\t')
+        ? line.split('\t')
+        : (/[,;]/.test(trimmed) ? trimmed.split(/[,;]/) : trimmed.split(/\s+/));
       return tokens.map(rawTok => {
         const tok = rawTok.trim();
         const num = Number(tok);
@@ -281,6 +281,35 @@ class XlsxReader {
    */
   static parseDelimitedText(text) {
     return this.parseDelimitedTextWithMeta(text).rows;
+  }
+
+  static async readTextFile(file) {
+    const buffer = await file.arrayBuffer();
+    try {
+      return { text: new TextDecoder('utf-8', { fatal: true }).decode(buffer), encoding: 'UTF-8' };
+    } catch (_) {
+      return { text: new TextDecoder('gbk').decode(buffer), encoding: 'GBK' };
+    }
+  }
+
+  static hasMatrixColumns(rows) {
+    let numericRows = 0;
+    const intensityColumns = new Set();
+    for (const row of rows) {
+      if (!Number.isFinite(this.numericCell(row[0]))) continue;
+      numericRows++;
+      for (let col = 1; col < row.length && intensityColumns.size < 2; col++) {
+        if (Number.isFinite(this.numericCell(row[col]))) intensityColumns.add(col);
+      }
+      if (numericRows >= 3 && intensityColumns.size >= 2) return true;
+    }
+    return false;
+  }
+
+  static numericCell(cell) {
+    if (typeof cell === 'number') return cell;
+    if (typeof cell === 'string' && cell.trim() !== '') return Number(cell);
+    return NaN;
   }
 
   /**
@@ -309,12 +338,15 @@ class XlsxReader {
       const [a, b] = parsedList;
       const xFile = a.typicalCols === 1 ? a : (b.typicalCols === 1 ? b : null);
       const yFile = xFile === a ? b : (xFile === b ? a : null);
-      if (xFile && yFile && xFile.numericRows.length >= 3 && Math.abs(xFile.numericRows.length - yFile.numericRows.length) <= 2) {
-        const n = Math.min(xFile.numericRows.length, yFile.numericRows.length);
+      if (xFile && yFile && xFile.numericRows.length >= 3) {
+        const n = xFile.numericRows.length;
+        if (n !== yFile.numericRows.length) {
+          throw new Error(`X-Axis 与 Y-Axis 的数据行数不一致（${n} 与 ${yFile.numericRows.length}）。`);
+        }
         const combinedRows = [];
         for (let i = 0; i < n; i++) {
           const xVal = xFile.numericRows[i].find(v => typeof v === 'number' && Number.isFinite(v));
-          const yVals = yFile.numericRows[i].filter(v => typeof v === 'number' && Number.isFinite(v));
+          const yVals = yFile.numericRows[i];
           combinedRows.push([xVal, ...yVals]);
         }
         const matrix = this.buildSpectralMatrix(combinedRows, `${xFile.name} + ${yFile.name}`);
@@ -345,7 +377,7 @@ class XlsxReader {
     const mergedLabels = [];
     for (let mIdx = 0; mIdx < matrices.length; mIdx++) {
       const m = matrices[mIdx];
-      const sameGrid = m.rowCount === nRows && Math.abs(m.shiftAxis[0] - baseShift[0]) < 1e-3 && Math.abs(m.shiftAxis[nRows - 1] - baseShift[nRows - 1]) < 1e-3;
+      const sameGrid = m.rowCount === nRows && m.shiftAxis.every((x, index) => Math.abs(x - baseShift[index]) < 1e-3);
       for (let s = 0; s < m.spectra.length; s++) {
         if (sameGrid) {
           mergedSpectra.push(Float64Array.from(m.spectra[s]));
@@ -383,11 +415,14 @@ class XlsxReader {
     }
 
     // Detect if row 0 is a header row (contains non-numeric text)
-    const firstRow = rows[0];
+    const firstIndex = rows.findIndex(row => row.some(cell => cell != null && String(cell).trim() !== ''));
+    if (firstIndex < 0) throw new Error('数据表为空。');
+    const firstRow = rows[firstIndex];
     const hasHeader = firstRow.some(cell => typeof cell === 'string' && cell.trim() !== '' && !Number.isFinite(Number(cell)));
     const xAxisHeader = hasHeader && firstRow[0] !== null && firstRow[0] !== undefined ? String(firstRow[0]).trim() : '';
-    const dataRows = hasHeader ? rows.slice(1) : rows;
-    const numCols = Math.max(...dataRows.map(r => r.length));
+    const dataStart = firstIndex + Number(hasHeader);
+    const dataRows = rows.slice(dataStart);
+    const numCols = dataRows.reduce((max, row) => Math.max(max, row.length), 0);
     if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为光谱横轴，第 2 列起为光谱强度）');
 
     const pairs = [];
@@ -395,16 +430,15 @@ class XlsxReader {
 
     for (let r = 0; r < dataRows.length; r++) {
       const row = dataRows[r];
-      const x = Number(row[0]);
+      const x = this.numericCell(row[0]);
       if (!Number.isFinite(x)) continue;
       const vals = [];
       for (let c = 1; c < numCols; c++) {
-        const cell = row[c];
-        const isValid = cell !== null && cell !== undefined && String(cell).trim() !== '' && Number.isFinite(Number(cell));
-        if (isValid) colHasNumeric[c - 1] = true;
-        vals.push(isValid ? Number(cell) : 0);
+        const y = this.numericCell(row[c]);
+        if (Number.isFinite(y)) colHasNumeric[c - 1] = true;
+        vals.push(y);
       }
-      pairs.push({ x, vals });
+      pairs.push({ x, vals, line: dataStart + r + 1 });
     }
 
     const validColIndices = [];
@@ -413,6 +447,12 @@ class XlsxReader {
     }
     if (pairs.length < 3 || validColIndices.length === 0) {
       throw new Error('未解析到足够的有效光谱横轴或强度数值行');
+    }
+    for (const { vals, line } of pairs) {
+      const missing = validColIndices.find(c => !Number.isFinite(vals[c]));
+      if (missing !== undefined) {
+        throw new Error(`数据表第 ${line} 行、第 ${missing + 2} 列缺少有效强度值，请核对原始导出。`);
+      }
     }
 
     let needsSort = false;
@@ -446,8 +486,8 @@ class XlsxReader {
       shiftAxis,
       spectra,
       columnLabels,
-      shiftMin: Math.min(...shiftList),
-      shiftMax: Math.max(...shiftList),
+      shiftMin: shiftAxis[0],
+      shiftMax: shiftAxis[shiftAxis.length - 1],
       witecMeta: witecMeta || {}
     };
   }

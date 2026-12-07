@@ -272,27 +272,38 @@
   background: var(--bg-app);
 }
 
-.raman-modal-backdrop {
-  position: fixed;
-  inset: 0;
+.raman-paste-dialog {
+  width: min(640px, calc(100% - 2rem));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  background: var(--bg-surface);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.raman-paste-dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
-  z-index: 1200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
 }
 
 .raman-modal-card {
-  width: min(640px, 100%);
-  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.raman-paste-error {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.75rem;
+}
+
+.raman-paste-error:not(:empty) {
+  padding: 0.45rem 0.6rem;
+  border-inline-start: 3px solid #dc2626;
 }
 
 .raman-paste-area {
@@ -347,11 +358,22 @@
   right: 24px;
   z-index: 1400;
   padding: 0.5rem 0.9rem;
-  border-radius: 999px;
+  max-width: min(32rem, calc(100vw - 48px));
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
   background: #0f172a;
   color: #f8fafc;
   font-size: 0.76rem;
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
   pointer-events: none;
+}
+
+.raman-toast:empty {
+  padding: 0;
+  box-shadow: none;
+}
+
+.raman-toast[data-error="true"] {
+  background: #991b1b;
 }

@@ -105,10 +105,10 @@
               <!-- 文件拖拽与纯文本录入区 -->
               <div id="textInputContainer">
                 <div class="form-group">
-                  <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="选择或拖入 XLSX TXT CSV DAT 数据文件">
-                    <svg class="drop-zone-icon"><use href="#i-import"/></svg>点击或拖入数据文件 (.xlsx, .txt, .csv, .dat；多列光谱自动转入 Raman/PL 模式)
-                    <input type="file" id="fileInput" accept=".xlsx,.txt,.csv,.tsv,.dat" style="display: none;">
+                  <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="选择数据文件或拖入多个 WITec 光谱文本文件">
+                    <svg class="drop-zone-icon"><use href="#i-import"/></svg>点击或拖入 XLSX、TXT、CSV、TSV 或 DAT（支持 WITec 多文件合并）
                   </div>
+                  <input type="file" id="fileInput" accept=".xlsx,.txt,.csv,.tsv,.dat" multiple hidden>
                 </div>
                 <div class="form-group" style="margin-top:0.45rem;">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.25rem;">
@@ -712,9 +712,9 @@
               </div>
               <div id="ramanDropZone" class="drop-zone" role="button" tabindex="0" style="padding:0.7rem 0.5rem;font-size:0.75rem;">
                 <svg class="drop-zone-icon"><use href="#i-import"/></svg>
-                <span>点击或拖入 Raman / PL 矩阵 (.xlsx / .txt / .csv，支持 WITec 多文件合并)</span>
-                <input id="ramanFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" multiple style="display:none;">
+                <span>点击或拖入 Raman / PL 矩阵（XLSX、TXT、CSV、TSV、DAT，支持 WITec 多文件合并）</span>
               </div>
+              <input id="ramanFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.45rem;">
                 <label class="form-label" for="ramanSelectSpectralMode" style="margin:0;white-space:nowrap;">光谱模式:</label>
                 <select id="ramanSelectSpectralMode" class="select-input" style="flex:1;padding:0.2rem 0.35rem;font-size:0.74rem;" title="自动识别或手动切换 Raman 位移 / PL 波长 / PL 光子能量">
@@ -730,7 +730,7 @@
                 <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
-                <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt" multiple style="display:none;">
+                <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
                 <button id="ramanBtnLoadRef" class="btn btn-secondary btn-xs" type="button" disabled style="flex:1;" title="加载同一微区的垂直 (⊥) 或对照构型矩阵，在极化图上同图叠加并计算退偏比 ρ">+ 叠加对照构型 (⊥ / ||)</button>
                 <button id="ramanBtnClearRef" class="btn btn-secondary btn-xs" type="button" style="display:none;" title="清除对照构型数据">清除对照</button>
               </div>
@@ -1320,7 +1320,7 @@
                 <strong>导入、粘贴或载入演示 Raman / PL 光谱矩阵</strong>
                 <span>自动识别 Raman 位移 (cm⁻¹)、PL 波长 (nm) 或 PL 光子能量 (eV)，支持多窗口偏振拟合与 nm ↔ eV 一键换算。</span>
                 <div style="display:flex;gap:0.5rem;margin-top:0.4rem;flex-wrap:wrap;justify-content:center;">
-                  <button id="ramanBtnEmptyImport" class="btn btn-primary btn-sm" type="button">选择文件 (.xlsx/.txt/.csv)</button>
+                  <button id="ramanBtnEmptyImport" class="btn btn-primary btn-sm" type="button">选择文件</button>
                   <button id="ramanBtnEmptyPaste" class="btn btn-secondary btn-sm" type="button">粘贴数据</button>
                   <button id="ramanBtnEmptyDemo" class="btn btn-secondary btn-sm" type="button">演示: 偏振 Raman</button>
                   <button id="ramanBtnEmptyPlDemo" class="btn btn-secondary btn-sm" type="button">演示: 偏振 PL</button>
@@ -1357,23 +1357,24 @@
   </div>
 
   <!-- Raman 轻量提示条 -->
-  <div id="ramanToast" class="raman-toast" role="status" aria-live="polite" style="display:none;"></div>
+  <div id="ramanToast" class="raman-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Raman 粘贴数据弹窗 -->
-  <div id="ramanPasteModal" class="raman-modal-backdrop" style="display:none;">
+  <dialog id="ramanPasteModal" class="raman-paste-dialog" aria-labelledby="ramanPasteTitle">
     <div class="raman-modal-card">
       <div style="display:flex;align-items:center;justify-content:space-between;">
-        <strong style="font-size:0.88rem;">粘贴 Raman 光谱矩阵数据</strong>
-        <button id="ramanBtnClosePaste" class="btn btn-secondary btn-xs" type="button">×</button>
+        <strong id="ramanPasteTitle" style="font-size:0.88rem;">粘贴 Raman / PL 光谱矩阵</strong>
+        <button id="ramanBtnClosePaste" class="btn btn-secondary btn-xs" type="button" aria-label="关闭粘贴窗口">×</button>
       </div>
-      <p style="font-size:0.74rem;color:var(--text-muted);margin:0;">支持直接从 Excel、Origin 或 TXT 文本复制粘贴（第 1 列为拉曼位移，第 2 列起为光谱强度）。</p>
-      <textarea id="ramanPasteTextarea" class="raman-paste-area" placeholder="-681.52&#9;464&#9;466&#9;467..."></textarea>
+      <p id="ramanPasteHelp" style="font-size:0.74rem;color:var(--text-muted);margin:0;">可从 Excel、Origin 或文本文件复制。第 1 列为拉曼位移、波长或光子能量，第 2 列起为各条光谱的强度。</p>
+      <textarea id="ramanPasteTextarea" class="raman-paste-area" aria-label="光谱矩阵文本" aria-describedby="ramanPasteHelp ramanPasteError" placeholder="-681.52&#9;464&#9;466&#9;467..." autofocus></textarea>
+      <p id="ramanPasteError" class="raman-paste-error" role="alert"></p>
       <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
         <button id="ramanBtnCancelPaste" class="btn btn-secondary btn-sm" type="button">取消</button>
         <button id="ramanBtnConfirmPaste" class="btn btn-primary btn-sm" type="button">解析并预览</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- 引入模块化脚本体系 -->
   <script src="echarts.min.js"></script>

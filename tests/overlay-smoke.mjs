@@ -15,7 +15,7 @@ const candidates = process.platform === 'win32'
   : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 
 let candidate = '';
-for (const c of candidates) {
+for (const c of [process.env.POLARISVIEW_BROWSER_PATH, ...candidates].filter(Boolean)) {
   try { await readFile(c); candidate = c; break; } catch {}
 }
 if (!candidate) throw new Error('Chrome/Chromium executable not found.');

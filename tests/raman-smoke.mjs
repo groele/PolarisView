@@ -125,6 +125,20 @@ assert.equal(mergedMulti.spectra[0][1], 100);
 assert.equal(mergedMulti.spectra[1][1], 200);
 assert.equal(mergedMulti.spectra[2][1], 300);
 
+assert.throws(() => XlsxReader.mergeTextFiles([
+  { name: 'Scan_X-Axis.txt', text: '100\n150\n200\n250' },
+  { name: 'Scan_Y-Axis.txt', text: '10,20\n30,40\n50,60' }
+]), /数据行数不一致/);
+const sparseRows = XlsxReader.parseDelimitedText('Shift,A,B\n100,10,20\n150,,40\n200,50,60');
+assert.deepEqual(sparseRows[2], [150, '', 40]);
+assert.equal(XlsxReader.hasMatrixColumns(sparseRows), true);
+assert.throws(() => XlsxReader.buildSpectralMatrix(sparseRows), /第 3 行、第 2 列/);
+const shiftedInterior = XlsxReader.mergeTextFiles([
+  { name: 'angle_0.txt', text: '100,0\n150,0\n200,0' },
+  { name: 'angle_1.txt', text: '100,100\n160,160\n200,200' }
+]);
+assert.equal(shiftedInterior.spectra[1][1], 150);
+
 // 3f. Test non-destructive cosmic ray removal + Si 520.7 calibration + CW rotation direction
 const spikedSpectra = demo.spectra.map(col => Float64Array.from(col));
 const spikeSpecIdx = 12;
