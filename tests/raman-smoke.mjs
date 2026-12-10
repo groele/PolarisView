@@ -215,11 +215,15 @@ assert.deepEqual(matParsed.sheetNames, [
 ]);
 assert.equal(matParsed.sheets.X_Axis_Only.length, calMatrix.rowCount + 1);
 assert.equal(matParsed.sheets.X_Axis_Only[0].length, 1);
-assert.equal(matParsed.sheets.Processed_Spectrum_Matrix.length, calMatrix.rowCount + 1);
+assert.equal(matParsed.sheets.Processed_Spectrum_Matrix.length, calMatrix.rowCount + 2);
+assert.equal(matParsed.sheets.Processed_Spectrum_Matrix[1][0], 'Angle_deg');
+assert.equal(typeof matParsed.sheets.Processed_Spectrum_Matrix[1][1], 'number');
 assert.equal(matParsed.sheets.Group_1[0].length, 38);
+assert.equal(typeof matParsed.sheets.Group_1[1][1], 'number');
 assert.equal(matParsed.sheets.Group_2[0].length, 38);
 assert.equal(matParsed.sheets.Group_3[0].length, 38);
 assert.ok(matParsed.sheets.Groups_Mean_Matrix[0].length >= 37);
+assert.equal(typeof matParsed.sheets.Groups_Mean_Matrix[1][1], 'number');
 const matMeta = Object.fromEntries(matParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
 assert.ok(String(matMeta.Calibration_Notice || '').includes('经过校对'));
 assert.equal(matMeta.Matrix_Baseline_Method, 'poly2_iter');

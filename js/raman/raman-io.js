@@ -418,11 +418,13 @@ class RamanIoController {
     const rotDir = polarCfg.rotationDir === -1 ? -1 : 1;
     const axisLabel = s.spectralMode === 'pl_nm' ? 'Wavelength_nm' : (s.spectralMode === 'pl_ev' ? 'Photon_Energy_eV' : 'Raman_Shift_cm-1');
     const headers = [axisLabel];
+    const angleRow = ['Angle_deg'];
     for (let i = 0; i < matrix.spectra.length; i++) {
       const optDeg = rotDir * (polarCfg.startAngle + i * polarCfg.stepAngle) * polarCfg.opticalFactor + (polarCfg.angleOffset || 0);
       headers.push(`Spec_${i + 1}_${Number(optDeg.toFixed(1))}deg`);
+      angleRow.push(String(Number(optDeg.toFixed(2))));
     }
-    const lines = [headers.join(',')];
+    const lines = [headers.join(','), angleRow.join(',')];
     const prec = s.spectralMode === 'pl_ev' ? 4 : 2;
     for (let r = 0; r < matrix.shiftAxis.length; r++) {
       const row = [matrix.shiftAxis[r].toFixed(prec)];

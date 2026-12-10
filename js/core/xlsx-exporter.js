@@ -404,16 +404,19 @@ class XlsxExporter {
     const nRows = matrix.shiftAxis.length;
     const xAxisRows = [[axisLabel]];
     const matrixHeader = [axisLabel];
+    const matrixAngleRow = ['Angle_deg'];
     const specMeta = [];
     for (let s = 0; s < nSpec; s++) {
       const rawOpt = rotDir * (startAngle + s * stepAngle) * optFactor;
       const optDeg = rawOpt + angleOffNum;
       const relDeg = Math.abs(rawOpt - (rotDir * startAngle * optFactor));
       const wrappedDeg = Number((((optDeg % 360) + 360) % 360).toFixed(2));
-      specMeta.push({ s, optDeg: Number(optDeg.toFixed(2)), relDeg, wrappedDeg });
+      const cleanOpt = Number(optDeg.toFixed(2));
+      specMeta.push({ s, optDeg: cleanOpt, relDeg, wrappedDeg });
       matrixHeader.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
+      matrixAngleRow.push(cleanOpt);
     }
-    const matrixRows = [matrixHeader];
+    const matrixRows = [matrixHeader, matrixAngleRow];
     const meanRows = [[axisLabel, 'Mean_Intensity', 'Max_Intensity', 'Baseline_Mean_Subtracted']];
     const baseMean = matrix.baselineMean || null;
 
@@ -445,8 +448,9 @@ class XlsxExporter {
     const g3 = specMeta.filter(m => m.relDeg >= 180 - eps && m.relDeg <= 540 + eps);
 
     const buildGroupRows = (groupList) => {
-      const hdr = [axisLabel, ...groupList.map(m => `${Number(m.optDeg.toFixed(1))}deg`)];
-      const rows = [hdr];
+      const hdr = [axisLabel, ...groupList.map((m, idx) => `Spec_${idx + 1}_${Number(m.optDeg.toFixed(1))}deg`)];
+      const angRow = ['Angle_deg', ...groupList.map(m => Number(m.optDeg.toFixed(2)))];
+      const rows = [hdr, angRow];
       for (let i = 0; i < nRows; i++) {
         const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
         for (const m of groupList) r.push(Number(matrix.spectra[m.s][i].toFixed(4)));
@@ -458,12 +462,12 @@ class XlsxExporter {
     const sheets = [
       { name: 'Acquisition_Metadata', rows: metaRows },
       { name: 'X_Axis_Only', rows: xAxisRows },
-      { name: 'Processed_Spectrum_Matrix', rows: matrixRows }
+      { name: 'Processed_Spectrum_Matrix', rows: matrixRows, headerRows: 2 }
     ];
 
-    if (g1.length >= 2) sheets.push({ name: 'Group_1', rows: buildGroupRows(g1) });
-    if (g2.length >= 2) sheets.push({ name: 'Group_2', rows: buildGroupRows(g2) });
-    if (g3.length >= 2 && g2.length >= 2) sheets.push({ name: 'Group_3', rows: buildGroupRows(g3) });
+    if (g1.length >= 2) sheets.push({ name: 'Group_1', rows: buildGroupRows(g1), headerRows: 2 });
+    if (g2.length >= 2) sheets.push({ name: 'Group_2', rows: buildGroupRows(g2), headerRows: 2 });
+    if (g3.length >= 2 && g2.length >= 2) sheets.push({ name: 'Group_3', rows: buildGroupRows(g3), headerRows: 2 });
 
     // Groups Mean Matrix: average spectra across groups at each unique wrapped angle (0°~360°)
     const angleBuckets = new Map();
@@ -476,7 +480,8 @@ class XlsxExporter {
     const sortedAngles = [...angleBuckets.keys()].sort((a, b) => a - b);
     if (sortedAngles.length >= 2) {
       const meanMatHeader = [axisLabel, ...sortedAngles.map(a => `Mean_${a}deg`)];
-      const meanMatRows = [meanMatHeader];
+      const meanAngleRow = ['Angle_deg', ...sortedAngles.map(a => Number(a))];
+      const meanMatRows = [meanMatHeader, meanAngleRow];
       for (let i = 0; i < nRows; i++) {
         const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
         for (const ang of sortedAngles) {
@@ -487,7 +492,7 @@ class XlsxExporter {
         }
         meanMatRows.push(r);
       }
-      sheets.push({ name: 'Groups_Mean_Matrix', rows: meanMatRows });
+      sheets.push({ name: 'Groups_Mean_Matrix', rows: meanMatRows, headerRows: 2 });
     }
 
     sheets.push({ name: 'Mean_Spectrum', rows: meanRows });
@@ -509,27 +514,29 @@ class XlsxExporter {
       ['xl/workbook.xml', this.workbookXml(sheets)],
       ['xl/_rels/workbook.xml.rels', this.workbookRelationships(sheets.length)],
       ['xl/styles.xml', this.stylesXml()],
-      ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, this.sheetXml(sheet.rows)])
+      ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, this.sheetXml(sheet.rows, sheet.headerRows || 1)])
     ];
     return new Blob([this.zipStore(files)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
 
-  static sheetXml(rows) {
-    const rowXml = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => this.cellXml(value, c + 1, r + 1)).join('')}</row>`).join('');
+  static sheetXml(rows, headerRows = 1) {
+    const rowXml = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows)).join('')}</row>`).join('');
     const count = Math.max(...rows.map(r => r.length), 1);
     const isKeyValSheet = rows[0]?.[0] === 'Field' && rows[0]?.[1] === 'Value';
     const cols = Array.from({ length: count }, (_, i) => {
       const width = isKeyValSheet ? (i === 0 ? 36 : 84) : (i === 0 ? 14 : 18);
       return `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`;
     }).join('');
+    const freezeTop = headerRows >= 2 ? 'ySplit="2" topLeftCell="A3"' : 'ySplit="1" topLeftCell="A2"';
     const filter = rows.length > 1 ? `<autoFilter ref="A1:${this.columnName(count)}${rows.length}"/>` : '';
-    return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ${freezeTop} activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
   }
 
-  static cellXml(value, col, row) {
+  static cellXml(value, col, row, headerRows = 1) {
     const ref = `${this.columnName(col)}${row}`;
-    const isHighlight = row > 1 && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【重要提示】'));
-    const style = row === 1
+    const isHeaderRow = row <= headerRows;
+    const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【重要提示】'));
+    const style = isHeaderRow
       ? ' s="1"'
       : isHighlight
         ? ' s="3"'
