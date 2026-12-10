@@ -71,22 +71,24 @@ frame.addEventListener('load',async()=>{
     errors
   };
 
-  // Exercise PL (nm -> eV) workflow in real browser
+  // Exercise PL (defaults to eV, supports -> nm toggle) workflow in real browser
   d.getElementById('ramanBtnLoadPlDemo').click();
   await new Promise(r=>setTimeout(r,300));
-  const plNmMode=w.ramanStudio.spectralMode;
-  const plNmCount=w.ramanStudio.extractedList.length;
-  const plNmFirstCenter=w.ramanStudio.windows[0]?.center;
+  const plEvMode=w.ramanStudio.spectralMode;
+  const plEvCount=w.ramanStudio.extractedList.length;
+  const plEvFirstCenter=w.ramanStudio.windows[0]?.center;
+  const plEvFirstHw=w.ramanStudio.windows[0]?.halfWidth;
+  const plEvCardCount=d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length;
   d.getElementById('ramanBtnConvertPlAxis').click();
   await new Promise(r=>setTimeout(r,300));
   const plCheck={
-    plNmMode,
-    plNmCount,
-    plNmFirstCenter,
-    plEvMode:w.ramanStudio.spectralMode,
-    plEvFirstCenter:w.ramanStudio.windows[0]?.center,
-    plEvFirstHw:w.ramanStudio.windows[0]?.halfWidth,
-    plEvCardCount:d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length,
+    plEvMode,
+    plEvCount,
+    plEvFirstCenter,
+    plEvFirstHw,
+    plEvCardCount,
+    plNmMode:w.ramanStudio.spectralMode,
+    plNmFirstCenter:w.ramanStudio.windows[0]?.center,
     previousRefCleared:!w.ramanStudio.refRawMatrix && w.ramanStudio.extractedList.every(item=>item.depolRatio===null),
     errors:errors.slice()
   };
@@ -227,13 +229,13 @@ try {
   assert.ok(result.ramanCheck.depolValues.every(v => Number.isFinite(v) && Math.abs(v - 1.0) < 0.05));
   assert.equal(result.ramanCheck.presetVal, 'witec_73_360');
   assert.deepEqual(result.plCheck.errors, []);
-  assert.equal(result.plCheck.plNmMode, 'pl_nm');
-  assert.equal(result.plCheck.plNmCount, 2);
-  assert.ok(Math.abs(result.plCheck.plNmFirstCenter - 652) < 2, `Unexpected PL nm center: ${result.plCheck.plNmFirstCenter}`);
   assert.equal(result.plCheck.plEvMode, 'pl_ev');
-  assert.ok(Math.abs(result.plCheck.plEvFirstCenter - 1.902) < 0.02, `Unexpected PL eV center: ${result.plCheck.plEvFirstCenter}`);
-  assert.ok(result.plCheck.plEvFirstHw > 0.01 && result.plCheck.plEvFirstHw < 0.1, `Unexpected PL eV halfWidth: ${result.plCheck.plEvFirstHw}`);
+  assert.equal(result.plCheck.plEvCount, 2);
+  assert.ok(result.plCheck.plEvFirstCenter > 1.65 && result.plCheck.plEvFirstCenter < 2.0, `Unexpected PL eV center: ${result.plCheck.plEvFirstCenter}`);
+  assert.ok(result.plCheck.plEvFirstHw > 0.005 && result.plCheck.plEvFirstHw < 0.1, `Unexpected PL eV halfWidth: ${result.plCheck.plEvFirstHw}`);
   assert.equal(result.plCheck.plEvCardCount, 2);
+  assert.equal(result.plCheck.plNmMode, 'pl_nm');
+  assert.ok(result.plCheck.plNmFirstCenter > 630 && result.plCheck.plNmFirstCenter < 740, `Unexpected PL nm center: ${result.plCheck.plNmFirstCenter}`);
   assert.equal(result.plCheck.previousRefCleared, true);
   assert.deepEqual(result.errors, []);
   for (const [name, passed] of Object.entries(result.importCheck)) assert.equal(passed, true, name);

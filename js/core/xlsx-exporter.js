@@ -5,13 +5,33 @@ class XlsxExporter {
 
     const { rawPoints, baseline, subtracted, unboundedSubtracted } = state.rawBaselineResult;
     const stats = state.stats?.stepStats || [];
-    const rawRows = [['Index', 'X', 'Angle_deg', 'Raw_Intensity', 'Baseline', 'Net_Unclamped', 'Net_Displayed']];
-    rawPoints.forEach((p, i) => rawRows.push([i + 1, p.rawX, p.angle, p.y, baseline[i], (unboundedSubtracted || subtracted)[i], subtracted[i]]));
+    const cfg = state.provenance || {};
+    const angleOffsetDeg = Number.isFinite(Number(cfg.angleOffsetDeg)) ? Number(cfg.angleOffsetDeg) : 0;
+    const rawRows = [['Index', 'Raw_X', 'Raw_Angle_deg', 'Angle_Offset_DeltaTheta_deg', 'Calibrated_Angle_deg', 'Raw_Intensity', 'Baseline', 'Net_Unclamped', 'Net_Displayed']];
+    rawPoints.forEach((p, i) => {
+      const calAngle = Number.isFinite(p.angle) ? Number((p.angle + angleOffsetDeg).toFixed(4)) : '';
+      rawRows.push([i + 1, p.rawX, p.angle, angleOffsetDeg, calAngle, p.y, baseline[i], (unboundedSubtracted || subtracted)[i], subtracted[i]]);
+    });
 
     const p = state.fitResult?.params || {};
     const a = state.qualityAudit || {};
-    const cfg = state.provenance || {};
     const reportable = a.claimLevel !== 'blocked';
+    // 离散实测极大值角（仅供参考；主指标以谐波拟合 Peak_thetaMax_deg 为准）
+    let measuredThetaMax = '';
+    if (stats.length > 0) {
+      let best = stats[0];
+      for (let i = 1; i < stats.length; i++) {
+        if (Number(stats[i].mean) > Number(best.mean)) best = stats[i];
+      }
+      if (Number.isFinite(best?.relAngle)) measuredThetaMax = Number(best.relAngle.toFixed(1));
+    }
+    const opSteps = [
+      `1. 数据导入 (${cfg.source?.fileName || cfg.source?.sourceType || 'manual'}, ${rawPoints.length} 点)`,
+      `2. 角度换算 (倍率 ×${cfg.angleMultiplier ?? 1}) + 零位角矫正 (Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg}°)`,
+      `3. 基线扣除 (${cfg.baseline?.algorithm || 'none'}, 负值截断=${cfg.baseline?.clampZero ? 'on' : 'off'})`,
+      `4. 周期分组 (${cfg.analysisMode || 'independent_cycles'}, 相位对齐=${cfg.phaseAlignment || 'off'})`,
+      `5. 谐波最小二乘拟合与质量门控 (${a.claimLevel || 'unknown'})`
+    ];
     const originRows = [['Angle_deg', 'Group1', 'Group2', 'Group3', 'Mean', 'SD', 'SE', 'RSD_percent', 'N']];
     stats.forEach(s => originRows.push([
       s.relAngle, s.values[0] ?? '', s.values[1] ?? '', s.values[2] ?? '',
@@ -34,6 +54,8 @@ class XlsxExporter {
       ['Parser_accepted_lines', cfg.parserDiagnostics?.acceptedLines ?? ''],
       ['Parser_rejected_lines', cfg.parserDiagnostics?.rejectedLines ?? ''],
       ['Analysis_mode', cfg.analysisMode || ''],
+      ['Angle_multiplier', cfg.angleMultiplier ?? ''],
+      ['Polarization_angle_offset_DeltaTheta_deg', angleOffsetDeg],
       ['Baseline_algorithm', cfg.baseline?.algorithm || 'none'],
       ['Baseline_parameters', JSON.stringify(cfg.baseline?.options || {})],
       ['Negative_value_clamp', cfg.baseline?.clampZero ? 'on' : 'off'],
@@ -48,7 +70,9 @@ class XlsxExporter {
       ['Extinction_ratio', reportable ? (state.stats?.summary?.extinctionRatio ?? '') : 'not reportable'],
       ['Fit_R_squared_percent', reportable ? (p.rSquaredPercent ?? '') : 'not reportable'],
       ['Axis_theta0_deg', reportable ? (p.theta0 ?? '') : 'not reportable'],
-      ['Peak_thetaMax_deg', reportable ? (p.thetaMax ?? '') : 'not reportable'],
+      ['Fit_Peak_thetaMax_deg_Primary', reportable ? (p.thetaMax ?? '') : 'not reportable'],
+      ['Measured_Peak_thetaMax_deg_ReferenceOnly', reportable ? measuredThetaMax : 'not reportable'],
+      ['Processing_Operations_Log', opSteps.join(' | ')],
       ['Axis_theta0_CI95_deg', reportable && p.theta0CI95 ? p.theta0CI95.join(' to ') : ''],
       ['Modulation_proxy_CI95_percent', reportable && p.dolpCI95Percent ? p.dolpCI95Percent.join(' to ') : ''],
       ['Fit_degrees_of_freedom', reportable ? (p.degreesOfFreedom ?? '') : 'not reportable'],
@@ -77,7 +101,7 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, spectralMode } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, spectralMode } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled);
     if (!matrix || enabled.length === 0) return null;
 
@@ -85,11 +109,13 @@ class XlsxExporter {
     const modeId = spectralMode || 'raman_cm';
     const unitTag = modeId === 'pl_nm' ? 'nm' : (modeId === 'pl_ev' ? 'eV' : 'cm-1');
     const axisPrec = modeId === 'pl_ev' ? 4 : 2;
+    const shiftOffNum = Number.isFinite(Number(shiftOffset)) ? Number(shiftOffset) : 0;
+    const angleOffNum = Number.isFinite(Number(polarCfg?.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
 
-    // Sheet 1: Fit Summary & Peak Parameters
+    // Sheet 1: Fit Summary & Peak Parameters (emphasizing Fit Theta_Max primary + Measured reference)
     const summaryRows = [[
-      'Peak_Name', `Center_${unitTag}`, `HalfWidth_${unitTag}`, `Range_Low_${unitTag}`, `Range_High_${unitTag}`,
-      'Extraction_Method', 'Theta_Max_deg', 'Theta_Min_deg', 'Extinction_Ratio',
+      'Peak_Name', `Raw_Center_${unitTag}`, `Center_${unitTag}`, `HalfWidth_${unitTag}`, `Range_Low_${unitTag}`, `Range_High_${unitTag}`,
+      'Extraction_Method', 'Fit_Theta_Max_deg_Primary', 'Measured_Theta_Max_deg_Ref', 'Fit_Theta_Min_deg', 'Measured_Theta_Min_deg_Ref', 'Extinction_Ratio',
       'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'Depol_Ratio_rho', 'RMSE', 'Symmetry',
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
       'Fit_Max_Intensity', 'Fit_Min_Intensity'
@@ -102,13 +128,16 @@ class XlsxExporter {
         : (s.fitMax > 0 && s.fitMin <= 1e-4 ? '>100 (High ER)' : '');
       summaryRows.push([
         win.name,
+        Number((win.center - shiftOffNum).toFixed(axisPrec)),
         win.center,
         win.halfWidth,
         Number(result.window.xLow.toFixed(axisPrec)),
         Number(result.window.xHigh.toFixed(axisPrec)),
         win.method,
         s.thetaMax ?? '',
+        s.measuredThetaMax ?? '',
         s.thetaMin ?? '',
+        s.measuredThetaMin ?? '',
         erVal,
         s.dolpPercent !== null ? Number(s.dolpPercent.toFixed(2)) : '',
         s.rSquaredPercent !== null ? Number(s.rSquaredPercent.toFixed(3)) : '',
@@ -190,16 +219,20 @@ class XlsxExporter {
       meanRows.push(buildMeanRow(360, 0, true));
     }
 
-    // Sheet 3: Full Raw Angle Series (e.g. 0~720° all cycles)
-    const rawHeader = ['Index', 'Mech_Angle_deg', 'Optical_Angle_deg', 'Wrapped_Angle_deg', 'Cycle_Index'];
+    // Sheet 3: Full Raw & Calibrated Angle Series (e.g. 0~720° all cycles)
+    const rawHeader = [
+      'Index', 'Mech_Angle_deg', 'Raw_Optical_Angle_deg', 'Angle_Offset_DeltaTheta_deg',
+      'Calibrated_Optical_Angle_deg', 'Calibrated_Wrapped_Angle_deg', 'Cycle_Index'
+    ];
     for (const { win } of enabled) {
       rawHeader.push(`${win.name}_Raw`, `${win.name}_Displayed`);
     }
     const rawRows = [rawHeader];
     const baseRaw = enabled[0].result.rawSeries || [];
-    for (let i = 0; i < baseRaw.length; i++) {
+    for (const i of baseRaw.keys()) {
       const b = baseRaw[i];
-      const row = [b.index, b.mechAngle, b.opticalAngle, Number(b.wrappedAngle.toFixed(2)), b.cycleIndex];
+      const rawOpt = Number.isFinite(b.rawOpticalAngle) ? b.rawOpticalAngle : Number((b.opticalAngle - angleOffNum).toFixed(4));
+      const row = [b.index, b.mechAngle, rawOpt, angleOffNum, b.opticalAngle, Number(b.wrappedAngle.toFixed(2)), b.cycleIndex];
       for (const { result } of enabled) {
         const pt = result.rawSeries[i];
         row.push(pt ? Number(pt.y.toFixed(4)) : '', pt ? Number(pt.yNorm.toFixed(4)) : '');
@@ -207,7 +240,15 @@ class XlsxExporter {
       rawRows.push(row);
     }
 
-    // Sheet 4: Acquisition & Processing Metadata
+    // Sheet 4: Acquisition, Calibration & Full Processing Operations Audit
+    const ramanOpLog = [
+      `[1] 原始导入 (${matrix.fileName || 'unknown'}, ${matrix.spectrumCount} 条光谱 × ${matrix.rowCount} 像素)`,
+      despikeEnabled ? `[2] 跨角度去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
+      Math.abs(shiftOffNum) > 1e-6 ? `[3] 横轴波数/波长校准 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校准: 0 (未偏移)',
+      Math.abs(angleOffNum) > 1e-6 ? `[4] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[4] 偏振零位角矫正: 0° (未偏转)',
+      `[5] 多峰窗口提取 (${enabled.map(e => `${e.win.name}:${e.win.method}`).join(', ')})`,
+      `[6] 周期分组 (${polarCfg?.selectedGroup || 'mean'}) + 归一化=${polarCfg?.normalize ? 'on' : 'off'} + 2θ/4θ 谐波最小二乘拟合`
+    ];
     const metaRows = [
       ['Field', 'Value'],
       ['Source_File', matrix.fileName || ''],
@@ -218,7 +259,12 @@ class XlsxExporter {
       ['Spectrum_Rows', matrix.rowCount],
       ['Spectrum_Count', matrix.spectrumCount],
       [`Axis_Range_${unitTag}`, `${matrix.shiftMin.toFixed(axisPrec)} to ${matrix.shiftMax.toFixed(axisPrec)}`],
-      [`Axis_Shift_Offset_${unitTag}`, shiftOffset || 0],
+      [`Axis_Shift_Offset_${unitTag}`, shiftOffNum],
+      ['Si_Calibration_Temp_Preset', siCalibInfo?.tempPreset ?? ''],
+      ['Si_Calibration_Target_cm-1', siCalibInfo?.targetSi ?? ''],
+      ['Si_Calibration_Detected_SubPixel_cm-1', siCalibInfo?.detectedShift ?? ''],
+      ['Si_Calibration_FWHM_cm-1', siCalibInfo?.fwhm ?? ''],
+      ['Si_Calibration_SNR', siCalibInfo?.snr ?? ''],
       ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts in ${despikeInfo?.affectedSpectra || 0} spectra)` : 'off'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
@@ -227,9 +273,11 @@ class XlsxExporter {
       ['Rotation_Direction', (polarCfg?.rotationDir === -1) ? 'CW (-1)' : 'CCW (+1)'],
       ['Start_Mech_Angle_deg', polarCfg?.startAngle ?? 0],
       ['Step_Mech_Angle_deg', polarCfg?.stepAngle ?? 5],
-      ['Angle_Zero_Offset_deg', polarCfg?.angleOffset ?? 0],
+      ['Angle_Zero_Offset_deg', angleOffNum],
       ['Selected_Group', polarCfg?.selectedGroup || 'mean'],
       ['Normalized_Display', polarCfg?.normalize ? 'on' : 'off'],
+      ['ThetaMax_Note', 'Fit_Theta_Max_deg_Primary 为谐波拟合主值（定量依据）；Measured_Theta_Max_deg_Ref 为离散实测最大点角度（仅供参考）'],
+      ['Processing_Operations_Log', ramanOpLog.join(' | ')],
       ['Exported_Peak_Windows', enabled.length],
       ['WITec_Header_Meta_JSON', JSON.stringify(matrix.witecMeta || {})]
     ];

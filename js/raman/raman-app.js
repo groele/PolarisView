@@ -34,6 +34,9 @@ class RamanStudioApp {
     this.previewChartOptions = new Map();
     this.previewResizeObserver = null;
     this.preferenceRevision = 0;
+    this.calibration = typeof RamanCalibrationController === 'function'
+      ? new RamanCalibrationController(this)
+      : null;
 
     this.setupWorkspaceLayout();
     this.bindEvents();
@@ -385,28 +388,12 @@ class RamanStudioApp {
   }
 
   syncAngleOffsetControls(deg) {
-    const val = Number.isFinite(deg) ? Number(Math.max(-180, Math.min(180, deg)).toFixed(1)) : 0;
-    const inp = document.getElementById('ramanInputAngleOffset');
-    const quick = document.getElementById('ramanQuickAngleOffset');
-    const range = document.getElementById('ramanRangeAngleOffset');
-    if (inp) inp.value = String(val);
-    if (quick) quick.value = String(val);
-    if (range) range.value = String(val);
-    document.querySelectorAll('[data-raman-angle-preset]').forEach(btn => {
-      const p = Number(btn.dataset.ramanAnglePreset);
-      btn.classList.toggle('active', Math.abs(p - val) < 0.05);
-    });
-    return val;
+    if (this.calibration) return this.calibration.syncAngleOffsetControls(deg);
+    return 0;
   }
 
-  setAngleOffset(rawDeg, { recompute = true } = {}) {
-    let val = Number.isFinite(rawDeg) ? rawDeg : 0;
-    if (val > 180) val = ((val + 180) % 360) - 180;
-    if (val < -180) val = ((((val + 180) % 360) + 360) % 360) - 180;
-    this.syncAngleOffsetControls(val);
-    this.updateParamSummaryBadge();
-    this.savePreferences();
-    if (recompute) this.recomputeAndRender();
+  setAngleOffset(rawDeg, opts = {}) {
+    this.calibration?.setAngleOffset(rawDeg, opts);
   }
 
   snapToLocalPeak(clickedShift, searchRadius = null) {
@@ -658,67 +645,8 @@ class RamanStudioApp {
       this.showToast(`已切换扫描模板: ${preset.label}`);
     });
 
-    // Si temperature-aware sub-pixel wavenumber calibration & reset
-    document.getElementById('ramanSelectSiTemp')?.addEventListener('change', (e) => {
-      const val = e.target.value;
-      const targetEl = document.getElementById('ramanInputSiTarget');
-      if (val !== 'custom' && targetEl) {
-        const refShift = RamanEngine.getSiliconReferenceShift(Number(val));
-        targetEl.value = String(refShift);
-      }
-      this.savePreferences();
-    });
-    document.getElementById('ramanInputSiTarget')?.addEventListener('change', () => {
-      const sel = document.getElementById('ramanSelectSiTemp');
-      if (sel) sel.value = 'custom';
-      this.savePreferences();
-    });
-
-    document.getElementById('ramanBtnCalibSi')?.addEventListener('click', () => {
-      if (!this.rawMatrix) return;
-      const targetSi = Number(document.getElementById('ramanInputSiTarget')?.value) || 524.85;
-      const tempPreset = document.getElementById('ramanSelectSiTemp')?.value || '1.65';
-      const res = RamanEngine.detectSiCalibrationOffset(this.rawMatrix, targetSi);
-      if (!res.found) {
-        this.showToast('未在 505~538 cm⁻¹ 范围内检测到明显硅基底峰', true);
-        return;
-      }
-      const prevOffset = this.lastShiftOffset || 0;
-      const delta = res.offset - prevOffset;
-      document.getElementById('ramanInputShiftOffset').value = res.offset;
-      this.lastShiftOffset = res.offset;
-      for (const w of this.windows) {
-        w.center = Number((w.center + delta).toFixed(2));
-        this.syncAutoWindowName(w);
-      }
-      const statusEl = document.getElementById('ramanSiCalibStatus');
-      const fwhmText = res.fwhm !== null ? ` · FWHM ${res.fwhm} cm⁻¹` : '';
-      const heatWarn = (Number(tempPreset) <= 10 && res.fwhm !== null && res.fwhm > 4.5)
-        ? ' ⚠ 峰宽偏宽，请检查激光加热或对焦'
-        : '';
-      if (statusEl) {
-        statusEl.textContent = `亚像素检出 ${res.detectedShift} cm⁻¹ (离散 ${res.discreteShift}) → ${targetSi} cm⁻¹ · Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹${fwhmText} · SNR ${res.snr}${heatWarn}`;
-      }
-      this.savePreferences();
-      this.recomputeAndRender();
-      this.showToast(`Si 亚像素校准：${res.detectedShift} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
-    });
-    document.getElementById('ramanBtnResetShift')?.addEventListener('click', () => {
-      const prevOffset = this.lastShiftOffset || 0;
-      document.getElementById('ramanInputShiftOffset').value = 0;
-      this.lastShiftOffset = 0;
-      if (Math.abs(prevOffset) > 1e-6) {
-        for (const w of this.windows) {
-          w.center = Number((w.center - prevOffset).toFixed(2));
-          this.syncAutoWindowName(w);
-        }
-      }
-      const statusEl = document.getElementById('ramanSiCalibStatus');
-      if (statusEl) statusEl.textContent = '已归零：当前未施加波数校准偏移';
-      this.savePreferences();
-      this.recomputeAndRender();
-      this.showToast('已重置波数校准偏移为 0');
-    });
+    // 仪器校准模块：温度感知 Si 亚像素波数校准 + 偏振零位角矫正 Δθ
+    this.calibration?.bindEvents();
 
     // WITec Rig Profile JSON export / import
     const profileInput = document.getElementById('ramanProfileInput');
@@ -751,7 +679,7 @@ class RamanStudioApp {
     };
     const loadPlDemo = () => {
       this.applyMatrix({ ...RamanEngine.createDemoPlMatrix(), isDemo: true });
-      this.showToast('已载入 2 峰二维激子偏振 PL 演示数据 (nm)');
+      this.showToast('已载入 2 峰二维激子偏振 PL 演示数据 (默认 eV)');
     };
     document.getElementById('ramanBtnLoadDemo').addEventListener('click', loadDemo);
     document.getElementById('ramanBtnEmptyDemo')?.addEventListener('click', loadDemo);
@@ -916,42 +844,7 @@ class RamanStudioApp {
       });
     }
 
-    // 偏振零位角矫正快捷栏联动
-    document.getElementById('ramanRangeAngleOffset')?.addEventListener('input', (e) => {
-      this.setAngleOffset(Number(e.target.value));
-    });
-    document.getElementById('ramanQuickAngleOffset')?.addEventListener('change', (e) => {
-      this.setAngleOffset(Number(e.target.value));
-    });
-    document.getElementById('ramanBtnAngleMinus')?.addEventListener('click', () => {
-      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
-      this.setAngleOffset(cur - 1);
-    });
-    document.getElementById('ramanBtnAnglePlus')?.addEventListener('click', () => {
-      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
-      this.setAngleOffset(cur + 1);
-    });
-    document.querySelectorAll('[data-raman-angle-preset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.setAngleOffset(Number(btn.dataset.ramanAnglePreset));
-      });
-    });
-    document.getElementById('ramanBtnZeroToPeak')?.addEventListener('click', () => {
-      const active = this.getActiveWindow();
-      const target = this.extractedList?.find(e => e.win.id === active?.id) || this.extractedList?.[0];
-      const thetaMax = target?.result?.stats?.thetaMax;
-      if (!Number.isFinite(thetaMax)) {
-        this.showToast('请先载入光谱并完成拟合后再执行主轴归零。', true);
-        return;
-      }
-      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
-      let next = cur - thetaMax;
-      next = ((((next + 180) % 360) + 360) % 360) - 180;
-      if (next <= -180) next += 360;
-      next = Number(next.toFixed(1));
-      this.setAngleOffset(next);
-      this.showToast(`已将 ${target.win.name} 主轴归零（Δθ = ${next >= 0 ? '+' : ''}${next.toFixed(1)}°）`);
-    });
+    // 偏振零位角矫正 Δθ 事件已委托至 RamanCalibrationController.bindEvents()
 
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
       const idx = Number(e.target.value);
@@ -1210,17 +1103,19 @@ class RamanStudioApp {
     this.rawMatrix = matrix;
     const detectedMode = RamanEngine.detectSpectralMode(matrix);
     this.nativeSpectralMode = detectedMode;
+    // PL 数据默认统一以光子能量 eV 显示与拟合（原始 nm 无损换算，仍可一键切回 nm）
+    const targetMode = detectedMode === 'pl_nm' ? 'pl_ev' : detectedMode;
     const prevMode = this.spectralMode;
-    const detectedSpec = RamanEngine.getSpectralMode(detectedMode);
+    const targetSpec = RamanEngine.getSpectralMode(targetMode);
 
     // Auto-adapt spectral mode & Raman-vs-PL filter defaults on new import
-    const keepWindows = Boolean(document.getElementById('ramanChkKeepWindows')?.checked) && this.windows.length > 0 && prevMode === detectedMode;
-    if (prevMode !== detectedMode) {
-      this.spectralMode = detectedMode;
+    const keepWindows = Boolean(document.getElementById('ramanChkKeepWindows')?.checked) && this.windows.length > 0 && prevMode === targetMode;
+    if (prevMode !== targetMode) {
+      this.spectralMode = targetMode;
       const chkStokes = document.getElementById('ramanChkStokesOnly');
       const chkRay = document.getElementById('ramanChkRayleigh');
-      if (chkStokes) chkStokes.checked = detectedSpec.defaultStokesOnly;
-      if (chkRay) chkRay.checked = detectedSpec.defaultRayleigh;
+      if (chkStokes) chkStokes.checked = targetSpec.defaultStokesOnly;
+      if (chkRay) chkRay.checked = targetSpec.defaultRayleigh;
       const offEl = document.getElementById('ramanInputShiftOffset');
       if (offEl) offEl.value = '0';
       this.lastShiftOffset = 0;
@@ -1248,7 +1143,7 @@ class RamanStudioApp {
     document.getElementById('ramanBtnSavePreset').disabled = false;
     document.getElementById('ramanBtnLoadPreset').disabled = false;
     document.getElementById('ramanBtnBrush').disabled = false;
-    document.getElementById('ramanBtnCalibSi').disabled = !detectedSpec.supportsSiCalib;
+    document.getElementById('ramanBtnCalibSi').disabled = !targetSpec.supportsSiCalib;
     const loadRefBtn = document.getElementById('ramanBtnLoadRef');
     if (loadRefBtn) loadRefBtn.disabled = matrix.isSingleSpectrum;
     const resetBtn = document.getElementById('ramanBtnResetZoom');
@@ -1266,7 +1161,7 @@ class RamanStudioApp {
     rangeEl.value = 0;
 
     document.getElementById('ramanDatasetStatus').textContent =
-      `${matrix.isDemo ? '模拟示例' : '已加载'} [${detectedSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)` +
+      `${matrix.isDemo ? '模拟示例' : '已加载'} [${targetSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)` +
       (hadReference ? ' · 已解除上一份对照谱的关联' : '');
     document.getElementById('ramanSpectrumHint').textContent =
       `快捷键: ←/→ 调峰位 · [/] 调缝宽 · 1~9 切窗口`;
@@ -1274,7 +1169,7 @@ class RamanStudioApp {
     if (!keepWindows) {
       this.windows = [];
       this.nextWinId = 1;
-      this.autoPopulatePeaks(detectedSpec.kind === 'pl' ? 2 : 3);
+      this.autoPopulatePeaks(targetSpec.kind === 'pl' ? 2 : 3);
     }
     this.recomputeAndRender();
   }
@@ -1586,7 +1481,12 @@ class RamanStudioApp {
 
     setVal('ribbonDolp', s.dolpPercent !== null ? `${s.dolpPercent.toFixed(1)}%` : '—');
     setVal('ribbonER', this.formatEr(s));
-    setVal('ribbonTheta', s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}° (max)` : '—');
+    setVal('ribbonTheta', s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}° (拟合)` : '—');
+    const ribbonThetaEl = document.getElementById('ribbonTheta');
+    if (ribbonThetaEl) {
+      const meas = s.measuredThetaMax !== null && s.measuredThetaMax !== undefined ? `${s.measuredThetaMax.toFixed(1)}°` : '--';
+      ribbonThetaEl.title = `拟合极大值 (主值): ${s.thetaMax !== null ? s.thetaMax.toFixed(1) + '°' : '--'} | 离散实测极值 (仅供参考): ${meas}`;
+    }
     setVal('ribbonR2', s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '—');
     setVal('ribbonBg', active ? active.name : '—');
     setVal('ribbonModulation', s.thetaMin !== null ? `θmin ${s.thetaMin.toFixed(1)}°` : '—');
@@ -1935,16 +1835,20 @@ class RamanStudioApp {
         xAxisIndex: 0,
         brushStyle: { borderWidth: 1, color: 'rgba(37,99,235,0.18)', borderColor: '#2563eb' }
       },
-      grid: { left: 54, right: 20, top: 24, bottom: 58 },
+      grid: { left: 56, right: 22, top: 26, bottom: 74 },
       xAxis: {
         type: 'value',
         name: spec.axisTitle,
         nameLocation: 'middle',
-        nameGap: 20,
+        nameGap: 22,
         min: 'dataMin',
         max: 'dataMax',
-        axisLabel: { color: textColor, fontSize: 10 },
-        nameTextStyle: { color: textColor, fontSize: 11 },
+        axisLabel: {
+          color: textColor,
+          fontSize: 10,
+          formatter: (v) => Number.isFinite(v) ? String(Number(v.toFixed(spec.decimals))) : v
+        },
+        nameTextStyle: { color: textColor, fontSize: 11, fontWeight: 600 },
         splitLine: { lineStyle: { color: gridColor } }
       },
       yAxis: {
@@ -1955,7 +1859,19 @@ class RamanStudioApp {
       },
       dataZoom: [
         { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
-        { type: 'slider', xAxisIndex: 0, height: 15, bottom: 3, borderColor: axis, textStyle: { color: textColor } }
+        {
+          type: 'slider',
+          xAxisIndex: 0,
+          height: 18,
+          bottom: 6,
+          showDetail: false,
+          brushSelect: false,
+          borderColor: gridColor,
+          backgroundColor: 'rgba(148, 163, 184, 0.08)',
+          fillerColor: 'rgba(37, 99, 235, 0.16)',
+          handleStyle: { color: accent, borderColor: accent },
+          textStyle: { color: textColor, fontSize: 10 }
+        }
       ],
       series
     }, { replaceMerge: ['series'] });
@@ -2034,6 +1950,7 @@ class RamanStudioApp {
     card.className = `raman-win-card${win.id === this.activeWindowId ? ' active-card' : ''}`;
 
     const thetaMaxStr = s.thetaMax !== null ? `${s.thetaMax.toFixed(1)}°` : '--';
+    const measThetaMaxStr = s.measuredThetaMax !== null && s.measuredThetaMax !== undefined ? `${s.measuredThetaMax.toFixed(1)}°` : '--';
     const thetaMinStr = s.thetaMin !== null ? `${s.thetaMin.toFixed(1)}°` : '--';
     const r2Str = s.rSquaredPercent !== null ? `${s.rSquaredPercent.toFixed(2)}%` : '--';
     const erStr = this.formatEr(s);
@@ -2058,9 +1975,10 @@ class RamanStudioApp {
         </div>
       </div>
       <div class="raman-kpi-strip">
-        <div class="raman-kpi-pill highlight">
-          <span>极大值 θmax</span>
-          <span style="color:${win.color};">${thetaMaxStr}</span>
+        <div class="raman-kpi-pill highlight" title="主值为谐波拟合曲线极大值（定量依据）；实测值为离散采样最大点角度（受步进与噪声影响，仅供参考）">
+          <span>拟合 θmax (主值)</span>
+          <span style="color:${win.color};font-weight:700;">${thetaMaxStr}</span>
+          <small style="font-size:0.62rem;color:var(--text-muted);font-weight:400;">实测参考: ${measThetaMaxStr}</small>
         </div>
         <div class="raman-kpi-pill">
           <span>极小值 θmin</span>
@@ -2599,6 +2517,10 @@ class RamanStudioApp {
       despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
       despikeInfo: this.lastDespikeInfo,
       shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+      siCalibInfo: this.calibration?.getSiCalibSummary?.() || this.lastSiCalibInfo || {
+        tempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
+        targetSi: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84
+      },
       spectralMode: this.spectralMode
     });
     if (ok) {

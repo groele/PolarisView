@@ -179,6 +179,12 @@ const dualBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
 const dualAb = await dualBlob.arrayBuffer();
 const dualParsed = await XlsxReader.parseXlsxBuffer(dualAb);
 assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Depol_Ratio_rho'));
+assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Fit_Theta_Max_deg_Primary'));
+assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Measured_Theta_Max_deg_Ref'));
+assert.ok(dualParsed.sheets.Raw_Angle_Series[0].includes('Raw_Optical_Angle_deg'));
+assert.ok(dualParsed.sheets.Raw_Angle_Series[0].includes('Calibrated_Optical_Angle_deg'));
+const dualMeta = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
+assert.ok(String(dualMeta.Processing_Operations_Log || '').includes('[1]'));
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Mean'));
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Fitted'));
 const metaMap = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));

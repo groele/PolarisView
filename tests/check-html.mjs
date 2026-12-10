@@ -30,6 +30,9 @@ async function checkHtmlPage(file) {
   const extAssets = [...html.matchAll(/<(?:script|link)[^>]+(?:src|href)="(https?:\/\/[^"]+)"/gi)].map(m => m[1]);
   assert.equal(extAssets.length, 0, `${file} references external CDN assets: ${extAssets.join(', ')}`);
 
+  const invalidSvgAuto = [...html.matchAll(/<svg[^>]+(?:width|height)="auto"/gi)];
+  assert.equal(invalidSvgAuto.length, 0, `${file} contains invalid SVG width/height="auto" attribute`);
+
   const localReferences = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].split('#')[0].split('?')[0])
     .filter(reference => reference && !/^(?:https?:|data:|#)/.test(reference));

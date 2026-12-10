@@ -694,6 +694,7 @@ class RamanEngine {
       rawSeries.push({
         index: s + 1,
         mechAngle,
+        rawOpticalAngle: Number((rotationDir * rawOpticalAngle).toFixed(4)),
         opticalAngle,
         rawRel,
         wrappedAngle,
@@ -884,6 +885,20 @@ class RamanEngine {
     const er = fitMin > 1e-6 ? fitMax / fitMin : (yMin > 1e-6 ? yMax / yMin : null);
     const dolpPct = (fitMax + fitMin) > 1e-9 ? ((fitMax - fitMin) / (fitMax + fitMin)) * 100 : null;
 
+    // 离散实测极值角度（仅供参考，定量分析以谐波拟合主值 thetaMax 为准）
+    let measuredThetaMax = null;
+    let measuredThetaMin = null;
+    if (activePoints.length > 0) {
+      let bestMaxPt = activePoints[0];
+      let bestMinPt = activePoints[0];
+      for (let i = 1; i < activePoints.length; i++) {
+        if (activePoints[i].y > bestMaxPt.y) bestMaxPt = activePoints[i];
+        if (activePoints[i].y < bestMinPt.y) bestMinPt = activePoints[i];
+      }
+      measuredThetaMax = Number((((bestMaxPt.angle % 360) + 360) % 360).toFixed(1));
+      measuredThetaMin = Number((((bestMinPt.angle % 360) + 360) % 360).toFixed(1));
+    }
+
     return {
       window: { ...windowCfg, xLow, xHigh, pointCount: indices.length },
       rawSeries: normalizedSeries,
@@ -905,6 +920,8 @@ class RamanEngine {
         rmse: fit ? Number(fit.params.rmse) : null,
         thetaMax: fit ? Number(fit.params.thetaMax) : null,
         thetaMin: fit ? Number(fit.params.thetaMin) : null,
+        measuredThetaMax,
+        measuredThetaMin,
         dolpPercent: dolpPct !== null && Number.isFinite(dolpPct) ? dolpPct : null,
         cycleCoherence: cycleCoherence !== null ? Number(cycleCoherence.toFixed(4)) : null,
         decayRatioPercent: decayRatioPercent !== null ? Number(decayRatioPercent.toFixed(2)) : null,
