@@ -402,7 +402,6 @@ class XlsxExporter {
 
     const nSpec = matrix.spectra.length;
     const nRows = matrix.shiftAxis.length;
-    const xAxisRows = [[axisLabel]];
     const matrixHeader = [axisLabel];
     const matrixAngleRow = ['Angle_deg'];
     const specMeta = [];
@@ -422,7 +421,6 @@ class XlsxExporter {
 
     for (let i = 0; i < nRows; i++) {
       const xVal = Number(matrix.shiftAxis[i].toFixed(axisPrec));
-      xAxisRows.push([xVal]);
       const row = [xVal];
       let sum = 0;
       let maxV = -Infinity;
@@ -441,19 +439,46 @@ class XlsxExporter {
       ]);
     }
 
-    // Build Group 1 (0~360°), Group 2 (360~720°), Group 3 (180~540° overlap) & Angle-Matched Groups Mean Matrix
+    // Build Group 1 (0~360°), Group 2 (360~720°), Group 3 (180~540° overlap) all normalized 0→360°
     const eps = 1e-4;
     const g1 = specMeta.filter(m => m.relDeg >= -eps && m.relDeg <= 360 + eps);
     const g2 = specMeta.filter(m => m.relDeg >= 360 - eps && m.relDeg <= 720 + eps);
     const g3 = specMeta.filter(m => m.relDeg >= 180 - eps && m.relDeg <= 540 + eps);
 
+    const normalizeGroupTo0_360 = (groupList) => {
+      if (groupList.length === 0) return [];
+      const firstRel = groupList[0].relDeg;
+      const mapped = groupList.map((m, idx) => {
+        const isClosingEndpoint = idx === groupList.length - 1 && Math.abs((m.relDeg - firstRel) - 360) < 1e-2;
+        let deg0_360 = m.wrappedDeg;
+        if (isClosingEndpoint && Math.abs(deg0_360) < 1e-2) deg0_360 = 360;
+        return { s: m.s, deg: Number(deg0_360.toFixed(2)), isClosingEndpoint };
+      });
+      // Sort ascending 0 → 360; deduplicate duplicate 0° only if we have an explicit 360° endpoint
+      mapped.sort((a, b) => a.deg - b.deg || (a.isClosingEndpoint ? 1 : -1));
+      const hasZero = mapped.some(x => Math.abs(x.deg) < 1e-2);
+      const has360 = mapped.some(x => Math.abs(x.deg - 360) < 1e-2);
+      // If a wrapped overlap group (e.g. Group 3: 180°~540°) has two 180° endpoints or misses 360°, ensure clean 0..360 closure
+      const deduped = [];
+      for (const item of mapped) {
+        if (deduped.length > 0 && Math.abs(deduped[deduped.length - 1].deg - item.deg) < 1e-2) continue;
+        deduped.push(item);
+      }
+      if (hasZero && !has360) {
+        const zeroItem = deduped.find(x => Math.abs(x.deg) < 1e-2);
+        if (zeroItem) deduped.push({ s: zeroItem.s, deg: 360, isClosingEndpoint: true });
+      }
+      return deduped;
+    };
+
     const buildGroupRows = (groupList) => {
-      const hdr = [axisLabel, ...groupList.map((m, idx) => `Spec_${idx + 1}_${Number(m.optDeg.toFixed(1))}deg`)];
-      const angRow = ['Angle_deg', ...groupList.map(m => Number(m.optDeg.toFixed(2)))];
+      const cols = normalizeGroupTo0_360(groupList);
+      const hdr = [axisLabel, ...cols.map((c, idx) => `Spec_${idx + 1}_${Number(c.deg.toFixed(1))}deg`)];
+      const angRow = ['Angle_deg', ...cols.map(c => c.deg)];
       const rows = [hdr, angRow];
       for (let i = 0; i < nRows; i++) {
         const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
-        for (const m of groupList) r.push(Number(matrix.spectra[m.s][i].toFixed(4)));
+        for (const c of cols) r.push(Number(matrix.spectra[c.s][i].toFixed(4)));
         rows.push(r);
       }
       return rows;
@@ -461,7 +486,6 @@ class XlsxExporter {
 
     const sheets = [
       { name: 'Acquisition_Metadata', rows: metaRows },
-      { name: 'X_Axis_Only', rows: xAxisRows },
       { name: 'Processed_Spectrum_Matrix', rows: matrixRows, headerRows: 2 }
     ];
 
@@ -469,7 +493,7 @@ class XlsxExporter {
     if (g2.length >= 2) sheets.push({ name: 'Group_2', rows: buildGroupRows(g2), headerRows: 2 });
     if (g3.length >= 2 && g2.length >= 2) sheets.push({ name: 'Group_3', rows: buildGroupRows(g3), headerRows: 2 });
 
-    // Groups Mean Matrix: average spectra across groups at each unique wrapped angle (0°~360°)
+    // Groups Mean Matrix: average spectra across groups at each unique wrapped angle (0°→360°)
     const angleBuckets = new Map();
     const sourceForMean = g2.length >= 2 ? [...g1, ...g2] : specMeta;
     for (const m of sourceForMean) {
@@ -479,13 +503,17 @@ class XlsxExporter {
     }
     const sortedAngles = [...angleBuckets.keys()].sort((a, b) => a - b);
     if (sortedAngles.length >= 2) {
-      const meanMatHeader = [axisLabel, ...sortedAngles.map(a => `Mean_${a}deg`)];
-      const meanAngleRow = ['Angle_deg', ...sortedAngles.map(a => Number(a))];
+      const hasZero = Math.abs(sortedAngles[0]) < 1e-2;
+      const has360 = Math.abs(sortedAngles[sortedAngles.length - 1] - 360) < 1e-2;
+      const displayAngles = (hasZero && !has360) ? [...sortedAngles, 360] : sortedAngles;
+      const meanMatHeader = [axisLabel, ...displayAngles.map(a => `Mean_${a}deg`)];
+      const meanAngleRow = ['Angle_deg', ...displayAngles.map(a => Number(a))];
       const meanMatRows = [meanMatHeader, meanAngleRow];
       for (let i = 0; i < nRows; i++) {
         const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
-        for (const ang of sortedAngles) {
-          const idxs = angleBuckets.get(ang);
+        for (const ang of displayAngles) {
+          const lookupKey = Math.abs(ang - 360) < 1e-2 && !angleBuckets.has(360) ? sortedAngles[0] : ang;
+          const idxs = angleBuckets.get(lookupKey);
           let acc = 0;
           for (const sIdx of idxs) acc += matrix.spectra[sIdx][i];
           r.push(Number((acc / idxs.length).toFixed(4)));
