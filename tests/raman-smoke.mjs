@@ -264,4 +264,27 @@ try {
   // Optional local fixture not present in CI
 }
 
-console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 4-sheet 0-360 XLSX round-trip${localTested ? ', and local Raman LP.xlsx' : ''}`);
+// 7. Temperature-dependent Si reference model & sub-pixel calibration accuracy
+const si300 = RamanEngine.getSiliconReferenceShift(300);
+const si77 = RamanEngine.getSiliconReferenceShift(77);
+const si165 = RamanEngine.getSiliconReferenceShift(1.65);
+assert.equal(si300, 520.7);
+assert.ok(si165 >= 524.5 && si165 <= 525.1, `Expected 1.65K Si shift near 524.85, got ${si165}`);
+assert.ok(si77 > si300 && si77 < si165, `Expected 77K Si shift between 300K and 1.65K, got ${si77}`);
+
+const truePeak = 526.68;
+const gamma = 1.1; // FWHM = 2.2 cm^-1
+const synthAxis = [];
+const synthSpec = [];
+for (let x = 505; x <= 538; x += 0.4) {
+  synthAxis.push(Number(x.toFixed(2)));
+  synthSpec.push(100 + 2000 * (gamma * gamma) / ((x - truePeak) ** 2 + gamma * gamma));
+}
+const calib = RamanEngine.detectSiCalibrationOffset({ shiftAxis: synthAxis, spectra: [synthSpec] }, si165);
+assert.equal(calib.found, true);
+assert.ok(Math.abs(calib.detectedShift - truePeak) < 0.05, `Expected sub-pixel peak ~${truePeak}, got ${calib.detectedShift}`);
+assert.ok(Math.abs(calib.offset - (si165 - truePeak)) < 0.05, `Unexpected offset ${calib.offset}`);
+assert.ok(calib.fwhm > 1.8 && calib.fwhm < 2.6, `Expected FWHM ~2.2, got ${calib.fwhm}`);
+assert.ok(calib.snr > 20, `Expected high SNR, got ${calib.snr}`);
+
+console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 4-sheet 0-360 XLSX round-trip, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K)${localTested ? ', and local Raman LP.xlsx' : ''}`);

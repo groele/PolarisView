@@ -76,6 +76,14 @@ class RamanStudioApp {
         if (el) el.value = String(saved.angleOffset);
         this.syncAngleOffsetControls(Number(saved.angleOffset) || 0);
       }
+      if (saved.siTempPreset) {
+        const sel = document.getElementById('ramanSelectSiTemp');
+        if (sel) sel.value = String(saved.siTempPreset);
+      }
+      if (saved.siTarget !== undefined) {
+        const tgt = document.getElementById('ramanInputSiTarget');
+        if (tgt) tgt.value = String(saved.siTarget);
+      }
       if (saved.shiftOffset !== undefined) {
         const el = document.getElementById('ramanInputShiftOffset');
         if (el) el.value = String(saved.shiftOffset);
@@ -104,6 +112,8 @@ class RamanStudioApp {
         rotationDir: polarCfg.rotationDir,
         angleOffset: polarCfg.angleOffset,
         shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+        siTempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
+        siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.85,
         despike: Boolean(document.getElementById('ramanChkDespike')?.checked)
       });
     } catch (_) {}
@@ -163,6 +173,10 @@ class RamanStudioApp {
 
     const btnSi = document.getElementById('ramanBtnCalibSi');
     if (btnSi) btnSi.style.display = spec.supportsSiCalib ? 'inline-flex' : 'none';
+    const siTempWrap = document.getElementById('ramanSiTempWrap');
+    if (siTempWrap) siTempWrap.style.display = spec.supportsSiCalib ? 'flex' : 'none';
+    const siStatus = document.getElementById('ramanSiCalibStatus');
+    if (siStatus) siStatus.style.display = spec.supportsSiCalib ? 'block' : 'none';
 
     const lblOffset = document.getElementById('ramanLblShiftOffset');
     if (lblOffset) lblOffset.textContent = isPl ? `横轴校准 Δ(${spec.unit}):` : '波数校准 Δω:';
@@ -644,12 +658,29 @@ class RamanStudioApp {
       this.showToast(`已切换扫描模板: ${preset.label}`);
     });
 
-    // Si 520.7 cm^-1 1-click wavenumber calibration & reset
+    // Si temperature-aware sub-pixel wavenumber calibration & reset
+    document.getElementById('ramanSelectSiTemp')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      const targetEl = document.getElementById('ramanInputSiTarget');
+      if (val !== 'custom' && targetEl) {
+        const refShift = RamanEngine.getSiliconReferenceShift(Number(val));
+        targetEl.value = String(refShift);
+      }
+      this.savePreferences();
+    });
+    document.getElementById('ramanInputSiTarget')?.addEventListener('change', () => {
+      const sel = document.getElementById('ramanSelectSiTemp');
+      if (sel) sel.value = 'custom';
+      this.savePreferences();
+    });
+
     document.getElementById('ramanBtnCalibSi')?.addEventListener('click', () => {
       if (!this.rawMatrix) return;
-      const res = RamanEngine.detectSiCalibrationOffset(this.rawMatrix, 520.7);
+      const targetSi = Number(document.getElementById('ramanInputSiTarget')?.value) || 524.85;
+      const tempPreset = document.getElementById('ramanSelectSiTemp')?.value || '1.65';
+      const res = RamanEngine.detectSiCalibrationOffset(this.rawMatrix, targetSi);
       if (!res.found) {
-        this.showToast('未在 508~532 cm⁻¹ 范围内检测到明显硅基底峰');
+        this.showToast('未在 505~538 cm⁻¹ 范围内检测到明显硅基底峰', true);
         return;
       }
       const prevOffset = this.lastShiftOffset || 0;
@@ -660,9 +691,17 @@ class RamanStudioApp {
         w.center = Number((w.center + delta).toFixed(2));
         this.syncAutoWindowName(w);
       }
+      const statusEl = document.getElementById('ramanSiCalibStatus');
+      const fwhmText = res.fwhm !== null ? ` · FWHM ${res.fwhm} cm⁻¹` : '';
+      const heatWarn = (Number(tempPreset) <= 10 && res.fwhm !== null && res.fwhm > 4.5)
+        ? ' ⚠ 峰宽偏宽，请检查激光加热或对焦'
+        : '';
+      if (statusEl) {
+        statusEl.textContent = `亚像素检出 ${res.detectedShift} cm⁻¹ (离散 ${res.discreteShift}) → ${targetSi} cm⁻¹ · Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹${fwhmText} · SNR ${res.snr}${heatWarn}`;
+      }
       this.savePreferences();
       this.recomputeAndRender();
-      this.showToast(`硅峰 ${res.detectedShift} → 520.7 cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
+      this.showToast(`Si 亚像素校准：${res.detectedShift} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
     });
     document.getElementById('ramanBtnResetShift')?.addEventListener('click', () => {
       const prevOffset = this.lastShiftOffset || 0;
@@ -674,6 +713,8 @@ class RamanStudioApp {
           this.syncAutoWindowName(w);
         }
       }
+      const statusEl = document.getElementById('ramanSiCalibStatus');
+      if (statusEl) statusEl.textContent = '已归零：当前未施加波数校准偏移';
       this.savePreferences();
       this.recomputeAndRender();
       this.showToast('已重置波数校准偏移为 0');
@@ -1282,6 +1323,8 @@ class RamanStudioApp {
         angleOffset: polarCfg.angleOffset,
         rotationDir: polarCfg.rotationDir,
         shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+        siTempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
+        siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.85,
         despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
         stokesOnly: Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
         rayleighEnabled: Boolean(document.getElementById('ramanChkRayleigh')?.checked),

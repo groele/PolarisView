@@ -47,6 +47,8 @@ frame.addEventListener('load',async()=>{
   await new Promise(r=>setTimeout(r,450));
   const initialPeakCount=w.ramanStudio.extractedList.length;
   const initialCardCount=d.querySelectorAll('#ramanPreviewContainer .raman-win-card').length;
+  d.getElementById('ramanSelectSiTemp').value='300';
+  d.getElementById('ramanSelectSiTemp').dispatchEvent(new Event('change',{bubbles:true}));
   d.getElementById('ramanBtnCalibSi').click();
   await new Promise(r=>setTimeout(r,250));
   const shiftAfterCal=Number(d.getElementById('ramanInputShiftOffset').value);

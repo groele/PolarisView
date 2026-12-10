@@ -453,11 +453,39 @@ class RamanEngine {
   }
 
   /**
-   * Detect the Si substrate peak near 520.7 cm^-1 and return calibration shift offset.
+   * Balkanski anharmonic + thermal expansion model for unstrained crystalline Si T2g Raman shift (cm^-1).
+   * Anchored to 520.70 cm^-1 at 300 K and ~524.85 cm^-1 at 1.65 K / 4.2 K (PRB 28, 1928 (1983)).
    */
-  static detectSiCalibrationOffset(matrix, targetSi = 520.7, minShift = 508, maxShift = 532) {
+  static getSiliconReferenceShift(tempK = 300) {
+    const T = Math.max(0.5, Number(tempK) || 300);
+    const hbarOmega0OverKb = 759.7; // omega0 ~ 528 cm^-1 -> 759.7 K
+    const C = -2.96;
+    const D = -0.174;
+    const anharmonic = (temp) => {
+      const x = hbarOmega0OverKb / (2 * temp);
+      const y = hbarOmega0OverKb / (3 * temp);
+      const n3 = x > 60 ? 0 : 1 / (Math.exp(x) - 1);
+      const n4 = y > 60 ? 0 : 1 / (Math.exp(y) - 1);
+      return C * (1 + 2 * n3) + D * (1 + 3 * n4 + 3 * n4 * n4);
+    };
+    // Thermal lattice expansion contribution (~ -1.13 cm^-1 from 0 K to 300 K)
+    const thermalExpansion = (temp) => {
+      const u = 645 / temp; // Si Debye temperature ~645 K
+      const occ = u > 60 ? 0 : 1 / (Math.exp(u) - 1);
+      return -1.13 * (occ / (1 / (Math.exp(645 / 300) - 1)));
+    };
+    const shift300 = anharmonic(300) + thermalExpansion(300);
+    const shiftT = anharmonic(T) + thermalExpansion(T);
+    return Number((520.7 + (shiftT - shift300)).toFixed(2));
+  }
+
+  /**
+   * Detect the Si substrate peak near targetSi (default 505~538 cm^-1) with sub-pixel
+   * Lorentzian/parabolic apex refinement, FWHM estimation, and SNR diagnostics.
+   */
+  static detectSiCalibrationOffset(matrix, targetSi = 520.7, minShift = 505, maxShift = 538) {
     if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) {
-      return { found: false, detectedShift: null, offset: 0 };
+      return { found: false, detectedShift: null, discreteShift: null, offset: 0, targetSi, fwhm: null, snr: 0 };
     }
     const { shiftAxis } = matrix;
     const summary = this.computeSummarySpectra(matrix, { enabled: false });
@@ -466,9 +494,11 @@ class RamanEngine {
     let bestIdx = -1;
     let bestVal = -Infinity;
     let minVal = Infinity;
+    const regionIndices = [];
     for (let i = 0; i < shiftAxis.length; i++) {
       const x = shiftAxis[i];
       if (x >= minShift && x <= maxShift) {
+        regionIndices.push(i);
         if (mean[i] > bestVal) {
           bestVal = mean[i];
           bestIdx = i;
@@ -477,11 +507,74 @@ class RamanEngine {
       }
     }
     if (bestIdx < 0 || bestVal - minVal < 5) {
-      return { found: false, detectedShift: null, offset: 0 };
+      return { found: false, detectedShift: null, discreteShift: null, offset: 0, targetSi, fwhm: null, snr: 0 };
     }
-    const detectedShift = Number(shiftAxis[bestIdx].toFixed(2));
+
+    // Local linear baseline from edges of +/- 12 cm^-1 window around peak
+    const xPeak = shiftAxis[bestIdx];
+    const edgeVals = [];
+    for (const idx of regionIndices) {
+      const dx = Math.abs(shiftAxis[idx] - xPeak);
+      if (dx >= 7 && dx <= 15) edgeVals.push(mean[idx]);
+    }
+    edgeVals.sort((a, b) => a - b);
+    const baseline = edgeVals.length ? edgeVals[Math.floor(edgeVals.length * 0.25)] : minVal;
+    const netPeak = bestVal - baseline;
+    const edgeStd = edgeVals.length > 2
+      ? Math.sqrt(edgeVals.reduce((acc, v) => acc + (v - baseline) ** 2, 0) / edgeVals.length)
+      : Math.max(1, netPeak * 0.05);
+    const snr = Number((netPeak / Math.max(edgeStd, 1e-6)).toFixed(1));
+
+    // Sub-pixel apex refinement using 3-point quadratic interpolation in log-intensity (Gaussian/Lorentzian core)
+    let refinedShift = xPeak;
+    if (bestIdx > 0 && bestIdx < shiftAxis.length - 1) {
+      const x1 = shiftAxis[bestIdx - 1], x2 = shiftAxis[bestIdx], x3 = shiftAxis[bestIdx + 1];
+      const y1 = Math.max(1e-6, mean[bestIdx - 1] - baseline);
+      const y2 = Math.max(1e-6, mean[bestIdx] - baseline);
+      const y3 = Math.max(1e-6, mean[bestIdx + 1] - baseline);
+      if (y2 >= y1 && y2 >= y3 && x1 !== x2 && x2 !== x3) {
+        // Fit parabola to (x1, y1), (x2, y2), (x3, y3) for non-uniform x spacing
+        const d12 = x1 - x2, d13 = x1 - x3, d23 = x2 - x3;
+        const denom = d12 * d13 * d23;
+        if (Math.abs(denom) > 1e-12) {
+          const A = (x3 * (y2 - y1) + x2 * (y1 - y3) + x1 * (y3 - y2)) / denom;
+          const B = (x3 * x3 * (y1 - y2) + x2 * x2 * (y3 - y1) + x1 * x1 * (y2 - y3)) / denom;
+          if (A < -1e-12) {
+            const xVertex = -B / (2 * A);
+            const maxStep = Math.max(Math.abs(x2 - x1), Math.abs(x3 - x2));
+            if (Math.abs(xVertex - x2) <= maxStep) {
+              refinedShift = xVertex;
+            }
+          }
+        }
+      }
+    }
+
+    // Estimate FWHM via linear interpolation of half-maximum crossings
+    const halfLevel = baseline + netPeak * 0.5;
+    let leftHalf = null, rightHalf = null;
+    for (let i = bestIdx; i > 0; i--) {
+      if (mean[i] >= halfLevel && mean[i - 1] <= halfLevel) {
+        const frac = (halfLevel - mean[i - 1]) / Math.max(1e-9, mean[i] - mean[i - 1]);
+        leftHalf = shiftAxis[i - 1] + frac * (shiftAxis[i] - shiftAxis[i - 1]);
+        break;
+      }
+    }
+    for (let i = bestIdx; i < shiftAxis.length - 1; i++) {
+      if (mean[i] >= halfLevel && mean[i + 1] <= halfLevel) {
+        const frac = (halfLevel - mean[i + 1]) / Math.max(1e-9, mean[i] - mean[i + 1]);
+        rightHalf = shiftAxis[i + 1] + frac * (shiftAxis[i] - shiftAxis[i + 1]);
+        break;
+      }
+    }
+    const fwhm = (leftHalf !== null && rightHalf !== null)
+      ? Number(Math.abs(rightHalf - leftHalf).toFixed(2))
+      : null;
+
+    const discreteShift = Number(xPeak.toFixed(2));
+    const detectedShift = Number(refinedShift.toFixed(3));
     const offset = Number((targetSi - detectedShift).toFixed(3));
-    return { found: true, detectedShift, offset };
+    return { found: true, detectedShift, discreteShift, offset, targetSi, fwhm, snr };
   }
 
   /**
