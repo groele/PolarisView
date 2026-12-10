@@ -108,7 +108,7 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, spectralMode } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled);
     if (!matrix || enabled.length === 0) return null;
 
@@ -293,6 +293,7 @@ class XlsxExporter {
       ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
       ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
       ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
+      ['Spectral_Crop_Range', cropRange ? `${cropRange.start} to ${cropRange.end} ${unitTag}` : 'full'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Optical_Factor_k', polarCfg?.opticalFactor ?? 2],
@@ -330,7 +331,7 @@ class XlsxExporter {
    * (after cosmic ray removal, wavenumber/eV calibration, and matrix baseline subtraction).
    */
   static buildProcessedMatrixWorkbook(payload) {
-    const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, spectralMode } = payload || {};
+    const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode } = payload || {};
     if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) return null;
 
     const modeId = spectralMode || 'raman_cm';
@@ -353,6 +354,7 @@ class XlsxExporter {
     if (despikeEnabled) opsSummary.push(`去宇宙射线 (${despikeInfo?.repairedPixels || 0} 点)`);
     if (hasShiftCalib) opsSummary.push(`横轴校对 Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag}`);
     if (hasBaselineSub) opsSummary.push(`扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
+    if (cropRange) opsSummary.push(`区间裁剪 (${cropRange.start} ~ ${cropRange.end} ${unitTag})`);
     if (hasAngleCalib) opsSummary.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
 
     const notice = isCalibrated
@@ -366,7 +368,8 @@ class XlsxExporter {
       despikeEnabled ? `[2] 去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
       hasShiftCalib ? `[3] 横轴校对 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校对: 0',
       hasBaselineSub ? `[4] 矩阵扣背底 (${baselineInfo.method}, 均值扣除 ${baselineInfo.meanSubtracted ?? 0}, 负值归零=${baselineInfo.clampZero ? 'on' : 'off'})` : '[4] 矩阵扣背底: 关闭',
-      hasAngleCalib ? `[5] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[5] 偏振零位角矫正: 0°'
+      cropRange ? `[5] 光谱区间裁剪 (${cropRange.start} ~ ${cropRange.end} ${unitTag})` : '[5] 光谱区间裁剪: 全范围',
+      hasAngleCalib ? `[6] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[6] 偏振零位角矫正: 0°'
     ];
 
     const metaRows = [
@@ -389,6 +392,7 @@ class XlsxExporter {
       ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
       ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
       ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
+      ['Spectral_Crop_Range', cropRange ? `${cropRange.start} to ${cropRange.end} ${unitTag}` : 'full'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Angle_Zero_Offset_deg', angleOffNum],
@@ -398,9 +402,15 @@ class XlsxExporter {
 
     const nSpec = matrix.spectra.length;
     const nRows = matrix.shiftAxis.length;
+    const xAxisRows = [[axisLabel]];
     const matrixHeader = [axisLabel];
+    const specMeta = [];
     for (let s = 0; s < nSpec; s++) {
-      const optDeg = rotDir * (startAngle + s * stepAngle) * optFactor + angleOffNum;
+      const rawOpt = rotDir * (startAngle + s * stepAngle) * optFactor;
+      const optDeg = rawOpt + angleOffNum;
+      const relDeg = Math.abs(rawOpt - (rotDir * startAngle * optFactor));
+      const wrappedDeg = Number((((optDeg % 360) + 360) % 360).toFixed(2));
+      specMeta.push({ s, optDeg: Number(optDeg.toFixed(2)), relDeg, wrappedDeg });
       matrixHeader.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
     }
     const matrixRows = [matrixHeader];
@@ -409,6 +419,7 @@ class XlsxExporter {
 
     for (let i = 0; i < nRows; i++) {
       const xVal = Number(matrix.shiftAxis[i].toFixed(axisPrec));
+      xAxisRows.push([xVal]);
       const row = [xVal];
       let sum = 0;
       let maxV = -Infinity;
@@ -427,11 +438,60 @@ class XlsxExporter {
       ]);
     }
 
-    return this.createWorkbook([
+    // Build Group 1 (0~360°), Group 2 (360~720°), Group 3 (180~540° overlap) & Angle-Matched Groups Mean Matrix
+    const eps = 1e-4;
+    const g1 = specMeta.filter(m => m.relDeg >= -eps && m.relDeg <= 360 + eps);
+    const g2 = specMeta.filter(m => m.relDeg >= 360 - eps && m.relDeg <= 720 + eps);
+    const g3 = specMeta.filter(m => m.relDeg >= 180 - eps && m.relDeg <= 540 + eps);
+
+    const buildGroupRows = (groupList) => {
+      const hdr = [axisLabel, ...groupList.map(m => `${Number(m.optDeg.toFixed(1))}deg`)];
+      const rows = [hdr];
+      for (let i = 0; i < nRows; i++) {
+        const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
+        for (const m of groupList) r.push(Number(matrix.spectra[m.s][i].toFixed(4)));
+        rows.push(r);
+      }
+      return rows;
+    };
+
+    const sheets = [
       { name: 'Acquisition_Metadata', rows: metaRows },
-      { name: 'Processed_Spectrum_Matrix', rows: matrixRows },
-      { name: 'Mean_Spectrum', rows: meanRows }
-    ]);
+      { name: 'X_Axis_Only', rows: xAxisRows },
+      { name: 'Processed_Spectrum_Matrix', rows: matrixRows }
+    ];
+
+    if (g1.length >= 2) sheets.push({ name: 'Group_1', rows: buildGroupRows(g1) });
+    if (g2.length >= 2) sheets.push({ name: 'Group_2', rows: buildGroupRows(g2) });
+    if (g3.length >= 2 && g2.length >= 2) sheets.push({ name: 'Group_3', rows: buildGroupRows(g3) });
+
+    // Groups Mean Matrix: average spectra across groups at each unique wrapped angle (0°~360°)
+    const angleBuckets = new Map();
+    const sourceForMean = g2.length >= 2 ? [...g1, ...g2] : specMeta;
+    for (const m of sourceForMean) {
+      const key = Number(m.wrappedDeg.toFixed(1));
+      if (!angleBuckets.has(key)) angleBuckets.set(key, []);
+      angleBuckets.get(key).push(m.s);
+    }
+    const sortedAngles = [...angleBuckets.keys()].sort((a, b) => a - b);
+    if (sortedAngles.length >= 2) {
+      const meanMatHeader = [axisLabel, ...sortedAngles.map(a => `Mean_${a}deg`)];
+      const meanMatRows = [meanMatHeader];
+      for (let i = 0; i < nRows; i++) {
+        const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
+        for (const ang of sortedAngles) {
+          const idxs = angleBuckets.get(ang);
+          let acc = 0;
+          for (const sIdx of idxs) acc += matrix.spectra[sIdx][i];
+          r.push(Number((acc / idxs.length).toFixed(4)));
+        }
+        meanMatRows.push(r);
+      }
+      sheets.push({ name: 'Groups_Mean_Matrix', rows: meanMatRows });
+    }
+
+    sheets.push({ name: 'Mean_Spectrum', rows: meanRows });
+    return this.createWorkbook(sheets);
   }
 
   static exportProcessedSpectrumMatrix(payload) {

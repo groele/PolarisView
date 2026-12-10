@@ -844,11 +844,16 @@
                       </div>
                       <select id="ramanSelectBaseline" class="select-input" style="padding:0.2rem 0.35rem;font-size:0.72rem;" title="对整个光谱矩阵逐谱扣除暗底或荧光背景（非破坏性，保留原始数据）">
                         <option value="none" selected>不扣除背景（原始光谱）</option>
+                        <option value="custom_const">自定义固定背底值（手动输入）</option>
                         <option value="min_const">常数暗底（逐谱最小值）</option>
                         <option value="percentile_const">5% 分位暗底（抗暗噪点）</option>
                         <option value="linear_ends">两端线性背底（首尾斜坡）</option>
                         <option value="poly2_iter">迭代二次多项式（荧光背底）</option>
                       </select>
+                      <div id="ramanCustomBaselineRow" style="display:none;align-items:center;gap:0.35rem;">
+                        <label class="form-label" for="ramanInputBaselineCustom" style="margin:0;white-space:nowrap;">固定背底值:</label>
+                        <input type="number" id="ramanInputBaselineCustom" class="input-text" value="500" step="10" style="flex:1;padding:0.18rem 0.35rem;font-size:0.72rem;" title="所有光谱统一扣除该固定背景强度值">
+                      </div>
                       <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.71rem;color:var(--text-muted);cursor:pointer;">
                         <input type="checkbox" id="ramanChkBaselineClamp">
                         <span>扣背底后负值归零（可选）</span>
@@ -916,10 +921,30 @@
                     </select>
                   </div>
 
+                  <div class="form-group" style="margin-top:0.4rem;padding-top:0.35rem;border-top:1px dashed var(--border-subtle);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.35rem;margin-bottom:0.25rem;">
+                      <label class="form-label" for="ramanInputCropMin" style="margin:0;">裁剪显示范围（与缩放轴联动）</label>
+                      <span id="ramanCropBadge" class="badge badge-secondary" style="font-size:0.65rem;">全范围</span>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:0.35rem;align-items:center;">
+                      <input type="number" id="ramanInputCropMin" class="input-text" step="any" placeholder="下限" title="光谱显示与预处理导出的左边界">
+                      <input type="number" id="ramanInputCropMax" class="input-text" step="any" placeholder="上限" title="光谱显示与预处理导出的右边界">
+                      <button id="ramanBtnResetCrop" class="btn btn-secondary btn-xs" type="button" title="重置为完整光谱范围">全范围</button>
+                    </div>
+                  </div>
+
                   <div style="display:flex;gap:0.35rem;margin-top:0.45rem;padding-top:0.4rem;border-top:1px dashed var(--border-subtle);">
                     <button id="ramanBtnExportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导出当前 WITec 机台参数与峰位预设 JSON">导出机台配置</button>
                     <button id="ramanBtnImportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导入团队共享的 WITec 机台配置 JSON">导入机台配置</button>
                     <input id="ramanProfileInput" type="file" accept=".json" style="display:none;">
+                  </div>
+
+                  <div style="margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border-subtle);">
+                    <div class="form-label" style="margin-bottom:0.3rem;">预处理数据导出（按当前去尖峰/扣背底/校准/裁剪）</div>
+                    <div style="display:flex;gap:0.35rem;">
+                      <button id="ramanBtnExportMatrixXlsxPreproc" class="btn btn-primary btn-xs" type="button" style="flex:1;" disabled title="导出经过当前预处理与裁剪范围的完整光谱矩阵 Excel (.xlsx)">导出预处理 Excel</button>
+                      <button id="ramanBtnExportMatrixCsvPreproc" class="btn btn-secondary btn-xs" type="button" disabled title="导出经过当前预处理与裁剪范围的完整光谱矩阵 CSV">矩阵 CSV</button>
+                    </div>
                   </div>
                 </div>
               </details>
@@ -2686,6 +2711,9 @@
   <script src="js/raman/xlsx-reader.js"></script>
   <script src="js/raman/raman-engine.js"></script>
   <script src="js/raman/raman-calibration.js"></script>
+  <script src="js/raman/raman-io.js"></script>
+  <script src="js/raman/raman-windows.js"></script>
+  <script src="js/raman/raman-charts.js"></script>
   <script src="js/raman/raman-app.js"></script>
   <script src="js/hwp-sim/hwp-sim-app.js"></script>
   <script src="js/waveplate-poincare/poincare-app.js"></script>

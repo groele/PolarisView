@@ -1,0 +1,951 @@
+/**
+ * raman-charts.js
+ * Raman / PL 光谱总览图与多窗口偏振极化/展开图渲染引擎：
+ * - 光谱交互（吸附寻峰、拖拽平移/缩放窗口缝宽、框选区间、底部缩放边界常驻标注）
+ * - 单窗口卡片 / 多峰叠加卡片渲染，极坐标图与直角展开图构建
+ */
+class RamanChartRenderer {
+  constructor(studio) {
+    this.studio = studio;
+  }
+
+  getChartPalette() {
+    const style = getComputedStyle(document.body);
+    const token = name => style.getPropertyValue(name).trim();
+    const isDark = document.body.dataset.theme === 'dark';
+    return {
+      foreground: token('--text-main'),
+      muted: token('--text-muted'),
+      grid: token('--border-subtle'),
+      axis: token('--border-strong'),
+      surface: token('--bg-surface'),
+      tooltipSurface: token('--bg-surface-elevated'),
+      accent: token(isDark ? '--border-active' : '--primary-600')
+    };
+  }
+
+  snapToLocalPeak(clickedShift, searchRadius = null) {
+    const s = this.studio;
+    if (!s.matrix || !s.summary) return clickedShift;
+    const snapEnabled = document.getElementById('ramanChkSnapPeak')?.checked;
+    if (!snapEnabled) return clickedShift;
+    const radius = searchRadius ?? s.getAxisSpec().snapRadius;
+    const { shiftAxis } = s.matrix;
+    const { mean, activeIndices } = s.summary;
+    let bestShift = clickedShift;
+    let bestVal = -Infinity;
+    for (const idx of activeIndices) {
+      const x = shiftAxis[idx];
+      if (Math.abs(x - clickedShift) <= radius && mean[idx] > bestVal) {
+        bestVal = mean[idx];
+        bestShift = x;
+      }
+    }
+    return bestShift;
+  }
+
+  hitTestWindowBand(px, py) {
+    const s = this.studio;
+    if (!s.matrix || !s.spectrumChart) return null;
+    if (!s.spectrumChart.containPixel('grid', [px, py])) return null;
+    const enabled = s.windows.filter(w => w.enabled);
+    const ordered = [
+      ...enabled.filter(w => w.id === s.activeWindowId),
+      ...enabled.filter(w => w.id !== s.activeWindowId)
+    ];
+    const edgeTol = 7;
+    for (const win of ordered) {
+      const xLow = win.center - win.halfWidth;
+      const xHigh = win.center + win.halfWidth;
+      const pxLow = s.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xLow);
+      const pxHigh = s.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xHigh);
+      if (!Number.isFinite(pxLow) || !Number.isFinite(pxHigh)) continue;
+      if (Math.abs(px - pxLow) <= edgeTol) return { win, mode: 'resize-left' };
+      if (Math.abs(px - pxHigh) <= edgeTol) return { win, mode: 'resize-right' };
+      if (px > pxLow && px < pxHigh) return { win, mode: 'move' };
+    }
+    return null;
+  }
+
+  ensureSpectrumChart() {
+    const s = this.studio;
+    if (s.spectrumChart) return;
+    const el = document.getElementById('ramanSpectrumChart');
+    if (!el || typeof echarts === 'undefined') return;
+    s.spectrumChart = echarts.init(el);
+
+    const zr = s.spectrumChart.getZr();
+    zr.on('mousedown', (e) => {
+      if (s.brushEnabled || !s.matrix) return;
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      if (!hit) return;
+      const xVal = s.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+      if (!Number.isFinite(xVal)) return;
+      s.activeWindowId = hit.win.id;
+      s.justDragged = false;
+      s.dragState = {
+        win: hit.win,
+        mode: hit.mode,
+        offsetShift: xVal - hit.win.center,
+        origLeft: hit.win.center - hit.win.halfWidth,
+        origRight: hit.win.center + hit.win.halfWidth
+      };
+      el.style.cursor = hit.mode === 'move' ? 'grabbing' : 'ew-resize';
+      e.event?.preventDefault?.();
+    });
+
+    zr.on('mousemove', (e) => {
+      if (s.brushEnabled || !s.matrix) return;
+      if (s.dragState) {
+        const xVal = s.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+        if (!Number.isFinite(xVal)) return;
+        s.justDragged = true;
+        const { win, mode, offsetShift, origLeft, origRight } = s.dragState;
+        const spec = s.getAxisSpec();
+        const prec = spec.decimals + 1;
+        const minHw = spec.minHalfWidth;
+        const clampedX = Math.max(s.matrix.shiftMin, Math.min(s.matrix.shiftMax, xVal));
+
+        if (mode === 'move') {
+          win.center = Number(Math.max(s.matrix.shiftMin, Math.min(s.matrix.shiftMax, clampedX - offsetShift)).toFixed(prec));
+        } else if (mode === 'resize-left') {
+          const newLeft = Math.min(origRight - minHw * 2, clampedX);
+          win.center = Number(((newLeft + origRight) / 2).toFixed(prec));
+          win.halfWidth = Number(Math.max(minHw, (origRight - newLeft) / 2).toFixed(prec));
+        } else if (mode === 'resize-right') {
+          const newRight = Math.max(origLeft + minHw * 2, clampedX);
+          win.center = Number(((origLeft + newRight) / 2).toFixed(prec));
+          win.halfWidth = Number(Math.max(minHw, (newRight - origLeft) / 2).toFixed(prec));
+        }
+        s.syncAutoWindowName(win);
+
+        if (!s.dragRafId) {
+          s.dragRafId = requestAnimationFrame(() => {
+            s.dragRafId = null;
+            s.recomputeAndRender();
+          });
+        }
+        return;
+      }
+
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      el.style.cursor = hit ? (hit.mode === 'move' ? 'grab' : 'ew-resize') : 'crosshair';
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!s.dragState) return;
+      const win = s.dragState.win;
+      s.dragState = null;
+      el.style.cursor = 'crosshair';
+      if (s.justDragged) {
+        const spec = s.getAxisSpec();
+        s.recomputeAndRender();
+        s.showToast(`已调整窗口 ${s.formatAxisNum(win.center)} ± ${s.formatAxisNum(win.halfWidth, true)} ${spec.unit}`);
+        setTimeout(() => { s.justDragged = false; }, 50);
+      }
+    });
+
+    zr.on('click', (e) => {
+      if (s.brushEnabled || s.justDragged || !s.matrix) return;
+      if (!s.spectrumChart.containPixel('grid', [e.offsetX, e.offsetY])) return;
+      const hit = this.hitTestWindowBand(e.offsetX, e.offsetY);
+      const clickAction = document.getElementById('ramanSelectClickAction').value;
+      if (hit && clickAction !== 'create') {
+        if (s.activeWindowId !== hit.win.id) {
+          s.activeWindowId = hit.win.id;
+          s.updateQuickBar();
+          s.updateSharedKpiRibbon();
+          s.renderWindowList();
+          this.renderSpectrumChart();
+          this.renderPreviewCharts();
+        }
+        return;
+      }
+
+      const rawShift = s.spectrumChart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX);
+      if (!Number.isFinite(rawShift)) return;
+      const spec = s.getAxisSpec();
+      const snappedShift = Number(this.snapToLocalPeak(rawShift).toFixed(spec.decimals + 1));
+
+      if (clickAction === 'create' || s.windows.length === 0) {
+        s.addWindow(snappedShift, spec.defaultHalfWidth);
+        s.showToast(`已新建窗口 ${s.formatAxisNum(snappedShift)} ${spec.unit}`);
+      } else {
+        const target = s.getActiveWindow();
+        target.center = snappedShift;
+        s.syncAutoWindowName(target);
+        s.showToast(`已定位窗口至 ${s.formatAxisNum(snappedShift)} ${spec.unit}`);
+      }
+      s.recomputeAndRender();
+    });
+
+    s.spectrumChart.on('brushEnd', (params) => {
+      if (!s.matrix || !params.areas || params.areas.length === 0) return;
+      const range = params.areas[0].coordRange;
+      if (!Array.isArray(range) || range.length < 2) return;
+      const spec = s.getAxisSpec();
+      const x1 = Math.min(range[0], range[1]);
+      const x2 = Math.max(range[0], range[1]);
+      const span = x2 - x1;
+      if (span < spec.minHalfWidth) return;
+
+      const prec = spec.decimals + 1;
+      const center = Number(((x1 + x2) / 2).toFixed(prec));
+      const halfWidth = Number(Math.max(spec.minHalfWidth, span / 2).toFixed(prec));
+      const target = s.getActiveWindow();
+      if (target) {
+        target.center = center;
+        target.halfWidth = halfWidth;
+        s.syncAutoWindowName(target);
+      } else {
+        s.addWindow(center, halfWidth);
+      }
+      s.spectrumChart.dispatchAction({ type: 'brush', areas: [] });
+      s.showToast(`已框选区间 ${s.formatAxisNum(center)} ± ${s.formatAxisNum(halfWidth, true)} ${spec.unit}`);
+      s.recomputeAndRender();
+    });
+
+    s.spectrumChart.on('datazoom', () => {
+      this.updateSpectrumZoomLabels();
+    });
+  }
+
+  updateSpectrumZoomLabels() {
+    const s = this.studio;
+    if (!s.spectrumChart || !s.spectrumZoomRange) return;
+    const { min, max } = s.spectrumZoomRange;
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+    const opt = s.spectrumChart.getOption();
+    const dz = opt?.dataZoom?.[1] || opt?.dataZoom?.[0];
+    const startVal = Number.isFinite(dz?.startValue)
+      ? dz.startValue
+      : min + (max - min) * ((Number.isFinite(dz?.start) ? dz.start : 0) / 100);
+    const endVal = Number.isFinite(dz?.endValue)
+      ? dz.endValue
+      : min + (max - min) * ((Number.isFinite(dz?.end) ? dz.end : 100) / 100);
+    const spec = s.getAxisSpec();
+    const startRounded = Number(startVal.toFixed(spec.decimals));
+    const endRounded = Number(endVal.toFixed(spec.decimals));
+    const fullMin = Number(min.toFixed(spec.decimals));
+    const fullMax = Number(max.toFixed(spec.decimals));
+    const isCropped = (startRounded - fullMin) > (spec.centerFineStep * 0.5) || (fullMax - endRounded) > (spec.centerFineStep * 0.5);
+    s.currentZoomBounds = { start: startRounded, end: endRounded, fullMin, fullMax, isCropped };
+
+    const cropMinEl = document.getElementById('ramanInputCropMin');
+    const cropMaxEl = document.getElementById('ramanInputCropMax');
+    const cropBadge = document.getElementById('ramanCropBadge');
+    if (cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startRounded);
+    if (cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endRounded);
+    if (cropBadge) cropBadge.textContent = isCropped ? `${startRounded} ~ ${endRounded} ${spec.unit}` : '全范围';
+
+    const minStr = `${startRounded} ${spec.unit}`;
+    const maxStr = `${endRounded} ${spec.unit}`;
+    const isDark = document.body.dataset.theme === 'dark';
+    const textColor = isDark ? '#cbd5e1' : '#475569';
+    s.spectrumChart.setOption({
+      graphic: [
+        {
+          id: 'zoomMinLabel',
+          type: 'text',
+          left: 8,
+          bottom: 10,
+          silent: true,
+          style: { text: minStr, fill: textColor, font: '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }
+        },
+        {
+          id: 'zoomMaxLabel',
+          type: 'text',
+          right: 8,
+          bottom: 10,
+          silent: true,
+          style: { text: maxStr, fill: textColor, font: '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }
+        }
+      ]
+    });
+  }
+
+  applyCropRangeToZoom(minVal, maxVal) {
+    const s = this.studio;
+    if (!s.spectrumChart || !s.spectrumZoomRange) return;
+    const { min, max } = s.spectrumZoomRange;
+    const lo = Number.isFinite(minVal) ? Math.max(min, Math.min(max, minVal)) : min;
+    const hi = Number.isFinite(maxVal) ? Math.max(min, Math.min(max, maxVal)) : max;
+    const startValue = Math.min(lo, hi);
+    const endValue = Math.max(lo, hi);
+    if (endValue - startValue <= 1e-6) return;
+    s.spectrumChart.dispatchAction({
+      type: 'dataZoom',
+      dataZoomIndex: 1,
+      startValue,
+      endValue
+    });
+    this.updateSpectrumZoomLabels();
+  }
+
+  renderSpectrumChart() {
+    const s = this.studio;
+    if (!s.matrix || !s.summary || !s.spectrumChart) return;
+    const { foreground: textColor, grid: gridColor, accent, axis, tooltipSurface } = this.getChartPalette();
+    const displayMode = document.getElementById('ramanSelectSpectrumDisplay').value;
+    const { shiftAxis, spectra } = s.matrix;
+    const { mean, min, max, activeIndices } = s.summary;
+
+    const series = [];
+    const markAreaData = s.windows
+      .filter(w => w.enabled)
+      .map(w => ([
+        {
+          name: w.name,
+          xAxis: w.center - w.halfWidth,
+          itemStyle: {
+            color: w.color,
+            opacity: w.id === s.activeWindowId ? 0.28 : 0.12,
+            borderColor: w.color,
+            borderWidth: w.id === s.activeWindowId ? 1.5 : 0
+          },
+          label: { show: true, position: 'insideTop', formatter: w.name, color: w.color, fontSize: 11, fontWeight: 'bold' }
+        },
+        { xAxis: w.center + w.halfWidth }
+      ]));
+
+    if (displayMode === 'single') {
+      const idx = Math.min(spectra.length - 1, Math.max(0, Number(document.getElementById('ramanRangeSingleSpec').value) || 0));
+      series.push({
+        name: `光谱 #${idx + 1}`,
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
+        lineStyle: { width: 1.6, color: accent },
+        markArea: { silent: true, data: markAreaData }
+      });
+    } else if (displayMode === 'modulation') {
+      const mod = s.summary.modulation || mean;
+      series.push({
+        name: '偏振调制幅度 (Max - Min)',
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], mod[i]]),
+        lineStyle: { width: 1.8, color: '#7c3aed' },
+        areaStyle: { color: 'rgba(124, 58, 237, 0.10)' },
+        markArea: { silent: true, data: markAreaData }
+      });
+    } else {
+      if (displayMode === 'minmax') {
+        series.push({
+          name: '最大包络',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], max[i]]),
+          lineStyle: { width: 1, type: 'dashed', color: '#94a3b8' }
+        });
+        series.push({
+          name: '最小包络',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], min[i]]),
+          lineStyle: { width: 1, type: 'dashed', color: '#cbd5e1' }
+        });
+      }
+      series.push({
+        name: '平均光谱',
+        type: 'line',
+        showSymbol: false,
+        data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
+        lineStyle: { width: 1.8, color: accent },
+        markArea: { silent: true, data: markAreaData }
+      });
+    }
+
+    const spec = s.getAxisSpec();
+    s.spectrumChart.setOption({
+      animation: false,
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: tooltipSurface,
+        borderColor: axis,
+        textStyle: { color: textColor },
+        axisPointer: { type: 'cross' },
+        formatter: (params) => {
+          if (!Array.isArray(params) || params.length === 0) return '';
+          const shift = Number(params[0].value?.[0]);
+          const comp = Number.isFinite(shift) ? RamanEngine.formatCompanionUnit(shift, spec.id) : '';
+          const headerVal = Number.isFinite(shift) ? `${shift.toFixed(spec.decimals + 1)} ${spec.unit}${comp ? ` (${comp})` : ''}` : '';
+          const lines = [`<strong>${headerVal}</strong>`];
+          for (const p of params) {
+            const val = Number(p.value?.[1]);
+            lines.push(`${p.marker}${p.seriesName}: <strong>${Number.isFinite(val) ? val.toFixed(2) : ''}</strong>`);
+          }
+          return lines.join('<br>');
+        }
+      },
+      brush: {
+        toolbox: ['clear'],
+        xAxisIndex: 0,
+        brushStyle: { borderWidth: 1, color: 'rgba(37,99,235,0.18)', borderColor: '#2563eb' }
+      },
+      grid: { left: 56, right: 22, top: 26, bottom: 74 },
+      xAxis: {
+        type: 'value',
+        name: spec.axisTitle,
+        nameLocation: 'middle',
+        nameGap: 22,
+        min: 'dataMin',
+        max: 'dataMax',
+        axisLabel: {
+          color: textColor,
+          fontSize: 10,
+          formatter: (v) => Number.isFinite(v) ? String(Number(v.toFixed(spec.decimals))) : v
+        },
+        nameTextStyle: { color: textColor, fontSize: 11, fontWeight: 600 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      dataZoom: [
+        { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
+        {
+          type: 'slider',
+          xAxisIndex: 0,
+          left: 84,
+          right: 84,
+          height: 20,
+          bottom: 6,
+          showDetail: false,
+          showDataShadow: true,
+          brushSelect: false,
+          borderColor: gridColor,
+          backgroundColor: 'rgba(148, 163, 184, 0.08)',
+          fillerColor: 'rgba(37, 99, 235, 0.16)',
+          handleStyle: { color: accent, borderColor: accent },
+          textStyle: { color: textColor, fontSize: 10, fontWeight: 600 }
+        }
+      ],
+      series
+    }, { replaceMerge: ['series'] });
+
+    const activeIdx = s.summary?.activeIndices || [];
+    const xMin = activeIdx.length ? s.matrix.shiftAxis[activeIdx[0]] : s.matrix.shiftMin;
+    const xMax = activeIdx.length ? s.matrix.shiftAxis[activeIdx[activeIdx.length - 1]] : s.matrix.shiftMax;
+    s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
+    this.updateSpectrumZoomLabels();
+  }
+
+  disposePreviewCharts() {
+    const s = this.studio;
+    for (const c of s.previewCharts) {
+      try { c.dispose(); } catch (_) {}
+    }
+    s.previewCharts = [];
+    s.previewChartOptions.clear();
+  }
+
+  initPreviewChart(container, buildOption) {
+    const s = this.studio;
+    const chart = echarts.init(container);
+    chart.setOption(buildOption());
+    s.previewChartOptions.set(chart, buildOption);
+    s.previewCharts.push(chart);
+    return chart;
+  }
+
+  renderPreviewCharts() {
+    const s = this.studio;
+    this.disposePreviewCharts();
+    s.previewResizeObserver?.disconnect();
+    const container = document.getElementById('ramanPreviewContainer');
+    if (!s.matrix || !s.extractedList) return;
+
+    const enabled = s.extractedList.filter(item => item.win.enabled);
+    if (enabled.length === 0) {
+      container.className = 'raman-preview-grid single-overlay';
+      container.innerHTML = '<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>请至少启用一个峰位窗口</strong></div>';
+      return;
+    }
+
+    if (s.matrix.isSingleSpectrum) {
+      container.className = 'raman-preview-grid single-overlay';
+      container.innerHTML = `<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>当前为单条光谱（无偏振角度序列）</strong><span>${enabled.map(e => `${e.win.name}: ${e.result.rawSeries[0].y.toFixed(1)}`).join(' ｜ ')}</span></div>`;
+      return;
+    }
+
+    const cycleMode = document.getElementById('ramanSelectCycleMode').value;
+    const showFit = document.getElementById('ramanChkShowFit').checked;
+    const showThetaMax = document.getElementById('ramanChkShowThetaMax').checked;
+    const polarCfg = s.getPolarConfig();
+
+    container.innerHTML = '';
+    const pendingInits = [];
+
+    if (s.viewMode === 'overlay') {
+      container.className = 'raman-preview-grid single-overlay';
+      this.renderOverlayCard(container, enabled, s.plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits);
+    } else {
+      container.className = 'raman-preview-grid';
+      for (const item of enabled) {
+        this.renderSingleWindowCard(container, item, s.plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits);
+      }
+    }
+
+    for (const initFn of pendingInits) {
+      initFn();
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      s.previewResizeObserver = new ResizeObserver(() => s.resizeCharts());
+      s.previewResizeObserver.observe(container);
+    }
+    requestAnimationFrame(() => s.resizeCharts());
+  }
+
+  renderSingleWindowCard(container, item, plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits) {
+    const s = this.studio;
+    const { win, result } = item;
+    const st = result.stats;
+    const card = document.createElement('div');
+    card.className = `raman-win-card${win.id === s.activeWindowId ? ' active-card' : ''}`;
+
+    const thetaMaxStr = st.thetaMax !== null ? `${st.thetaMax.toFixed(1)}°` : '--';
+    const measThetaMaxStr = st.measuredThetaMax !== null && st.measuredThetaMax !== undefined ? `${st.measuredThetaMax.toFixed(1)}°` : '--';
+    const thetaMinStr = st.thetaMin !== null ? `${st.thetaMin.toFixed(1)}°` : '--';
+    const r2Str = st.rSquaredPercent !== null ? `${st.rSquaredPercent.toFixed(2)}%` : '--';
+    const erStr = s.formatEr(st);
+    const dolpStr = st.dolpPercent !== null ? `${st.dolpPercent.toFixed(1)}%` : '--';
+
+    const spec = s.getAxisSpec();
+    const companion = RamanEngine.formatCompanionUnit(win.center, spec.id);
+    const rangeTag = `[${s.formatAxisNum(result.window.xLow)}~${s.formatAxisNum(result.window.xHigh)} ${spec.unit}${companion ? ` · ${companion}` : ''}]`;
+
+    card.innerHTML = `
+      <div class="raman-win-card-head">
+        <div class="raman-win-title">
+          <span class="raman-color-dot" style="background:${win.color};"></span>
+          <span>${s.escapeHtml(win.name)}</span>
+          <span style="font-size:0.68rem;font-weight:400;color:var(--text-muted);">${rangeTag}</span>
+        </div>
+        <div class="raman-card-actions">
+          <button class="btn btn-secondary btn-xs btn-card-copy" type="button" title="复制拟合曲线数据到剪贴板">复制</button>
+          <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 4× 高清 PNG">PNG</button>
+          <button class="btn btn-secondary btn-xs btn-card-overlay" type="button" title="将主光谱矩阵的峰窗口序列发送至显微图叠加">叠图</button>
+          <button class="btn btn-primary btn-xs btn-card-send" type="button">送至单通道</button>
+        </div>
+      </div>
+      <div class="raman-kpi-strip">
+        <div class="raman-kpi-pill highlight" title="主值为谐波拟合曲线极大值（定量依据）；实测值为离散采样最大点角度（受步进与噪声影响，仅供参考）">
+          <span>拟合 θmax (主值)</span>
+          <span style="color:${win.color};font-weight:700;">${thetaMaxStr}</span>
+          <small style="font-size:0.62rem;color:var(--text-muted);font-weight:400;">实测参考: ${measThetaMaxStr}</small>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>极小值 θmin</span>
+          <span>${thetaMinStr}</span>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>拟合 R²</span>
+          <span>${r2Str}</span>
+        </div>
+        <div class="raman-kpi-pill">
+          <span>ER / DoLP</span>
+          <span>${erStr} / ${dolpStr}</span>
+        </div>
+      </div>
+      <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
+    `;
+    container.appendChild(card);
+
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      if (s.activeWindowId !== win.id) {
+        s.activeWindowId = win.id;
+        s.updateQuickBar();
+        s.updateSharedKpiRibbon();
+        s.renderWindowList();
+        this.renderSpectrumChart();
+        container.querySelectorAll('.raman-win-card').forEach(c => c.classList.remove('active-card'));
+        card.classList.add('active-card');
+      }
+    });
+
+    card.querySelector('.btn-card-copy').addEventListener('click', () => s.copyFitData(win.id));
+    card.querySelector('.btn-card-overlay').addEventListener('click', () => s.sendToSingleChannel(win.id, 'overlay'));
+    card.querySelector('.btn-card-send').addEventListener('click', () => s.sendToSingleChannel(win.id));
+
+    const box = card.querySelector('.raman-chart-box');
+    const cardCharts = [];
+    if (plotType === 'polar' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.className = 'raman-preview-plot';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = this.initPreviewChart(div, () => this.buildPolarOption([item], cycleMode, showFit, showThetaMax, polarCfg));
+        chart.on('click', (p) => {
+          if (p.seriesType === 'scatter' && Array.isArray(p.value)) {
+            this.jumpToAngleSpectrum(Number(p.value[1]), item.result);
+          }
+        });
+        cardCharts.push(chart);
+      });
+    }
+    if (plotType === 'line' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.className = 'raman-preview-plot';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        const chart = this.initPreviewChart(div, () => this.buildLineOption([item], cycleMode, showFit));
+        chart.on('click', (p) => {
+          if (Array.isArray(p.value)) {
+            this.jumpToAngleSpectrum(Number(p.value[0]), item.result, cycleMode === 'index');
+          }
+        });
+        cardCharts.push(chart);
+      });
+    }
+
+    card.querySelector('.btn-card-png').addEventListener('click', () => {
+      if (cardCharts.length === 0) return;
+      const url = cardCharts[0].getDataURL({ type: 'png', pixelRatio: 4, backgroundColor: this.getChartPalette().surface });
+      const a = document.createElement('a');
+      a.href = url;
+      const axSpec = s.getAxisSpec();
+      a.download = `${axSpec.kind}_${s.formatAxisNum(win.center)}${axSpec.unit.replace(/[^a-z0-9]/gi, '')}_${plotType}.png`;
+      a.click();
+    });
+  }
+
+  renderOverlayCard(container, items, plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits) {
+    const card = document.createElement('div');
+    card.className = 'raman-win-card';
+    card.innerHTML = `
+      <div class="raman-win-card-head">
+        <div class="raman-win-title">多峰位偏振叠加对比 (${items.length} 个窗口)</div>
+        <span style="font-size:0.7rem;color:var(--text-muted);">${polarCfg.normalize ? '已归一化 [0, 1]' : '原始强度（建议开启归一化）'}</span>
+      </div>
+      <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
+    `;
+    container.appendChild(card);
+
+    const box = card.querySelector('.raman-chart-box');
+    if (plotType === 'polar' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.className = 'raman-preview-plot';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        this.initPreviewChart(div, () => this.buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg));
+      });
+    }
+    if (plotType === 'line' || plotType === 'both') {
+      const div = document.createElement('div');
+      div.className = 'raman-preview-plot';
+      box.appendChild(div);
+      pendingInits.push(() => {
+        this.initPreviewChart(div, () => this.buildLineOption(items, cycleMode, showFit));
+      });
+    }
+  }
+
+  buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg) {
+    const s = this.studio;
+    const { foreground: textColor, muted, axis, surface, tooltipSurface } = this.getChartPalette();
+    const series = [];
+    const selectedGroup = polarCfg.selectedGroup || 'mean';
+
+    for (const { win, result } of items) {
+      if (selectedGroup === 'all' && items.length === 1 && result.cycles.length > 1) {
+        result.cycles.forEach((cyc, cIdx) => {
+          const cColor = RamanEngine.DEFAULT_PALETTE[cIdx % RamanEngine.DEFAULT_PALETTE.length];
+          const cycPts = cyc.points.map(p => [Math.max(0, p.yNorm), p.wrappedAngle]);
+          series.push({
+            name: `第 ${cyc.cycleIndex} 组`,
+            type: 'scatter',
+            coordinateSystem: 'polar',
+            symbol: 'circle',
+            symbolSize: 6,
+            itemStyle: { color: surface, borderColor: cColor, borderWidth: 1.8 },
+            data: cycPts,
+            z: 3
+          });
+        });
+      } else {
+        const pts = result.activePoints || result.meanCycle;
+        const expPoints = pts.map(p => [Math.max(0, p.yNorm), p.angle]);
+        if (expPoints.length > 1 && Math.abs(expPoints[0][1] - 0) < 1e-3 && expPoints[expPoints.length - 1][1] < 359) {
+          expPoints.push([Math.max(0, result.closingYNorm ?? expPoints[0][0]), 360]);
+        }
+        series.push({
+          name: `${win.name} (${result.activeGroupLabel || '实验'})`,
+          type: 'scatter',
+          coordinateSystem: 'polar',
+          symbol: 'circle',
+          symbolSize: 7,
+          itemStyle: { color: surface, borderColor: win.color, borderWidth: 2 },
+          data: expPoints,
+          z: 3
+        });
+      }
+
+      if (showFit && result.fit) {
+        series.push({
+          name: `${win.name} (拟合)`,
+          type: 'line',
+          coordinateSystem: 'polar',
+          showSymbol: false,
+          lineStyle: { width: 2.2, color: win.color },
+          data: result.fit.curve.map(p => [p.y, p.angle]),
+          z: 2
+        });
+      }
+
+      if (showThetaMax && result.stats.thetaMax !== null) {
+        const rMax = Math.max(result.stats.fitMax || 0, result.stats.yMax || 0) * 1.02;
+        const tMax = result.stats.thetaMax;
+        series.push({
+          name: `${win.name} θmax=${tMax.toFixed(1)}°`,
+          type: 'line',
+          coordinateSystem: 'polar',
+          symbol: 'circle',
+          symbolSize: (val, params) => (params.dataIndex === 1 ? 5 : 0),
+          lineStyle: { width: 1.5, type: 'dashed', color: win.color },
+          itemStyle: { color: win.color },
+          data: [[0, tMax], [rMax, tMax]],
+          z: 4
+        });
+      }
+
+      const refResult = items.length === 1 ? items[0].refResult : null;
+      if (refResult) {
+        const refTag = polarCfg.polarConfig === '||' ? '⊥' : (polarCfg.polarConfig === '⊥' ? '||' : '对照');
+        const refPts = (refResult.activePoints || refResult.meanCycle).map(p => [Math.max(0, p.yNorm), p.angle]);
+        if (refPts.length > 1 && Math.abs(refPts[0][1] - 0) < 1e-3 && refPts[refPts.length - 1][1] < 359) {
+          refPts.push([Math.max(0, refResult.closingYNorm ?? refPts[0][0]), 360]);
+        }
+        series.push({
+          name: `${win.name} (${refTag})`,
+          type: 'scatter',
+          coordinateSystem: 'polar',
+          symbol: 'diamond',
+          symbolSize: 6,
+          itemStyle: { color: surface, borderColor: '#f97316', borderWidth: 1.8 },
+          data: refPts,
+          z: 3
+        });
+        if (showFit && refResult.fit) {
+          series.push({
+            name: `${win.name} (${refTag} 拟合)`,
+            type: 'line',
+            coordinateSystem: 'polar',
+            showSymbol: false,
+            lineStyle: { width: 1.8, type: 'dashed', color: '#f97316' },
+            data: refResult.fit.curve.map(p => [p.y, p.angle]),
+            z: 2
+          });
+        }
+      }
+    }
+
+    const graphics = [];
+    if (polarCfg.polarConfig) {
+      const hasRef = items.length === 1 && Boolean(items[0].refResult);
+      const refTag = polarCfg.polarConfig === '||' ? '⊥' : (polarCfg.polarConfig === '⊥' ? '||' : 'Ref');
+      graphics.push({
+        type: 'text',
+        right: 12,
+        top: 6,
+        style: { text: hasRef ? `${polarCfg.polarConfig} / ${refTag}` : polarCfg.polarConfig, font: 'bold 14px sans-serif', fill: textColor }
+      });
+    }
+    if (items.length === 1) {
+      const rPeak = Math.max(items[0].result.stats.fitMax || 0, items[0].result.stats.yMax || 0);
+      const grpLabel = items[0].result.activeGroupLabel || '';
+      const scaleLabel = polarCfg.normalize ? `Norm [0~1] · ${grpLabel}` : `Imax ${rPeak.toFixed(1)} · ${grpLabel}`;
+      graphics.push({
+        type: 'text',
+        left: 10,
+        top: 8,
+        style: { text: scaleLabel, font: '11px sans-serif', fill: muted }
+      });
+    }
+
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: tooltipSurface,
+        borderColor: axis,
+        textStyle: { color: textColor },
+        formatter: (p) => {
+          if (Array.isArray(p.value)) {
+            return `${s.escapeHtml(p.seriesName)}<br>角度: ${Number(p.value[1]).toFixed(1)}°<br>强度: ${Number(p.value[0]).toFixed(3)}`;
+          }
+          return s.escapeHtml(p.seriesName);
+        }
+      },
+      legend: items.length > 1 ? { bottom: 2, textStyle: { color: textColor, fontSize: 10 } } : undefined,
+      graphic: graphics,
+      polar: {
+        radius: items.length > 1 ? '62%' : '66%',
+        center: ['50%', items.length > 1 ? '46%' : '51%']
+      },
+      angleAxis: {
+        type: 'value',
+        min: 0,
+        max: 360,
+        interval: 30,
+        startAngle: 0,
+        clockwise: false,
+        axisLine: { lineStyle: { color: textColor } },
+        axisLabel: { color: textColor, fontSize: 10, margin: 6, formatter: '{value}°' },
+        splitLine: { lineStyle: { color: axis } }
+      },
+      radiusAxis: {
+        min: 0,
+        splitNumber: 3,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { lineStyle: { color: axis } }
+      },
+      series
+    };
+  }
+
+  buildLineOption(items, cycleMode, showFit) {
+    const { foreground: textColor, grid: gridColor, axis, tooltipSurface } = this.getChartPalette();
+    const series = [];
+    let xName = '光学偏振角 θ (°)';
+
+    if (cycleMode === 'index') {
+      xName = '采集序号 (Index)';
+      for (const { win, result } of items) {
+        series.push({
+          name: win.name,
+          type: 'line',
+          symbolSize: 5,
+          itemStyle: { color: win.color },
+          lineStyle: { width: 1.8, color: win.color },
+          data: result.rawSeries.map(p => [p.index, p.yNorm])
+        });
+      }
+    } else if (cycleMode === 'full_range') {
+      for (const { win, result } of items) {
+        series.push({
+          name: win.name,
+          type: 'line',
+          symbolSize: 5,
+          itemStyle: { color: win.color },
+          lineStyle: { width: 1.8, color: win.color },
+          data: result.rawSeries.map(p => [p.opticalAngle, p.yNorm])
+        });
+      }
+    } else {
+      for (const { win, result } of items) {
+        const selGrp = result.selectedGroup || 'mean';
+        if (selGrp === 'all' && items.length === 1 && result.cycles.length > 1) {
+          result.cycles.forEach((cyc, cIdx) => {
+            const cColor = RamanEngine.DEFAULT_PALETTE[cIdx % RamanEngine.DEFAULT_PALETTE.length];
+            series.push({
+              name: `第 ${cyc.cycleIndex} 组`,
+              type: 'scatter',
+              symbolSize: 6,
+              itemStyle: { color: cColor },
+              data: cyc.points.map(p => [p.cycleAngle ?? p.wrappedAngle, p.yNorm])
+            });
+          });
+        } else {
+          const pts = result.activePoints || result.meanCycle;
+          series.push({
+            name: `${win.name} (${result.activeGroupLabel || '均值'})`,
+            type: 'scatter',
+            symbolSize: 6,
+            itemStyle: { color: win.color },
+            data: pts.map(p => [p.cycleAngle ?? p.angle, p.yNorm])
+          });
+        }
+        if (showFit && result.fit) {
+          series.push({
+            name: `${win.name} (拟合)`,
+            type: 'line',
+            showSymbol: false,
+            lineStyle: { width: 2, color: win.color },
+            data: result.fit.curve.map(p => [p.angle, p.y])
+          });
+        }
+        const refResult = items.length === 1 ? items[0].refResult : null;
+        if (refResult) {
+          const refPts = refResult.activePoints || refResult.meanCycle;
+          series.push({
+            name: `${win.name} (对照)`,
+            type: 'scatter',
+            symbol: 'diamond',
+            symbolSize: 6,
+            itemStyle: { color: '#f97316' },
+            data: refPts.map(p => [p.cycleAngle ?? p.angle, p.yNorm])
+          });
+          if (showFit && refResult.fit) {
+            series.push({
+              name: `${win.name} (对照拟合)`,
+              type: 'line',
+              showSymbol: false,
+              lineStyle: { width: 1.8, type: 'dashed', color: '#f97316' },
+              data: refResult.fit.curve.map(p => [p.angle, p.y])
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      animation: false,
+      tooltip: { trigger: 'axis', backgroundColor: tooltipSurface, borderColor: axis, textStyle: { color: textColor } },
+      legend: { bottom: 2, textStyle: { color: textColor, fontSize: 10 } },
+      grid: { left: 46, right: 14, top: 18, bottom: 44 },
+      xAxis: {
+        type: 'value',
+        name: xName,
+        nameLocation: 'middle',
+        nameGap: 20,
+        axisLabel: { color: textColor, fontSize: 10 },
+        nameTextStyle: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } }
+      },
+      series
+    };
+  }
+
+  jumpToAngleSpectrum(val, result, isIndex = false) {
+    const s = this.studio;
+    if (!s.matrix || !result?.rawSeries?.length || !Number.isFinite(val)) return;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    result.rawSeries.forEach((pt, idx) => {
+      const target = isIndex ? pt.index : pt.wrappedAngle;
+      const diff = Math.abs(target - val);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = idx;
+      }
+    });
+    const dispSel = document.getElementById('ramanSelectSpectrumDisplay');
+    const singleCtrl = document.getElementById('ramanSingleAngleCtrl');
+    const rangeEl = document.getElementById('ramanRangeSingleSpec');
+    const lbl = document.getElementById('ramanLblSingleAngle');
+    if (dispSel) dispSel.value = 'single';
+    if (singleCtrl) singleCtrl.style.display = 'inline-flex';
+    if (rangeEl) rangeEl.value = String(bestIdx);
+    const chosen = result.rawSeries[bestIdx];
+    if (lbl && chosen) lbl.textContent = `#${chosen.index} (${chosen.opticalAngle.toFixed(0)}°)`;
+    this.renderSpectrumChart();
+    if (chosen) s.showToast(`已切换至 #${chosen.index} (${chosen.opticalAngle.toFixed(0)}°) 单角度光谱，可检查异常点`);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.RamanChartRenderer = RamanChartRenderer;
+}

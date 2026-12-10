@@ -189,7 +189,12 @@ assert.ok(String(dualMeta.Calibration_Status || '').includes('已校对'));
 assert.ok(String(dualMeta.Calibration_Notice || '').includes('经过校对'));
 assert.ok(String(dualMeta.Processing_Operations_Log || '').includes('[1]'));
 
-// 3g-2. Test matrix background subtraction & processed full spectral matrix XLSX export
+// 3g-2. Test matrix background subtraction (custom_const & poly2_iter) & processed full spectral matrix XLSX export
+const customBaseRes = RamanEngine.subtractMatrixBaseline(calMatrix, 'custom_const', { customValue: 200, clampZero: false });
+assert.equal(customBaseRes.applied, true);
+assert.equal(customBaseRes.meanSubtracted, 200);
+assert.ok(Math.abs((calMatrix.spectra[0][100] - 200) - customBaseRes.matrix.spectra[0][100]) < 1e-6);
+
 const baseSubRes = RamanEngine.subtractMatrixBaseline(calMatrix, 'poly2_iter', { clampZero: true, rayleighEnabled: true, rayleighMin: -50, rayleighMax: 50 });
 assert.equal(baseSubRes.applied, true);
 assert.ok(baseSubRes.meanSubtracted > 100, `Expected significant baseline subtraction on demo matrix, got ${baseSubRes.meanSubtracted}`);
@@ -204,8 +209,17 @@ const matBlob = XlsxExporter.buildProcessedMatrixWorkbook({
   spectralMode: 'raman_cm'
 });
 const matParsed = await XlsxReader.parseXlsxBuffer(await matBlob.arrayBuffer());
-assert.deepEqual(matParsed.sheetNames, ['Acquisition_Metadata', 'Processed_Spectrum_Matrix', 'Mean_Spectrum']);
+assert.deepEqual(matParsed.sheetNames, [
+  'Acquisition_Metadata', 'X_Axis_Only', 'Processed_Spectrum_Matrix',
+  'Group_1', 'Group_2', 'Group_3', 'Groups_Mean_Matrix', 'Mean_Spectrum'
+]);
+assert.equal(matParsed.sheets.X_Axis_Only.length, calMatrix.rowCount + 1);
+assert.equal(matParsed.sheets.X_Axis_Only[0].length, 1);
 assert.equal(matParsed.sheets.Processed_Spectrum_Matrix.length, calMatrix.rowCount + 1);
+assert.equal(matParsed.sheets.Group_1[0].length, 38);
+assert.equal(matParsed.sheets.Group_2[0].length, 38);
+assert.equal(matParsed.sheets.Group_3[0].length, 38);
+assert.ok(matParsed.sheets.Groups_Mean_Matrix[0].length >= 37);
 const matMeta = Object.fromEntries(matParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
 assert.ok(String(matMeta.Calibration_Notice || '').includes('经过校对'));
 assert.equal(matMeta.Matrix_Baseline_Method, 'poly2_iter');

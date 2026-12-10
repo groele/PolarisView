@@ -599,7 +599,7 @@ class RamanEngine {
 
   /**
    * Non-destructively subtract background/baseline across every spectrum in a spectral matrix.
-   * Supported methods: 'none' | 'min_const' | 'percentile_const' | 'linear_ends' | 'poly2_iter'
+   * Supported methods: 'none' | 'custom_const' | 'min_const' | 'percentile_const' | 'linear_ends' | 'poly2_iter'
    */
   static subtractMatrixBaseline(matrix, method = 'none', options = {}) {
     if (!matrix || !method || method === 'none') {
@@ -609,6 +609,7 @@ class RamanEngine {
     const nRows = shiftAxis.length;
     const nSpec = spectra.length;
     const clampZero = Boolean(options.clampZero);
+    const customValue = Number.isFinite(Number(options.customValue)) ? Number(options.customValue) : 0;
     const rayEnabled = Boolean(options.rayleighEnabled);
     const rayMin = Number.isFinite(options.rayleighMin) ? options.rayleighMin : -50;
     const rayMax = Number.isFinite(options.rayleighMax) ? options.rayleighMax : 50;
@@ -657,7 +658,9 @@ class RamanEngine {
       const src = spectra[s];
       const base = new Float64Array(nRows);
 
-      if (method === 'min_const') {
+      if (method === 'custom_const') {
+        base.fill(customValue);
+      } else if (method === 'min_const') {
         let minV = Infinity;
         for (const i of activeIdx) if (src[i] < minV) minV = src[i];
         base.fill(Number.isFinite(minV) ? minV : 0);
@@ -723,6 +726,7 @@ class RamanEngine {
         baselineMean
       },
       method,
+      customValue: method === 'custom_const' ? customValue : null,
       clampZero,
       applied: true,
       meanSubtracted: totalCount > 0 ? Number((totalSub / totalCount).toFixed(2)) : 0,
