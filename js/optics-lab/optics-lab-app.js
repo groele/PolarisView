@@ -785,7 +785,7 @@ reducedMotion.addEventListener("change", event => {
 });
 document.addEventListener("visibilitychange", syncMotion);
 
-root.querySelector(".optics-workbench-controls").addEventListener("input", event => {
+root.querySelector("#opticsLabControlDock").addEventListener("input", event => {
   const id = event.target.id;
   if (id === "incidence") byId("fresnel-angle").value = event.target.value;
   if (id === "fresnel-angle") byId("incidence").value = event.target.value;
@@ -845,7 +845,18 @@ function showChapter(hash) {
   selectedChapter = next;
   const id = next.slice(1);
   for (const [chapter, panel] of chapters) panel.hidden = chapter !== next;
-  for (const controls of controlPanels) controls.hidden = controls.dataset.chapterControls !== id;
+  const dock = byId("opticsLabControlDock");
+  const dockTitle = byId("opticsDockTitle");
+  let activeControls = null;
+  for (const controls of controlPanels) {
+    const match = controls.dataset.chapterControls === id;
+    controls.hidden = !match;
+    if (match) activeControls = controls;
+  }
+  if (dock) dock.hidden = !activeControls;
+  if (dockTitle && activeControls?.dataset.dockTitle) {
+    dockTitle.textContent = activeControls.dataset.dockTitle;
+  }
   for (const link of chapterLinks) {
     if (link.hash === next) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");

@@ -579,6 +579,49 @@ class RamanStudioApp {
       this.showToast(`已框选区间 ${this.formatAxisNum(center)} ± ${this.formatAxisNum(halfWidth, true)} ${spec.unit}`);
       this.recomputeAndRender();
     });
+
+    this.spectrumChart.on('datazoom', () => {
+      this.updateSpectrumZoomLabels();
+    });
+  }
+
+  updateSpectrumZoomLabels() {
+    if (!this.spectrumChart || !this.spectrumZoomRange) return;
+    const { min, max } = this.spectrumZoomRange;
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+    const opt = this.spectrumChart.getOption();
+    const dz = opt?.dataZoom?.[1] || opt?.dataZoom?.[0];
+    const startVal = Number.isFinite(dz?.startValue)
+      ? dz.startValue
+      : min + (max - min) * ((Number.isFinite(dz?.start) ? dz.start : 0) / 100);
+    const endVal = Number.isFinite(dz?.endValue)
+      ? dz.endValue
+      : min + (max - min) * ((Number.isFinite(dz?.end) ? dz.end : 100) / 100);
+    const spec = this.getAxisSpec();
+    const minStr = `${Number(startVal.toFixed(spec.decimals))} ${spec.unit}`;
+    const maxStr = `${Number(endVal.toFixed(spec.decimals))} ${spec.unit}`;
+    const isDark = document.body.dataset.theme === 'dark';
+    const textColor = isDark ? '#cbd5e1' : '#475569';
+    this.spectrumChart.setOption({
+      graphic: [
+        {
+          id: 'zoomMinLabel',
+          type: 'text',
+          left: 8,
+          bottom: 10,
+          silent: true,
+          style: { text: minStr, fill: textColor, font: '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }
+        },
+        {
+          id: 'zoomMaxLabel',
+          type: 'text',
+          right: 8,
+          bottom: 10,
+          silent: true,
+          style: { text: maxStr, fill: textColor, font: '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }
+        }
+      ]
+    });
   }
 
   bindEvents() {
@@ -1862,19 +1905,28 @@ class RamanStudioApp {
         {
           type: 'slider',
           xAxisIndex: 0,
-          height: 18,
+          left: 84,
+          right: 84,
+          height: 20,
           bottom: 6,
           showDetail: false,
+          showDataShadow: true,
           brushSelect: false,
           borderColor: gridColor,
           backgroundColor: 'rgba(148, 163, 184, 0.08)',
           fillerColor: 'rgba(37, 99, 235, 0.16)',
           handleStyle: { color: accent, borderColor: accent },
-          textStyle: { color: textColor, fontSize: 10 }
+          textStyle: { color: textColor, fontSize: 10, fontWeight: 600 }
         }
       ],
       series
     }, { replaceMerge: ['series'] });
+
+    const activeIdx = this.summary?.activeIndices || [];
+    const xMin = activeIdx.length ? this.matrix.shiftAxis[activeIdx[0]] : this.matrix.shiftMin;
+    const xMax = activeIdx.length ? this.matrix.shiftAxis[activeIdx[activeIdx.length - 1]] : this.matrix.shiftMax;
+    this.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
+    this.updateSpectrumZoomLabels();
   }
 
   disposePreviewCharts() {

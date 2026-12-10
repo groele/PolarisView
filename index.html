@@ -2406,7 +2406,7 @@
         <!-- 模块 3：光的偏振交互光学实验室 -->
         <div id="opticsLabStage" data-workspace-panel="opticslab" data-display="block" class="module-stage-pane optics-layout-root optics-lab-root">
   <div class="optics-workbench">
-    <aside class="optics-workbench-controls" aria-label="光学实验目录与参数">
+    <aside class="optics-workbench-controls" aria-label="光学实验目录">
       <h2 class="optics-control-heading">实验目录</h2>
       <nav class="chapter-nav" aria-label="实验目录"><div class="chapter-links" id="chapter-links">
     <a href="#polarizer"><b>01</b> 偏振片</a>
@@ -2418,81 +2418,7 @@
     <a href="#analyzer"><b>07</b> 偏振度</a>
     <a href="#top">光学演示概览</a>
 </div></nav>
-      <div class="global-controls">
-      <button id="motion" class="utility" type="button" aria-pressed="true"><span id="motion-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停动画</span></button>
-      <button id="reset" class="utility" type="button"><span aria-hidden="true">↺</span>重置参数</button>
-    </div>
-      <section class="lab-chapter-controls" data-chapter-controls="polarizer">
-        <h2 class="optics-control-heading">偏振片与线偏振 · 参数</h2>
-        <div class="fields">
-        <label class="field pick"><span>入射光</span><select id="polar-source"><option value="unpolarized">非偏振光</option><option value="linear">水平线偏振光</option></select></label>
-        <label class="field"><span>透光轴 <output id="polar-angle-value" for="polar-angle"></output></span><input id="polar-angle" type="range" min="0" max="180" value="90"></label>
-      </div>
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="rotation" hidden>
-        <h2 class="optics-control-heading">旋光与偏振方向 · 参数</h2>
-        <div class="fields">
-        <label class="field"><span>入射偏振方向 <output id="rotation-input-value" for="rotation-input"></output></span><input id="rotation-input" type="range" min="0" max="180" value="0"></label>
-        <label class="field"><span>旋光角 θ <output id="rotation-angle-value" for="rotation-angle"></output></span><input id="rotation-angle" type="range" min="-90" max="90" value="35"></label>
-      </div>
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="states" hidden>
-        <h2 class="optics-control-heading">电场如何画出偏振态 · 参数</h2>
-        <div class="presets" aria-label="偏振态预设">
-            <button type="button" data-state="linear">线偏振</button><button type="button" data-state="left">左旋椭圆</button>
-            <button type="button" data-state="right">右旋椭圆</button><button type="button" data-state="circle">圆偏振</button>
-          </div>
-          <label class="field"><span><span>振幅比 A<sub>y</sub>/A<sub>x</sub></span> <output id="state-ratio-value" for="state-ratio"></output></span><input id="state-ratio" type="range" min="0" max="2" step="0.01" value="0.55"></label>
-          <label class="field"><span>相位差 δ <output id="state-phase-value" for="state-phase"></output></span><input id="state-phase" type="range" min="-180" max="180" value="-65"></label>
-          <label class="field pick"><span>观察视角</span><select id="state-view"><option value="against">迎着来光看（面向光源）</option><option value="along">沿着光传播方向看（背向光源）</option></select></label>
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="interface" hidden>
-        <h2 class="optics-control-heading">介质界面的反射与折射 · 参数</h2>
-        <div class="fields indices">
-            <label class="field"><span>折射率 n₁ <output id="index-first-value" for="index-first"></output></span><input id="index-first" type="range" min="1" max="2.5" step="0.01" value="1"></label>
-            <label class="field"><span>折射率 n₂ <output id="index-second-value" for="index-second"></output></span><input id="index-second" type="range" min="1" max="2.5" step="0.01" value="1.5"></label>
-          </div>
-          <label class="field pick"><span>入射偏振</span><select id="interface-source"><option value="unpolarized">非偏振光</option><option value="s">s 偏振 · 垂直入射面</option><option value="p">p 偏振 · 平行入射面</option></select></label>
-          <label class="field"><span>入射角 i <output id="incidence-value" for="incidence"></output></span><input id="incidence" type="range" min="0" max="89.9" step="any" value="45"></label>
-          <div class="presets"><button id="brewster" type="button">布儒斯特角</button><button id="critical" type="button">临界角</button></div>
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="waveplates" hidden>
-        <h2 class="optics-control-heading">四分之一波片与半波片 · 参数</h2>
-        <div class="plate-controls">
-        <label class="field plate-entrance"><span>入射偏振方向 <output id="plate-input-value" for="plate-input"></output></span><input id="plate-input" type="range" min="0" max="180" value="0"></label>
-        <fieldset class="plate-slot">
-          <legend>第一片</legend>
-          <label class="field pick"><span>类型</span><select id="plate-first-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
-          <label class="field"><span>快轴 <output id="plate-first-value" for="plate-first"></output></span><input id="plate-first" type="range" min="0" max="180" value="45"></label>
-        </fieldset>
-        <fieldset class="plate-slot" id="plate-second-slot">
-          <legend><label class="toggle-label"><input id="plate-enabled" type="checkbox" checked> 插入第二片</label></legend>
-          <label class="field pick"><span>类型</span><select id="plate-second-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
-          <label class="field"><span>快轴 <output id="plate-second-value" for="plate-second"></output></span><input id="plate-second" type="range" min="0" max="180" value="45"></label>
-        </fieldset>
-      </div>
-        <div class="presets">
-          <button type="button" id="plate-half-demo">演示 λ/2 旋转线偏振</button>
-          <a id="send-to-analyzer" href="#analyzer">将出射光送入检偏器 ↓</a>
-        </div>
-
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="fresnel" hidden>
-        <h2 class="optics-control-heading">反射与透射强度 · 参数</h2>
-        <label class="field single"><span>联动入射角 i <output id="fresnel-angle-value" for="fresnel-angle"></output></span><input id="fresnel-angle" type="range" min="0" max="89.9" step="any" value="45"></label>
-      </section>
-      <section class="lab-chapter-controls" data-chapter-controls="analyzer" hidden>
-        <h2 class="optics-control-heading">转动检偏器，测量偏振度 · 参数</h2>
-        <div class="fields">
-        <label class="field pick"><span>待测光</span><select id="analyzer-source"><option value="custom">水平部分线偏振光</option><option value="circular">圆偏振光</option><option value="unpolarized">非偏振光</option><option value="plate">实验 05 的波片出射光</option><option value="reflected">实验 04 的反射光</option><option value="transmitted">实验 04 的透射光</option></select></label>
-        <label class="field"><span>检偏轴 <output id="analyzer-angle-value" for="analyzer-angle"></output></span><input id="analyzer-angle" type="range" min="0" max="180" value="25"></label>
-      </div>
-      <label class="field single" id="analyzer-custom"><span>设定线偏振度 <output id="analyzer-degree-value" for="analyzer-degree"></output></span><input id="analyzer-degree" type="range" min="0" max="1" step="0.01" value="0.65"></label>
-      <div class="analyzer-optics">
-        <label class="toggle-label"><input id="analyzer-plate" type="checkbox"> 检偏器前插入 λ/4 波片</label>
-        <label class="field" id="analyzer-fast-field" hidden><span>快轴 <output id="analyzer-fast-value" for="analyzer-fast"></output></span><input id="analyzer-fast" type="range" min="0" max="180" value="0"></label>
-      </div>
-      </section>
+      <p class="optics-nav-hint">点击切换光学实验章节，参数调节台已置入右侧光路图正下方，便于边调边看。</p>
     </aside>
     <section class="optics-workbench-results experiment-grid" aria-label="光学实验视图">
     <section class="experiment" id="polarizer" aria-labelledby="title-polarizer">
@@ -2590,6 +2516,90 @@
       <figcaption><i class="dot teal"></i>电场轨迹 <i class="dot amber"></i>瞬时电场</figcaption>
     </figure>
   </section>
+      <section id="opticsLabControlDock" class="optics-stage-control-dock" aria-label="实验参数调节台">
+        <div class="optics-dock-header">
+          <div class="optics-dock-title-wrap">
+            <span class="optics-dock-badge">交互调节台</span>
+            <span id="opticsDockTitle" class="optics-dock-title">偏振片与线偏振 · 参数</span>
+          </div>
+          <div class="global-controls">
+            <button id="motion" class="utility" type="button" aria-pressed="true"><span id="motion-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停动画</span></button>
+            <button id="reset" class="utility" type="button"><span aria-hidden="true">↺</span>重置参数</button>
+          </div>
+        </div>
+        <section class="lab-chapter-controls" data-chapter-controls="polarizer" data-dock-title="偏振片与线偏振 · 参数">
+          <div class="fields">
+            <label class="field pick"><span>入射光</span><select id="polar-source"><option value="unpolarized">非偏振光</option><option value="linear">水平线偏振光</option></select></label>
+            <label class="field"><span>透光轴 <output id="polar-angle-value" for="polar-angle"></output></span><input id="polar-angle" type="range" min="0" max="180" value="90"></label>
+          </div>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="rotation" data-dock-title="旋光与偏振方向 · 参数" hidden>
+          <div class="fields">
+            <label class="field"><span>入射偏振方向 <output id="rotation-input-value" for="rotation-input"></output></span><input id="rotation-input" type="range" min="0" max="180" value="0"></label>
+            <label class="field"><span>旋光角 θ <output id="rotation-angle-value" for="rotation-angle"></output></span><input id="rotation-angle" type="range" min="-90" max="90" value="35"></label>
+          </div>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="states" data-dock-title="电场如何画出偏振态 · 参数" hidden>
+          <div class="presets" aria-label="偏振态预设">
+            <button type="button" data-state="linear">线偏振</button><button type="button" data-state="left">左旋椭圆</button>
+            <button type="button" data-state="right">右旋椭圆</button><button type="button" data-state="circle">圆偏振</button>
+          </div>
+          <div class="fields fields-3">
+            <label class="field"><span><span>振幅比 A<sub>y</sub>/A<sub>x</sub></span> <output id="state-ratio-value" for="state-ratio"></output></span><input id="state-ratio" type="range" min="0" max="2" step="0.01" value="0.55"></label>
+            <label class="field"><span>相位差 δ <output id="state-phase-value" for="state-phase"></output></span><input id="state-phase" type="range" min="-180" max="180" value="-65"></label>
+            <label class="field pick"><span>观察视角</span><select id="state-view"><option value="against">迎着来光看（面向光源）</option><option value="along">沿着光传播方向看（背向光源）</option></select></label>
+          </div>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="interface" data-dock-title="介质界面的反射与折射 · 参数" hidden>
+          <div class="fields fields-4">
+            <label class="field"><span>折射率 n₁ <output id="index-first-value" for="index-first"></output></span><input id="index-first" type="range" min="1" max="2.5" step="0.01" value="1"></label>
+            <label class="field"><span>折射率 n₂ <output id="index-second-value" for="index-second"></output></span><input id="index-second" type="range" min="1" max="2.5" step="0.01" value="1.5"></label>
+            <label class="field pick"><span>入射偏振</span><select id="interface-source"><option value="unpolarized">非偏振光</option><option value="s">s 偏振 · 垂直入射面</option><option value="p">p 偏振 · 平行入射面</option></select></label>
+            <label class="field"><span>入射角 i <output id="incidence-value" for="incidence"></output></span><input id="incidence" type="range" min="0" max="89.9" step="any" value="45"></label>
+          </div>
+          <div class="presets"><button id="brewster" type="button">布儒斯特角</button><button id="critical" type="button">临界角</button></div>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="waveplates" data-dock-title="四分之一波片与半波片 · 参数" hidden>
+          <div class="plate-controls">
+            <fieldset class="plate-slot plate-entrance-card">
+              <legend>入射光</legend>
+              <label class="field"><span>入射偏振方向 <output id="plate-input-value" for="plate-input"></output></span><input id="plate-input" type="range" min="0" max="180" value="0"></label>
+            </fieldset>
+            <fieldset class="plate-slot">
+              <legend>第一片</legend>
+              <div class="plate-slot-row">
+                <label class="field pick"><span>类型</span><select id="plate-first-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
+                <label class="field"><span>快轴 <output id="plate-first-value" for="plate-first"></output></span><input id="plate-first" type="range" min="0" max="180" value="45"></label>
+              </div>
+            </fieldset>
+            <fieldset class="plate-slot" id="plate-second-slot">
+              <legend><label class="toggle-label"><input id="plate-enabled" type="checkbox" checked> 插入第二片</label></legend>
+              <div class="plate-slot-row">
+                <label class="field pick"><span>类型</span><select id="plate-second-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
+                <label class="field"><span>快轴 <output id="plate-second-value" for="plate-second"></output></span><input id="plate-second" type="range" min="0" max="180" value="45"></label>
+              </div>
+            </fieldset>
+          </div>
+          <div class="presets optics-dock-actions">
+            <button type="button" id="plate-half-demo">演示 λ/2 旋转线偏振</button>
+            <a id="send-to-analyzer" href="#analyzer">将出射光送入检偏器 →</a>
+          </div>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="fresnel" data-dock-title="反射与透射强度 · 参数" hidden>
+          <label class="field single"><span>联动入射角 i <output id="fresnel-angle-value" for="fresnel-angle"></output></span><input id="fresnel-angle" type="range" min="0" max="89.9" step="any" value="45"></label>
+        </section>
+        <section class="lab-chapter-controls" data-chapter-controls="analyzer" data-dock-title="转动检偏器，测量偏振度 · 参数" hidden>
+          <div class="fields fields-3">
+            <label class="field pick"><span>待测光</span><select id="analyzer-source"><option value="custom">水平部分线偏振光</option><option value="circular">圆偏振光</option><option value="unpolarized">非偏振光</option><option value="plate">实验 05 的波片出射光</option><option value="reflected">实验 04 的反射光</option><option value="transmitted">实验 04 的透射光</option></select></label>
+            <label class="field"><span>检偏轴 <output id="analyzer-angle-value" for="analyzer-angle"></output></span><input id="analyzer-angle" type="range" min="0" max="180" value="25"></label>
+            <label class="field" id="analyzer-custom"><span>设定线偏振度 <output id="analyzer-degree-value" for="analyzer-degree"></output></span><input id="analyzer-degree" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+          </div>
+          <div class="analyzer-optics">
+            <label class="toggle-label"><input id="analyzer-plate" type="checkbox"> 检偏器前插入 λ/4 波片</label>
+            <label class="field" id="analyzer-fast-field" hidden><span>快轴 <output id="analyzer-fast-value" for="analyzer-fast"></output></span><input id="analyzer-fast" type="range" min="0" max="180" value="0"></label>
+          </div>
+        </section>
+      </section>
     </section>
   </div>
         </div>
