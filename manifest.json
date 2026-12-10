@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "1/2波片偏振分析与极坐标工作台",
-  "short_name": "PLO Polar Studio",
-  "version": "3.4.1",
-  "description": "偏振、半波片旋转测量与 Raman/PL 多峰偏振光谱矩阵的可追溯预处理、三组周期统计、谐波拟合、质量门与科研报告工作台",
+  "name": "PolarisView · 光学偏振与量子光谱工作台",
+  "short_name": "PolarisView",
+  "version": "4.0.0",
+  "description": "集实验设计与快算、HWP 推演、偏振演示、单通道偏振、Raman/PL 光谱矩阵与低温量子光学知识库于一体的科研工作台",
   "action": {
-    "default_title": "点击直接打开 1/2波片偏振分析工作台 (全栏)",
+    "default_title": "打开 PolarisView 光学偏振工作台",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

@@ -1,0 +1,547 @@
+@import url("optics-workspace.css");
+
+/* ============================================================================
+ * hwp-sim.css — 半波片 (HWP) 线偏振测试交互计算与光路演示（去 CDN 本地作用域样式）
+ * 所有规则严格限定在 .hwp-sim-root 作用域内，避免污染主工作台。
+ * ============================================================================ */
+
+.hwp-sim-root {
+  --hwp-blue-text: var(--primary-700);
+  --hwp-orange-text: #9a3412;
+  --hwp-green-text: #047857;
+  --hwp-violet-text: #4338ca;
+  --hwp-blue-tint: color-mix(in srgb, var(--primary-500) 9%, var(--bg-surface));
+  --hwp-orange-tint: color-mix(in srgb, #ea580c 9%, var(--bg-surface));
+  --hwp-green-tint: color-mix(in srgb, #059669 9%, var(--bg-surface));
+  --hwp-violet-tint: color-mix(in srgb, #6366f1 9%, var(--bg-surface));
+  background: var(--bg-app);
+  color: var(--text-main);
+  font: inherit;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100%;
+}
+
+.hwp-sim-root *, .hwp-sim-root *::before, .hwp-sim-root *::after {
+  box-sizing: border-box;
+}
+
+.hwp-sim-root .math-var {
+  font-family: "Times New Roman", Georgia, serif;
+  font-style: italic;
+}
+
+.hwp-sim-root .card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.hwp-sim-root input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--border-strong);
+  height: 5px;
+  border-radius: 9999px;
+}
+
+.hwp-sim-root input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #2563eb;
+  cursor: pointer;
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 0 0 1px var(--primary-600);
+  transition: transform 0.12s ease;
+}
+
+.hwp-sim-root input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.hwp-sim-root input[type="range"].orange-slider::-webkit-slider-thumb {
+  background: #ea580c;
+  box-shadow: 0 0 0 1px #ea580c;
+}
+
+.hwp-sim-root input[type="number"]::-webkit-inner-spin-button,
+.hwp-sim-root input[type="number"]::-webkit-outer-spin-button {
+  opacity: 0.6;
+}
+
+/* 布局与间距工具类 */
+.hwp-sim-root .flex { display: flex; }
+.hwp-sim-root .inline-flex { display: inline-flex; }
+.hwp-sim-root .grid { display: grid; }
+.hwp-sim-root .block { display: block; }
+.hwp-sim-root .hidden { display: none !important; }
+.hwp-sim-root .flex-col { flex-direction: column; }
+.hwp-sim-root .flex-wrap { flex-wrap: wrap; }
+.hwp-sim-root .flex-1 { flex: 1 1 0%; }
+.hwp-sim-root .shrink-0 { flex-shrink: 0; }
+.hwp-sim-root .items-center { align-items: center; }
+.hwp-sim-root .items-baseline { align-items: baseline; }
+.hwp-sim-root .items-stretch { align-items: stretch; }
+.hwp-sim-root .justify-between { justify-content: space-between; }
+.hwp-sim-root .justify-center { justify-content: center; }
+.hwp-sim-root .grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+.hwp-sim-root .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.hwp-sim-root .gap-1 { gap: 0.25rem; }
+.hwp-sim-root .gap-1\.5 { gap: 0.375rem; }
+.hwp-sim-root .gap-2 { gap: 0.5rem; }
+.hwp-sim-root .gap-2\.5 { gap: 0.625rem; }
+.hwp-sim-root .gap-3 { gap: 0.75rem; }
+.hwp-sim-root .gap-3\.5 { gap: 0.875rem; }
+.hwp-sim-root .gap-4 { gap: 1rem; }
+.hwp-sim-root .gap-5 { gap: 1.25rem; }
+.hwp-sim-root .gap-6 { gap: 1.5rem; }
+
+.hwp-sim-root .space-y-1\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.375rem; }
+.hwp-sim-root .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; }
+.hwp-sim-root .space-y-5 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; }
+.hwp-sim-root .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; }
+
+.hwp-sim-root .max-w-7xl { max-width: 80rem; }
+.hwp-sim-root .w-full { width: 100%; }
+.hwp-sim-root .w-1\/2 { width: 50%; }
+.hwp-sim-root .w-2 { width: 0.5rem; }
+.hwp-sim-root .w-3\.5 { width: 0.875rem; }
+.hwp-sim-root .w-4 { width: 1rem; }
+.hwp-sim-root .w-5 { width: 1.25rem; }
+.hwp-sim-root .w-9 { width: 2.25rem; }
+.hwp-sim-root .w-14 { width: 3.5rem; }
+.hwp-sim-root .w-16 { width: 4rem; }
+.hwp-sim-root .min-w-\[92px\] { min-width: 92px; }
+.hwp-sim-root .min-w-\[680px\] { min-width: 680px; }
+
+.hwp-sim-root .h-2 { height: 0.5rem; }
+.hwp-sim-root .h-3\.5 { height: 0.875rem; }
+.hwp-sim-root .h-4 { height: 1rem; }
+.hwp-sim-root .h-5 { height: 1.25rem; }
+.hwp-sim-root .h-9 { height: 2.25rem; }
+.hwp-sim-root .h-auto { height: auto; }
+.hwp-sim-root .h-full { height: 100%; }
+.hwp-sim-root .min-h-\[1rem\] { min-height: 1rem; }
+.hwp-sim-root .min-h-\[290px\] { min-height: 290px; }
+.hwp-sim-root .max-h-36 { max-height: 9rem; }
+.hwp-sim-root .max-h-\[380px\] { max-height: 380px; }
+.hwp-sim-root .aspect-square { aspect-ratio: 1 / 1; }
+
+.hwp-sim-root .mx-auto { margin-left: auto; margin-right: auto; }
+.hwp-sim-root .-mb-px { margin-bottom: -1px; }
+.hwp-sim-root .mb-1 { margin-bottom: 0.25rem; }
+.hwp-sim-root .mb-2 { margin-bottom: 0.5rem; }
+.hwp-sim-root .mb-2\.5 { margin-bottom: 0.625rem; }
+.hwp-sim-root .mb-3 { margin-bottom: 0.75rem; }
+.hwp-sim-root .mb-3\.5 { margin-bottom: 0.875rem; }
+.hwp-sim-root .mb-4 { margin-bottom: 1rem; }
+.hwp-sim-root .mt-0\.5 { margin-top: 0.125rem; }
+.hwp-sim-root .mt-1 { margin-top: 0.25rem; }
+.hwp-sim-root .mt-1\.5 { margin-top: 0.375rem; }
+.hwp-sim-root .mt-2 { margin-top: 0.5rem; }
+.hwp-sim-root .mt-3 { margin-top: 0.75rem; }
+.hwp-sim-root .mt-4 { margin-top: 1rem; }
+
+.hwp-sim-root .p-2 { padding: 0.5rem; }
+.hwp-sim-root .p-2\.5 { padding: 0.625rem; }
+.hwp-sim-root .p-3 { padding: 0.75rem; }
+.hwp-sim-root .p-3\.5 { padding: 0.875rem; }
+.hwp-sim-root .p-4 { padding: 1rem; }
+.hwp-sim-root .p-5 { padding: 1.25rem; }
+.hwp-sim-root .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+.hwp-sim-root .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+.hwp-sim-root .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+.hwp-sim-root .px-3\.5 { padding-left: 0.875rem; padding-right: 0.875rem; }
+.hwp-sim-root .px-4 { padding-left: 1rem; padding-right: 1rem; }
+.hwp-sim-root .px-5 { padding-left: 1.25rem; padding-right: 1.25rem; }
+.hwp-sim-root .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.hwp-sim-root .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.hwp-sim-root .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+.hwp-sim-root .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.hwp-sim-root .py-2\.5 { padding-top: 0.625rem; padding-bottom: 0.625rem; }
+.hwp-sim-root .py-3\.5 { padding-top: 0.875rem; padding-bottom: 0.875rem; }
+.hwp-sim-root .py-5 { padding-top: 1.25rem; padding-bottom: 1.25rem; }
+.hwp-sim-root .py-6 { padding-top: 1.5rem; padding-bottom: 1.5rem; }
+.hwp-sim-root .pt-3 { padding-top: 0.75rem; }
+.hwp-sim-root .pt-3\.5 { padding-top: 0.875rem; }
+.hwp-sim-root .pr-1 { padding-right: 0.25rem; }
+
+/* 定位与溢出 */
+.hwp-sim-root .relative { position: relative; }
+.hwp-sim-root .fixed { position: fixed; }
+.hwp-sim-root .sticky { position: sticky; }
+.hwp-sim-root .top-0 { top: 0; }
+.hwp-sim-root .bottom-5 { bottom: 1.25rem; }
+.hwp-sim-root .right-5 { right: 1.25rem; }
+.hwp-sim-root .z-30 { z-index: 30; }
+.hwp-sim-root .z-50 { z-index: 50; }
+.hwp-sim-root .overflow-hidden { overflow: hidden; }
+.hwp-sim-root .overflow-x-auto { overflow-x: auto; }
+.hwp-sim-root .overflow-y-auto { overflow-y: auto; }
+.hwp-sim-root .resize-y { resize: vertical; }
+
+/* 字体与排版 */
+.hwp-sim-root .font-sans { font-family: inherit; }
+.hwp-sim-root .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.hwp-sim-root .font-medium { font-weight: 500; }
+.hwp-sim-root .font-semibold { font-weight: 600; }
+.hwp-sim-root .font-bold { font-weight: 700; }
+.hwp-sim-root .text-\[11px\] { font-size: 11px; line-height: 1.4; }
+.hwp-sim-root .text-xs { font-size: 0.75rem; line-height: 1rem; }
+.hwp-sim-root .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
+.hwp-sim-root .text-base { font-size: 1rem; line-height: 1.5rem; }
+.hwp-sim-root .text-xl { font-size: 1.25rem; line-height: 1.75rem; }
+.hwp-sim-root .text-2xl { font-size: 1.5rem; line-height: 2rem; }
+.hwp-sim-root .leading-relaxed { line-height: 1.625; }
+.hwp-sim-root .tracking-tight { letter-spacing: -0.025em; }
+.hwp-sim-root .tracking-wider { letter-spacing: 0.05em; }
+.hwp-sim-root .uppercase { text-transform: uppercase; }
+.hwp-sim-root .text-left { text-align: left; }
+.hwp-sim-root .text-center { text-align: center; }
+.hwp-sim-root .text-right { text-align: right; }
+.hwp-sim-root .select-none { user-select: none; }
+
+/* 边框与圆角 */
+.hwp-sim-root .rounded { border-radius: var(--radius-sm); }
+.hwp-sim-root .rounded-md { border-radius: var(--radius-sm); }
+.hwp-sim-root .rounded-lg { border-radius: var(--radius-sm); }
+.hwp-sim-root .rounded-xl { border-radius: var(--radius-md); }
+.hwp-sim-root .rounded-t-xl { border-top-left-radius: 0.75rem; border-top-right-radius: 0.75rem; }
+.hwp-sim-root .rounded-full { border-radius: 9999px; }
+.hwp-sim-root .border { border-width: 1px; border-style: solid; }
+.hwp-sim-root .border-b { border-bottom-width: 1px; border-bottom-style: solid; }
+.hwp-sim-root .border-t { border-top-width: 1px; border-top-style: solid; }
+.hwp-sim-root .border-l { border-left-width: 1px; border-left-style: solid; }
+.hwp-sim-root .border-r { border-right-width: 1px; border-right-style: solid; }
+.hwp-sim-root .border-collapse { border-collapse: collapse; }
+.hwp-sim-root .divide-y > :not([hidden]) ~ :not([hidden]) { border-top-width: 1px; border-top-style: solid; }
+.hwp-sim-root .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: var(--border-subtle); }
+
+/* 颜色系统 */
+.hwp-sim-root .bg-transparent { background-color: transparent; }
+.hwp-sim-root .bg-white { background-color: var(--bg-surface); }
+.hwp-sim-root .bg-slate-50 { background-color: var(--bg-input); }
+.hwp-sim-root .bg-slate-50\/70 { background-color: var(--bg-app); }
+.hwp-sim-root .bg-slate-100 { background-color: var(--bg-sidebar); }
+.hwp-sim-root .bg-slate-900 { background-color: #0f172a; }
+.hwp-sim-root .bg-blue-50 { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .bg-blue-50\/50 { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .bg-blue-50\/60 { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .bg-blue-50\/70 { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .bg-blue-100 { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .bg-blue-600 { background-color: #2563eb; }
+.hwp-sim-root .bg-orange-50 { background-color: var(--hwp-orange-tint); }
+.hwp-sim-root .bg-orange-50\/40 { background-color: var(--hwp-orange-tint); }
+.hwp-sim-root .bg-orange-50\/60 { background-color: var(--hwp-orange-tint); }
+.hwp-sim-root .bg-orange-50\/70 { background-color: var(--hwp-orange-tint); }
+.hwp-sim-root .bg-orange-600 { background-color: #ea580c; }
+.hwp-sim-root .bg-emerald-50 { background-color: var(--hwp-green-tint); }
+.hwp-sim-root .bg-emerald-50\/60 { background-color: var(--hwp-green-tint); }
+.hwp-sim-root .bg-emerald-600 { background-color: #059669; }
+.hwp-sim-root .bg-indigo-50 { background-color: var(--hwp-violet-tint); }
+.hwp-sim-root .bg-indigo-600 { background-color: #4f46e5; }
+
+.hwp-sim-root .border-transparent { border-color: transparent; }
+.hwp-sim-root .border-slate-100 { border-color: var(--border-subtle); }
+.hwp-sim-root .border-slate-200 { border-color: var(--border-subtle); }
+.hwp-sim-root .border-slate-200\/80 { border-color: var(--border-subtle); }
+.hwp-sim-root .border-slate-300 { border-color: var(--border-strong); }
+.hwp-sim-root .border-slate-700 { border-color: #334155; }
+.hwp-sim-root .border-blue-200 { border-color: color-mix(in srgb, var(--primary-500) 24%, var(--border-subtle)); }
+.hwp-sim-root .border-blue-200\/70 { border-color: color-mix(in srgb, var(--primary-500) 24%, var(--border-subtle)); }
+.hwp-sim-root .border-orange-200 { border-color: color-mix(in srgb, var(--hwp-orange-text) 24%, var(--border-subtle)); }
+.hwp-sim-root .border-orange-200\/70 { border-color: color-mix(in srgb, var(--hwp-orange-text) 24%, var(--border-subtle)); }
+.hwp-sim-root .border-emerald-200 { border-color: color-mix(in srgb, var(--hwp-green-text) 24%, var(--border-subtle)); }
+.hwp-sim-root .border-indigo-200 { border-color: color-mix(in srgb, var(--hwp-violet-text) 24%, var(--border-subtle)); }
+
+.hwp-sim-root .text-white { color: #ffffff; }
+.hwp-sim-root .text-slate-400 { color: var(--text-muted); }
+.hwp-sim-root .text-slate-500 { color: var(--text-muted); }
+.hwp-sim-root .text-slate-600 { color: var(--text-muted); }
+.hwp-sim-root .text-slate-700 { color: var(--text-main); }
+.hwp-sim-root .text-slate-800 { color: var(--text-main); }
+.hwp-sim-root .text-slate-900 { color: var(--text-main); }
+.hwp-sim-root .text-blue-600 { color: var(--hwp-blue-text); }
+.hwp-sim-root .text-blue-600\/80 { color: var(--hwp-blue-text); }
+.hwp-sim-root .text-blue-700 { color: var(--hwp-blue-text); }
+.hwp-sim-root .text-blue-800 { color: var(--hwp-blue-text); }
+.hwp-sim-root .text-orange-600 { color: var(--hwp-orange-text); }
+.hwp-sim-root .text-orange-600\/80 { color: var(--hwp-orange-text); }
+.hwp-sim-root .text-orange-700 { color: var(--hwp-orange-text); }
+.hwp-sim-root .text-orange-800 { color: var(--hwp-orange-text); }
+.hwp-sim-root .text-emerald-700 { color: var(--hwp-green-text); }
+.hwp-sim-root .text-indigo-600 { color: var(--hwp-violet-text); }
+.hwp-sim-root .text-indigo-700 { color: var(--hwp-violet-text); }
+
+/* 交互与过渡 */
+.hwp-sim-root .cursor-pointer { cursor: pointer; }
+.hwp-sim-root .cursor-crosshair { cursor: crosshair; }
+.hwp-sim-root .pointer-events-none { pointer-events: none; }
+.hwp-sim-root .opacity-0 { opacity: 0; }
+.hwp-sim-root .transform { transform: translateZ(0); }
+.hwp-sim-root .translate-y-16 { transform: translateY(4rem); }
+.hwp-sim-root .transition { transition: all 0.15s ease; }
+.hwp-sim-root .transition-all { transition: all 0.2s ease; }
+.hwp-sim-root .duration-300 { transition-duration: 300ms; }
+
+.hwp-sim-root .hover\:bg-slate-50:hover { background-color: var(--bg-app); }
+.hwp-sim-root .hover\:bg-slate-50\/80:hover { background-color: var(--bg-app); }
+.hwp-sim-root .hover\:bg-slate-100:hover { background-color: var(--bg-sidebar); }
+.hwp-sim-root .hover\:bg-slate-200:hover { background-color: var(--bg-surface-elevated); }
+.hwp-sim-root .hover\:bg-blue-50:hover { background-color: var(--hwp-blue-tint); }
+.hwp-sim-root .hover\:bg-blue-700:hover { background-color: #1d4ed8; }
+.hwp-sim-root .hover\:bg-orange-50:hover { background-color: var(--hwp-orange-tint); }
+.hwp-sim-root .hover\:bg-indigo-700:hover { background-color: #4338ca; }
+.hwp-sim-root .hover\:border-blue-200:hover { border-color: #bfdbfe; }
+.hwp-sim-root .hover\:text-blue-700:hover { color: var(--hwp-blue-text); }
+.hwp-sim-root .hover\:text-orange-700:hover { color: var(--hwp-orange-text); }
+.hwp-sim-root .hover\:text-slate-800:hover { color: var(--text-main); }
+
+.hwp-sim-root .focus\:bg-white:focus { background-color: var(--bg-surface); }
+.hwp-sim-root .focus\:border-blue-500:focus { border-color: #3b82f6; }
+.hwp-sim-root .focus\:border-indigo-500:focus { border-color: #6366f1; }
+.hwp-sim-root .focus\:outline-none:focus { outline: none; }
+.hwp-sim-root .focus\:ring-blue-500:focus { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); }
+.hwp-sim-root .disabled\:cursor-not-allowed:disabled { cursor: not-allowed; }
+
+/* 响应式断点 */
+@media (min-width: 640px) {
+  .hwp-sim-root .sm\:flex-row { flex-direction: row; }
+  .hwp-sim-root .sm\:items-center { align-items: center; }
+  .hwp-sim-root .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hwp-sim-root .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hwp-sim-root .sm\:px-6 { padding-left: 1.5rem; padding-right: 1.5rem; }
+  .hwp-sim-root .sm\:p-5 { padding: 1.25rem; }
+  .hwp-sim-root .sm\:min-h-\[340px\] { min-height: 340px; }
+  .hwp-sim-root .sm\:text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+  .hwp-sim-root .sm\:text-2xl { font-size: 1.5rem; line-height: 2rem; }
+}
+
+@media (min-width: 1024px) {
+  .hwp-sim-root .lg\:grid-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .hwp-sim-root .lg\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .hwp-sim-root .lg\:col-span-5 { grid-column: span 5 / span 5; }
+  .hwp-sim-root .lg\:col-span-7 { grid-column: span 7 / span 7; }
+  .hwp-sim-root .lg\:px-8 { padding-left: 2rem; padding-right: 2rem; }
+}
+
+/* Workbench surfaces and dense acquisition controls. */
+[data-theme="dark"] .hwp-sim-root {
+  --hwp-blue-text: #93c5fd;
+  --hwp-orange-text: #fdba74;
+  --hwp-green-text: #6ee7b7;
+  --hwp-violet-text: #c4b5fd;
+}
+
+.hwp-sim-root .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: .8rem; }
+.hwp-sim-root .gap-5 { gap: .8rem; }
+.hwp-sim-root .card.p-5 { padding: .8rem; }
+.hwp-sim-root .grid > * { min-width: 0; }
+.hwp-sim-root :is(input[type="number"], select, textarea) {
+  background: var(--bg-input);
+  color: var(--text-main);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: .34rem .55rem;
+  font-size: .8rem;
+}
+.hwp-sim-root :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+.hwp-sim-root :is(input, select, textarea):disabled {
+  opacity: .65;
+  cursor: not-allowed;
+}
+.hwp-sim-root button:disabled { opacity: .55; cursor: not-allowed; }
+.hwp-sim-root :is(#btnHwpSendToSingle, #btnResetParams) {
+  min-height: 1.8rem;
+  padding: .28rem .55rem;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+.hwp-sim-root #btnResetParams {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+}
+.hwp-sim-root #btnResetParams:hover { border-color: var(--border-active); }
+.hwp-sim-root #btnHwpSendToSingle { background: var(--primary-600); border: 1px solid transparent; }
+.hwp-sim-root #btnHwpSendToSingle:hover:not(:disabled) { background: var(--primary-700); }
+.hwp-sim-root #toastInner { background: #172238; color: #fff; }
+
+/* These plots and the diagram use fixed dark ink, rendered by canvas and SVG. */
+[data-theme="dark"] .hwp-sim-root :is(#polarCanvas, #seriesCanvas, #opticalSvg) {
+  background: #f8fafc;
+  border-radius: var(--radius-sm);
+}
+.hwp-sim-root :has(> #opticalSvg) { min-width: 0; max-width: 100%; }
+@media (max-width: 530px) {
+  .hwp-sim-root .card > .flex.justify-between,
+  .hwp-sim-root .card > div > .flex.justify-between { flex-wrap: wrap; gap: .35rem; }
+  .hwp-sim-root .card table { font-size: .72rem; }
+}
+
+.hwp-sim-root [data-hwp-result] { display: none; }
+.hwp-sim-root:has(#panelSim:not(.hidden)) [data-hwp-result="sim"],
+.hwp-sim-root:has(#panelReal:not(.hidden)) [data-hwp-result="real"] { display: flex; }
+
+.hwp-sim-root .hwp-intensity-panel > .flex {
+  padding: 0 .32rem;
+  flex-wrap: wrap;
+  background: var(--bg-sidebar);
+}
+.hwp-sim-root .hwp-intensity-panel > .flex > button {
+  flex: 1 1 7rem;
+  padding: .46rem .24rem;
+  font-size: .74rem;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+}
+.hwp-sim-root .hwp-intensity-panel > .flex > button.bg-white {
+  border-bottom-color: var(--primary-500);
+  background: var(--bg-surface);
+}
+.hwp-sim-root .hwp-intensity-panel #panelSim .grid,
+.hwp-sim-root .hwp-transform-panel .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hwp-sim-root .hwp-transform-panel > summary {
+  cursor: pointer;
+  color: var(--text-main);
+  font-weight: 700;
+  font-size: .8rem;
+}
+.hwp-sim-root .hwp-transform-panel[open] > summary { margin-bottom: .65rem; }
+.hwp-sim-root .hwp-step-results .grid > div { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .hwp-sim-root .hwp-intensity-panel #panelSim .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.hwp-sim-root .hwp-acquisition .grid { gap: .52rem .65rem; }
+.hwp-sim-root .hwp-acquisition input:has(+ p) { padding-block: .27rem; }
+.hwp-sim-root .hwp-acquisition label:has(#chkLock360) { white-space: nowrap; }
+.hwp-sim-root .hwp-scan-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .3rem;
+  padding-top: .55rem;
+  margin-top: .65rem;
+}
+.hwp-sim-root .hwp-scan-presets > span { grid-column: 1 / -1; }
+.hwp-sim-root .hwp-scan-presets > button { font-size: .7rem; padding: .23rem .3rem; }
+.hwp-sim-root .sim-preset-btn {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.hwp-sim-root .hwp-angle-jump-panel > summary {
+  cursor: pointer;
+  font-size: .8rem;
+  font-weight: 700;
+}
+.hwp-sim-root .hwp-angle-jump-panel[open] > summary { margin-bottom: .65rem; }
+.hwp-sim-root .hwp-angle-jump-controls input { width: 3.4rem; padding: .15rem .25rem; }
+.hwp-sim-root .hwp-angle-jump-controls #btnToggleAngleSeq { background: var(--bg-surface); }
+.hwp-sim-root .hwp-step-results > div > .mb-4 { margin-bottom: .45rem; }
+.hwp-sim-root .hwp-step-grid { gap: .35rem; }
+.hwp-sim-root .hwp-step-grid > div { padding: .4rem .48rem; }
+.hwp-sim-root .hwp-step-grid :is(.text-xl, .text-2xl) { font-size: 1rem; line-height: 1.25; }
+.hwp-sim-root .hwp-step-grid .mb-1 { margin-bottom: .12rem; }
+.hwp-sim-root .hwp-step-grid .mt-1 { margin-top: .12rem; }
+.hwp-sim-root #calcSummaryNote {
+  margin-top: .4rem;
+  padding: .32rem .5rem;
+  font-size: .7rem;
+  line-height: 1.5;
+}
+.hwp-sim-root .hwp-optical-path > .mb-4 { margin-bottom: .45rem; }
+.hwp-sim-root #opticalSvg { display: block; width: min(100%, 880px); margin-inline: auto; }
+.hwp-sim-root .hwp-playhead { flex: 0 1 22rem; min-width: min(12rem, 100%); }
+@media (min-width: 1280px) {
+  .hwp-sim-root .hwp-step-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .hwp-sim-root .hwp-step-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .hwp-sim-root .hwp-step-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.hwp-sim-root .hwp-step-results { padding: .32rem; }
+.hwp-sim-root .hwp-optical-path .hwp-playback {
+  margin-top: .4rem;
+  padding: .35rem .45rem;
+  gap: .5rem;
+  border: 0;
+  background: var(--bg-app);
+}
+.hwp-sim-root .hwp-playback button {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  min-height: 1.75rem;
+  padding-block: .3rem;
+}
+.hwp-sim-root .hwp-step-explanation summary {
+  cursor: pointer;
+  font-size: .8rem;
+  font-weight: 700;
+}
+.hwp-sim-root .hwp-step-explanation[open] summary { margin-bottom: .55rem; }
+.hwp-sim-root .hwp-step-explanation p { margin-top: .45rem; }
+.hwp-sim-root .hwp-step-explanation #formulaBadge { display: inline-block; }
+
+.hwp-sim-root #polarModeTag { flex: 0 0 auto; white-space: nowrap; }
+
+/* 暗色模式表单与按钮表面统一 */
+[data-theme="dark"] .hwp-sim-root input:not([type="range"]):not([type="checkbox"]),
+[data-theme="dark"] .hwp-sim-root select,
+[data-theme="dark"] .hwp-sim-root textarea {
+  background-color: var(--bg-input) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-strong) !important;
+}
+[data-theme="dark"] .hwp-sim-root .preset-param-btn,
+[data-theme="dark"] .hwp-sim-root .sim-preset-btn,
+[data-theme="dark"] .hwp-sim-root #btnResetParams,
+[data-theme="dark"] .hwp-sim-root #btnStepPrev,
+[data-theme="dark"] .hwp-sim-root #btnStepNext {
+  background-color: var(--bg-surface-elevated) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-strong) !important;
+}
+[data-theme="dark"] .hwp-sim-root .preset-param-btn:hover,
+[data-theme="dark"] .hwp-sim-root .sim-preset-btn:hover,
+[data-theme="dark"] .hwp-sim-root #btnResetParams:hover {
+  border-color: var(--border-active) !important;
+}
+
+/* 快捷配置按钮排版优化 + 暗室光路 SVG 柔和适配 */
+.hwp-sim-root .preset-param-btn {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  padding: 0.36rem 0.45rem;
+}
+[data-theme="dark"] .hwp-sim-root #opticalSvg {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+}
+[data-theme="dark"] .hwp-sim-root #opticalSvg rect[fill="#FFFFFF"],
+[data-theme="dark"] .hwp-sim-root #opticalSvg rect[fill="#ffffff"],
+[data-theme="dark"] .hwp-sim-root #opticalSvg circle[fill="#FFFFFF"] {
+  fill: #1e293b;
+}
+[data-theme="dark"] .hwp-sim-root #opticalSvg text[fill="#0F172A"],
+[data-theme="dark"] .hwp-sim-root #opticalSvg text[fill="#1E293B"],
+[data-theme="dark"] .hwp-sim-root #opticalSvg text[fill="#334155"] {
+  fill: #e2e8f0;
+}
+[data-theme="dark"] .hwp-sim-root #opticalSvg text[fill="#64748B"],
+[data-theme="dark"] .hwp-sim-root #opticalSvg text[fill="#475569"] {
+  fill: #94a3b8;
+}

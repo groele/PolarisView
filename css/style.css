@@ -214,3 +214,131 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+.app-body.full-stage-mode .main-stage {
+  width: 100%;
+  flex: 1 1 100%;
+  overflow-y: auto;
+  padding: 0;
+}
+.module-stage-pane {
+  width: 100%;
+  min-height: 100%;
+  display: none;
+}
+/* Shared workbench shell, based on the single-channel analysis controls. */
+.app-header {
+  height: auto;
+  min-height: 48px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.app-header .brand-section { flex: 0 1 auto; }
+.brand-title span { color: var(--text-muted); font-size: .72rem; font-weight: 500; margin-left: .4rem; }
+.header-actions { width: auto; overflow: visible; padding: 0; flex-wrap: wrap; }
+.app-header [hidden] { display: none; }
+
+.workspace-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .65rem;
+  padding: .35rem 1.15rem;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.workspace-nav-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .18rem;
+}
+.optics-subview-nav {
+  width: auto;
+  margin-left: auto;
+}
+.optics-subview-nav[hidden] { display: none; }
+.optics-subview-nav .segmented-btn { white-space: nowrap; }
+.hwp-coverage-panel > summary { cursor: pointer; font-weight: 650; }
+.hwp-coverage-panel .form-label { display: block; margin-top: .65rem; }
+.hwp-coverage-panel .field-help { white-space: pre-line; margin-block: .45rem; }
+.workspace-link {
+  color: var(--text-main);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: .35rem .52rem;
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.workspace-link:hover { background: var(--bg-sidebar); }
+.workspace-link.active {
+  color: var(--text-main);
+  background: var(--bg-sidebar);
+  border-color: var(--border-active);
+}
+.workspace-link:focus-visible, .workspace-exports summary:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+.workspace-exports { position: relative; }
+.workspace-exports summary { cursor: pointer; list-style: none; }
+.workspace-exports summary::-webkit-details-marker { display: none; }
+.workspace-export-options {
+  position: absolute;
+  right: 0;
+  top: calc(100% + .35rem);
+  width: max-content;
+  min-width: 8rem;
+  padding: .35rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+.workspace-export-options .btn { width: 100%; justify-content: flex-start; margin-bottom: .15rem; }
+.workspace-document { width: 100%; flex: 1 1 auto; min-height: 0; }
+.workspace-document iframe { display: block; width: 100%; min-height: 100%; border: 0; }
+.workspace-transfer {
+  margin: auto;
+  width: min(31rem, calc(100vw - 2rem));
+  max-height: 80vh;
+  padding: 1.15rem;
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+.workspace-transfer::backdrop { background: rgba(15, 23, 42, .5); }
+.workspace-transfer h2 { font-size: 1rem; margin: 0 0 .6rem; }
+.workspace-transfer p { font-size: .85rem; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+.workspace-transfer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; margin-top: 1rem; }
+.workspace-notice {
+  position: fixed;
+  z-index: 100;
+  inset: auto 1rem 1rem auto;
+  max-width: min(30rem, calc(100vw - 2rem));
+  padding: .65rem .85rem;
+  font-size: .78rem;
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--border-active);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  box-shadow: var(--shadow-md);
+}
+.workspace-notice:empty { display: none; }
+.workspace-notice[data-error="true"] { border-left-color: var(--danger); }
+#workspaceDatasetSource { overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .workspace-nav { gap: .3rem; padding-inline: .65rem; }
+  .optics-subview-nav { margin-left: 0; }
+  .brand-title span { display: none; }
+}
+
+#workspaceDatasetSource[hidden] { display: none; }

@@ -351,6 +351,8 @@ class XlsxReader {
         }
         const matrix = this.buildSpectralMatrix(combinedRows, `${xFile.name} + ${yFile.name}`);
         matrix.witecMeta = { ...xFile.meta, ...yFile.meta };
+        matrix.sourceFiles = [xFile.name, yFile.name];
+        matrix.mergeMethod = 'paired_axes';
         return matrix;
       }
     }
@@ -375,9 +377,11 @@ class XlsxReader {
 
     const mergedSpectra = [];
     const mergedLabels = [];
+    const interpolatedFiles = [];
     for (let mIdx = 0; mIdx < matrices.length; mIdx++) {
       const m = matrices[mIdx];
       const sameGrid = m.rowCount === nRows && m.shiftAxis.every((x, index) => Math.abs(x - baseShift[index]) < 1e-3);
+      if (!sameGrid) interpolatedFiles.push(m.fileName);
       for (let s = 0; s < m.spectra.length; s++) {
         if (sameGrid) {
           mergedSpectra.push(Float64Array.from(m.spectra[s]));
@@ -392,6 +396,9 @@ class XlsxReader {
 
     return {
       fileName: `${groupName} (${sorted.length} 文件)`,
+      sourceFiles: matrices.map(matrix => matrix.fileName),
+      mergeMethod: 'stacked_spectra',
+      interpolatedFiles,
       hasHeader: false,
       xAxisHeader: matrices[0]?.xAxisHeader || '',
       rowCount: nRows,

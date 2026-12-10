@@ -1,41 +1,80 @@
 /* Native PolarisView integration styles for Raman Multi-Peak Matrix mode */
 
-.workspace-mode-switcher {
-  margin-left: 0.75rem;
-}
-
 .raman-main-stage {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.45rem;
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
-  padding-right: 0.15rem;
+}
+
+#ramanSidebarPane > .panel-section {
+  min-width: 0;
+}
+
+#ramanSidebarTabNav .tab-btn {
+  min-width: 0;
+  white-space: normal;
+}
+
+#ramanSidebarPane .section-header {
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+}
+
+.raman-chart-toolbar > div {
+  min-width: 0;
+}
+
+.raman-chart-toolbar :is(select, .badge, .segmented-control) {
+  max-width: 100%;
+}
+
+.raman-chart-toolbar .badge {
+  white-space: normal;
+}
+
+.raman-spectrum-card + .raman-chart-toolbar {
+  margin-top: 0.2rem;
+}
+
+#ramanSidebarPane .select-input,
+#ramanSidebarPane .input-text {
+  min-width: 0;
+}
+
+#ramanSidebarPane input[type="checkbox"],
+.raman-main-stage input[type="checkbox"],
+.raman-main-stage input[type="range"] {
+  accent-color: var(--border-active);
+}
+
+#ramanDatasetStatus,
+#ramanRefStatus {
+  overflow-wrap: anywhere;
 }
 
 .raman-spectrum-card {
-  padding: 0.65rem 0.85rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  flex: 0 0 auto !important;
-  height: auto !important;
-  overflow: visible !important;
+  padding: 0.65rem;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+  height: auto;
 }
 
 .raman-spectrum-canvas {
   width: 100%;
-  height: 225px;
+  height: clamp(225px, 32vh, 370px);
 }
 
 .raman-quick-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  padding: 0.4rem 0.65rem;
-  background: var(--bg-app);
+  gap: 0.45rem 0.65rem;
+  padding: 0.35rem 0.65rem;
+  background: var(--bg-sidebar);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
 }
@@ -52,8 +91,9 @@
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  flex: 1;
-  min-width: 220px;
+  flex: 1 1 15rem;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .raman-quick-ctrl label {
@@ -65,7 +105,7 @@
 
 .raman-quick-ctrl input[type="range"] {
   flex: 1;
-  min-width: 80px;
+  min-width: 2.5rem;
 }
 
 .raman-mono {
@@ -77,20 +117,17 @@
 }
 
 .raman-preview-card {
-  padding: 0.65rem 0.85rem;
-  display: flex;
-  flex-direction: column;
+  padding: 0.65rem;
   gap: 0.55rem;
-  flex: 1 0 auto !important;
-  height: auto !important;
+  flex: 1 0 auto;
+  height: auto;
   min-height: 360px;
-  overflow: visible !important;
 }
 
 .raman-preview-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 0.65rem;
 }
 
 .raman-preview-grid.single-overlay {
@@ -100,19 +137,21 @@
 .raman-win-card {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-app);
+  background: var(--bg-surface);
   padding: 0.6rem 0.7rem;
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
   overflow: hidden;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .raman-win-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
@@ -122,6 +161,14 @@
   gap: 0.4rem;
   font-size: 0.78rem;
   font-weight: 700;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.raman-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
 }
 
 .raman-color-dot {
@@ -148,8 +195,8 @@
 }
 
 .raman-kpi-pill.highlight {
-  border-color: var(--primary-500, #3b82f6);
-  background: rgba(37, 99, 235, 0.06);
+  border-color: var(--border-active);
+  background: var(--bg-sidebar);
 }
 
 .raman-kpi-pill span:first-child {
@@ -164,8 +211,25 @@
 }
 
 .raman-chart-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
   width: 100%;
-  min-height: 255px;
+}
+
+.raman-preview-plot {
+  width: 100%;
+  height: 260px;
+}
+
+.single-overlay .raman-preview-plot {
+  height: 340px;
+}
+
+@container (min-width: 36rem) {
+  .raman-chart-dual {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .raman-sidebar-list {
@@ -185,8 +249,8 @@
 }
 
 .raman-peak-item.active {
-  border-color: var(--primary-600, #2563eb);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  border-color: var(--border-active);
+  background: var(--bg-card);
 }
 
 .raman-peak-head {
@@ -194,7 +258,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
+  flex-wrap: wrap;
   margin-bottom: 0.35rem;
+}
+
+.raman-peak-identity {
+  display: flex;
+  align-items: center;
+  flex: 1 1 8rem;
+  gap: 0.35rem;
+  min-width: 0;
 }
 
 .raman-peak-name {
@@ -203,38 +276,22 @@
   color: var(--text-main);
   font-size: 0.76rem;
   font-weight: 700;
-  width: 108px;
+  width: 100%;
+  min-width: 0;
   padding: 1px 3px;
   border-radius: 3px;
 }
 
 .raman-peak-name:focus {
-  outline: 1px solid var(--primary-600);
-  background: var(--bg-app);
+  outline: 1px solid var(--border-active);
+  background: var(--bg-input);
 }
 
 .raman-peak-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.35rem;
   margin-bottom: 0.3rem;
-}
-
-.raman-peak-grid label {
-  display: block;
-  font-size: 0.65rem;
-  color: var(--text-muted);
-  margin-bottom: 1px;
-}
-
-.raman-peak-grid input {
-  width: 100%;
-  padding: 0.22rem 0.35rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  background: var(--bg-app);
-  color: var(--text-main);
-  font-size: 0.72rem;
 }
 
 .raman-peak-foot {
@@ -243,6 +300,12 @@
   justify-content: space-between;
   gap: 0.35rem;
   font-size: 0.68rem;
+  flex-wrap: wrap;
+}
+
+.raman-peak-foot .select-input {
+  width: auto;
+  max-width: 100%;
 }
 
 .raman-fit-table-wrap {
@@ -325,31 +388,8 @@
   color: #fff;
 }
 
-.raman-collapsible {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 0.4rem 0.55rem;
-  background: var(--bg-surface);
-}
-
-.raman-collapsible-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.74rem;
-  font-weight: 700;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.raman-collapsible-summary::-webkit-details-marker {
-  display: none;
-}
-
 .raman-win-card.active-card {
-  border-color: var(--primary-600, #2563eb);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+  border-color: var(--border-active);
 }
 
 .raman-toast {
@@ -376,4 +416,23 @@
 
 .raman-toast[data-error="true"] {
   background: #991b1b;
+}
+
+@media (max-width: 1100px) {
+  #appBody[data-workspace-mode="raman"] #appSidebar .sidebar-content {
+    flex: 0 1 auto;
+    max-height: min(52dvh, 33rem);
+  }
+
+  #appBody[data-workspace-mode="raman"] .main-stage {
+    flex: 0 0 auto;
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+  }
+
+  .raman-main-stage {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }

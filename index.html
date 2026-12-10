@@ -7,6 +7,9 @@
   <meta name="description" content="透明、可复现的光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/raman-integrated.css">
+  <link rel="stylesheet" href="css/hwp-sim.css">
+  <link rel="stylesheet" href="css/waveplate-poincare.css">
+  <link rel="stylesheet" href="css/optics-lab.css">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 </head>
 <body data-theme="light">
@@ -50,30 +53,50 @@
     <header class="app-header">
       <div class="brand-section">
         <div class="logo-icon"><svg class="brand-icon"><use href="#i-polar"/></svg></div>
-        <div>
-          <h1 class="brand-title">1/2波片旋转测量偏振分析工作台</h1>
-          <div class="brand-subtitle">Half-Wave Plate Polarization · Transparent & Reproducible Analysis</div>
-        </div>
-        <div class="segmented-control workspace-mode-switcher" role="group" aria-label="工作台模式">
-          <button id="btnWorkspaceSingle" class="segmented-btn active" aria-pressed="true" type="button">单通道偏振</button>
-          <button id="btnWorkspaceRaman" class="segmented-btn" aria-pressed="false" type="button">光谱矩阵 (Raman/PL)</button>
-        </div>
+        <h1 class="brand-title">PolarisView <span>光学偏振工作台</span></h1>
       </div>
       <div class="header-actions">
+        <button id="workspaceGuide" class="btn btn-secondary btn-sm" type="button" hidden>相关知识</button>
+        <details id="workspaceExports" class="workspace-exports">
+          <summary class="btn btn-secondary btn-sm"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg>导出</summary>
+          <div class="workspace-export-options">
+            <div data-workspace-panel="single">
         <button id="btnGenerateReport" class="btn btn-primary btn-sm" title="生成带质量状态与处理记录的实验报告" disabled><svg class="ui-icon"><use href="#i-report"/></svg>实验报告</button>
         <button id="btnExportPng" class="btn btn-primary btn-sm" title="导出 300DPI 超清论文插图" disabled><svg class="ui-icon"><use href="#i-image"/></svg>导出 4K 图</button>
         <button id="btnExportSvg" class="btn btn-secondary btn-sm" title="导出矢量图 SVG" disabled><svg class="ui-icon"><use href="#i-vector"/></svg>SVG</button>
         <button id="btnExportCsv" class="btn btn-secondary btn-sm" title="导出原始数据、处理结果、统计与溯源记录" disabled><svg class="ui-icon"><use href="#i-table"/></svg>CSV</button>
         <button id="btnExportXlsx" class="btn btn-secondary btn-sm" title="导出无内嵌绘图的 OriginPro 数据工作簿" disabled><svg class="ui-icon"><use href="#i-sheet"/></svg>Excel</button>
+            </div>
+            <div data-workspace-panel="raman" style="display:none">
+            <button id="ramanBtnExportMontage" class="btn btn-secondary btn-xs" type="button" disabled title="将所有启用峰位的极化图/线图合成为一张高清多联拼图 PNG">导出拼图 PNG</button>
+            <button id="ramanBtnExportExcel" class="btn btn-primary btn-xs" type="button" disabled title="导出包含拟合汇总、极坐标均值/拟合曲线、全角度数据与采集参数的 Excel 工作簿">导出 Excel (.xlsx)</button>
+            <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
+            </div>
+          </div>
+        </details>
         <button id="themeToggle" class="btn btn-secondary btn-sm" title="切换暗室荧光实验/明亮主题"><svg class="ui-icon"><use href="#i-moon"/></svg>暗色模式</button>
       </div>
     </header>
+    <nav class="workspace-nav" aria-label="PolarisView 工作区">
+      <div class="workspace-nav-group" role="group" aria-label="主要工作区">
+        <button id="btnWorkspaceTools" class="workspace-link" data-workspace="tools" data-guide="decision_tree" type="button" aria-pressed="false">设计与快算</button>
+        <button id="btnWorkspaceOptics" class="workspace-link" data-workspace="optics" type="button" aria-pressed="false">偏振光学</button>
+        <button id="btnWorkspaceSingle" class="workspace-link active" data-workspace="single" data-guide="linear_pol" type="button" aria-pressed="true">单通道偏振</button>
+        <button id="btnWorkspaceRaman" class="workspace-link" data-workspace="raman" data-guide="raman" type="button" aria-pressed="false">Raman / PL</button>
+        <button id="btnWorkspaceManual" class="workspace-link" data-workspace="knowledge" type="button" aria-pressed="false">知识库</button>
+      </div>
+      <div id="opticsSubviewNav" class="segmented-control optics-subview-nav" role="group" aria-label="偏振光学视图" hidden>
+        <button id="btnWorkspaceHwpSim" class="segmented-btn" data-optics-view="hwpsim" data-guide="optical_path" aria-controls="hwpSimStage" type="button" aria-pressed="false">采集推演</button>
+        <button id="btnWorkspacePoincare" class="segmented-btn" data-optics-view="poincare" data-guide="optical_path" aria-controls="poincareStage" type="button" aria-pressed="false">波片状态</button>
+        <button id="btnWorkspaceOpticsLab" class="segmented-btn" data-optics-view="opticslab" data-guide="polarization_calibration" aria-controls="opticsLabStage" type="button" aria-pressed="false">光学实验台</button>
+      </div>
+    </nav>
 
     <!-- 主工作区 -->
-    <main class="app-body">
+    <main id="appBody" class="app-body">
       <!-- 左侧控制面板 (流线化 3 大步骤) -->
-      <aside class="sidebar">
-        <nav id="singleSidebarTabNav" class="sidebar-tab-nav" role="tablist" aria-label="分析步骤">
+      <aside id="appSidebar" class="sidebar">
+        <nav id="singleSidebarTabNav" data-workspace-panel="single" data-display="flex" class="sidebar-tab-nav" role="tablist" aria-label="分析步骤">
           <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabDataBaseline" data-tab="tabDataBaseline">1. 数据与预处理</button>
           <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFitVisual" data-tab="tabFitVisual">2. 图形与理论拟合</button>
           <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tabStatsDetails" data-tab="tabStatsDetails">3. 指标、溯源与报表</button>
@@ -406,6 +429,15 @@
           <!-- Step 2: 图形控制与马吕斯理论拟合 -->
           <div id="tabFitVisual" class="tab-pane" role="tabpanel" style="display: none;">
             <div class="panel-section">
+              <div class="section-header"><span class="section-title">偏振拟合模型</span></div>
+              <label class="form-label" for="singleFitModel">谐波项</label>
+              <select id="singleFitModel" class="select-input" aria-describedby="singleFitModelHelp">
+                <option value="harmonic_2_4" selected>二阶 + 四阶谐波（默认）</option>
+                <option value="harmonic_2">二阶谐波（线偏振快速拟合）</option>
+              </select>
+              <p id="singleFitModelHelp" class="field-help">按数据中的角度及当前倍率拟合。与预处理、分组和导出共用同一分析流程。</p>
+            </div>
+            <div class="panel-section">
               <div class="section-header">
                 <span class="section-title"><svg class="section-icon"><use href="#i-image"/></svg>学术期刊视觉风格</span>
               </div>
@@ -701,7 +733,7 @@
           </div>
 
           <!-- 光谱矩阵 (Raman / PL) 侧边栏 -->
-          <div id="ramanSidebarPane" style="display:none;flex-direction:column;gap:0.6rem;">
+          <div id="ramanSidebarPane" data-workspace-panel="raman" data-display="flex" style="display:none;flex-direction:column;gap:0.6rem;">
             <div class="panel-section">
               <div class="section-header">
                 <span class="section-title"><svg class="section-icon"><use href="#i-import"/></svg>光谱矩阵数据源 (Raman/PL)</span>
@@ -727,7 +759,6 @@
               <div style="display:flex;gap:0.4rem;margin-top:0.45rem;">
                 <button id="ramanBtnPaste" class="btn btn-secondary btn-sm" type="button" style="flex:1;">粘贴矩阵</button>
                 <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled>导出 Excel</button>
-                <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
                 <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
@@ -865,7 +896,7 @@
       <!-- 右侧图表主舞台 -->
       <section class="main-stage">
         <!-- 顶部实时核心 KPI 指标横幅 (单行水平排布) -->
-        <div class="kpi-ribbon">
+        <div id="sharedKpiRibbon" class="kpi-ribbon">
           <div class="kpi-item">
             <svg class="kpi-icon"><use href="#i-polar"/></svg>
             <div class="kpi-info">
@@ -918,7 +949,8 @@
         </div>
 
         <!-- 顶部视图分段胶囊控制器 -->
-        <div id="singleMainToolbar" class="toolbar">
+        <div id="singleMainToolbar" data-workspace-panel="single" data-display="flex" class="toolbar">
+          <span id="workspaceDatasetSource" class="badge badge-secondary" hidden></span>
           <div class="segmented-control" role="group" aria-label="图表视图">
             <button class="segmented-btn active" aria-pressed="true" data-view="polar"><svg class="segmented-icon"><use href="#i-polar"/></svg>1. 极坐标主图</button>
             <button class="segmented-btn" aria-pressed="false" data-view="cartesian"><svg class="segmented-icon"><use href="#i-fit"/></svg>2. 直角展开</button>
@@ -934,7 +966,7 @@
         </div>
 
         <!-- 图表视口 -->
-        <div id="chartViewport" class="chart-viewport">
+        <div id="chartViewport" data-workspace-panel="single" class="chart-viewport">
           <div id="emptyWorkspaceState" class="empty-workspace-state" role="status" aria-live="polite">
             <svg class="empty-state-icon"><use href="#i-import"/></svg>
             <strong>导入实验数据后开始分析</strong>
@@ -1215,7 +1247,7 @@
         </div>
 
         <!-- Raman 多峰矩阵主舞台 (与单通道共享顶部 KPI 横幅) -->
-        <div id="ramanMainStage" class="raman-main-stage" style="display:none;">
+        <div id="ramanMainStage" data-workspace-panel="raman" data-display="flex" class="raman-main-stage" style="display:none;">
           <div class="chart-card raman-spectrum-card">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.45rem;">
               <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
@@ -1309,8 +1341,6 @@
                   <input type="checkbox" id="ramanChkShowThetaMax" checked>
                   <span>标示 θmax 方向线</span>
                 </label>
-                <button id="ramanBtnExportMontage" class="btn btn-secondary btn-xs" type="button" disabled title="将所有启用峰位的极化图/线图合成为一张高清多联拼图 PNG">导出拼图 PNG</button>
-                <button id="ramanBtnExportExcel" class="btn btn-primary btn-xs" type="button" disabled title="导出包含拟合汇总、极坐标均值/拟合曲线、全角度数据与采集参数的 Excel 工作簿">导出 Excel (.xlsx)</button>
               </div>
             </div>
 
@@ -1352,9 +1382,1187 @@
             </div>
           </div>
         </div>
+
+        <!-- 模块 1：HWP 实验推演与光路模拟 -->
+        <div id="hwpSimStage" data-workspace-panel="hwpsim" data-display="block" class="module-stage-pane optics-layout-root hwp-sim-root">
+  <!-- Toast Notification (replaces alert) -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-16 opacity-0 transition-all duration-300 pointer-events-none">
+    <div id="toastInner" class="px-4 py-2.5 rounded-xl text-sm font-medium text-white bg-slate-900 flex items-center gap-2 border border-slate-700">
+      <span id="toastText">已复制</span>
+    </div>
+  </div>
+
+  <div class="optics-workbench">
+    <aside class="optics-workbench-controls" aria-label="HWP 采集与数据参数">
+      <!-- Left: Acquisition Parameters -->
+      <div class="card p-5 hwp-acquisition flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-mono">01</span>
+              仪器采集参数设置
+            </h2>
+            <button id="btnResetParams" type="button" class="text-xs text-blue-600 hover:text-blue-700 font-medium px-2 py-1 rounded-lg hover:bg-blue-50 transition">
+              恢复 WITec 默认
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3.5">
+            <!-- Number of Analyzer -->
+            <div>
+              <label for="inputN" class="block text-xs font-medium text-slate-600 mb-1">
+                采集点数 <span class="math-var">N</span>
+              </label>
+              <input id="inputN" type="number" min="3" max="721" step="1" value="73"
+                class="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+              <p class="text-[11px] text-slate-400 mt-1">含首尾点 (WITec 默认 73)</p>
+            </div>
+
+            <!-- Optical Element -->
+            <div>
+              <label for="selectElement" class="block text-xs font-medium text-slate-600 mb-1">
+                旋转光学元件
+              </label>
+              <select id="selectElement"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+                <option value="2" selected>半波片 HWP (2倍角)</option>
+                <option value="1">线偏振片 Polarizer (1倍角)</option>
+              </select>
+              <p id="elementHint" class="text-[11px] text-blue-600 mt-1">快轴转 α → 偏振转 2α</p>
+            </div>
+
+            <!-- Start Angle -->
+            <div>
+              <label for="inputAlphaStart" class="block text-xs font-medium text-slate-600 mb-1">
+                机械起始角 <span class="math-var">α</span><sub>start</sub> (°)
+              </label>
+              <input id="inputAlphaStart" type="number" min="-360" max="360" step="1" value="0"
+                class="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+            </div>
+
+            <!-- End Angle -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label for="inputAlphaEnd" class="block text-xs font-medium text-slate-600">
+                  机械终止角 <span class="math-var">α</span><sub>end</sub> (°)
+                </label>
+                <label class="inline-flex items-center gap-1 text-[11px] text-blue-600 font-medium cursor-pointer select-none" title="仪器自动转至 360° 终止，取消勾选可自由修改终止角">
+                  <input id="chkLock360" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5">
+                  <span>锁定360°</span>
+                </label>
+              </div>
+              <input id="inputAlphaEnd" type="number" min="1" max="720" step="1" value="360" disabled
+                class="w-full px-3 py-2 text-sm font-mono bg-slate-100 text-slate-500 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 transition disabled:cursor-not-allowed">
+            </div>
+
+            <!-- Mechanical Step Angle (Linked) -->
+            <div>
+              <label for="inputDeltaAlpha" class="block text-xs font-medium text-slate-600 mb-1">
+                机械测试步进 Δ<span class="math-var">α</span> (°)
+              </label>
+              <input id="inputDeltaAlpha" type="number" min="0.5" max="180" step="0.5" value="5"
+                class="w-full px-3 py-2 text-sm font-mono bg-blue-50/50 border border-blue-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+              <p class="text-[11px] text-slate-400 mt-1">与点数 <span class="math-var">N</span> 双向联动</p>
+            </div>
+
+            <!-- Optical Step Angle (Linked) -->
+            <div>
+              <label for="inputDeltaTheta" class="block text-xs font-medium text-slate-600 mb-1">
+                光学测试步进 Δ<span class="math-var">θ</span> (°)
+              </label>
+              <input id="inputDeltaTheta" type="number" min="0.5" max="360" step="0.5" value="10"
+                class="w-full px-3 py-2 text-sm font-mono bg-blue-50/50 border border-blue-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+              <p id="deltaThetaInputHint" class="text-[11px] text-blue-600/80 mt-1">半波片 Δθ = 2·Δα</p>
+            </div>
+
+            <!-- Integration Time -->
+            <div>
+              <label for="inputIntTime" class="block text-xs font-medium text-slate-600 mb-1">
+                单点积分时间 (s)
+              </label>
+              <input id="inputIntTime" type="number" min="0.01" max="3600" step="0.5" value="5.0"
+                class="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+            </div>
+
+            <!-- Accumulations -->
+            <div>
+              <label for="inputAccum" class="block text-xs font-medium text-slate-600 mb-1">
+                累加次数 (Accum.)
+              </label>
+              <input id="inputAccum" type="number" min="1" max="100" step="1" value="1"
+                class="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Config Presets (All 0°->360° valid for auto-360° termination) -->
+        <div class="hwp-scan-presets mt-4 pt-3.5 border-t border-slate-100">
+          <span class="text-xs text-slate-400">360°终止快捷配置:</span>
+          <button type="button" data-preset="witec73" class="preset-param-btn text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition">
+            73点 (机械5° · 光学10°)
+          </button>
+          <button type="button" data-preset="fine145" class="preset-param-btn text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition">
+            145点 (机械2.5° · 光学5°细扫)
+          </button>
+          <button type="button" data-preset="fast37" class="preset-param-btn text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition">
+            37点 (机械10° · 光学20°)
+          </button>
+          <button type="button" data-preset="quick19" class="preset-param-btn text-xs px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition">
+            19点 (机械20° · 光学40°)
+          </button>
+        </div>
+      </div>
+
+    <!-- SECTION 4: Simulation Controls & Real Data Pasting/Fitting -->
+    <section class="card hwp-intensity-panel overflow-hidden">
+      <!-- Tabs Header -->
+      <div class="border-b border-slate-200 bg-slate-50/70 px-5 pt-3 flex items-center gap-2">
+        <button id="tabBtnSim" type="button"
+          class="px-4 py-2.5 text-sm font-semibold rounded-t-xl border-t border-l border-r border-slate-200 bg-white text-blue-700 -mb-px transition">
+          物理模拟与误差演练
+        </button>
+        <button id="tabBtnReal" type="button"
+          class="px-4 py-2.5 text-sm font-medium rounded-t-xl border border-transparent text-slate-500 hover:text-slate-800 -mb-px transition">
+          粘贴实测数据计算与拟合
+        </button>
+      </div>
+
+      <div id="panelSim" class="p-3">
+          <!-- Sliders -->
+          <div class="lg:col-span-7 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <span class="text-xs font-semibold text-slate-700 uppercase tracking-wider">调节物理与实验误差参数</span>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-sim-preset="ideal" class="sim-preset-btn text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 transition">
+                  理想无漂移
+                </button>
+                <button type="button" data-sim-preset="bleach" class="sim-preset-btn text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-orange-50 hover:text-orange-700 text-slate-600 transition">
+                  光漂白衰减 (18%)
+                </button>
+                <button type="button" data-sim-preset="walkoff" class="sim-preset-btn text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-orange-50 hover:text-orange-700 text-slate-600 transition">
+                  半波片偏心 (15%)
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- Principal Axis theta0 -->
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="font-medium text-slate-700">偏振主轴角度 <span class="math-var">θ</span><sub>0</sub></span>
+                  <span id="valSimTheta0" class="font-mono font-semibold text-blue-700">35°</span>
+                </div>
+                <input id="simTheta0" type="range" min="0" max="180" step="1" value="35" class="w-full">
+              </div>
+
+              <!-- DOLP -->
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="font-medium text-slate-700">线偏振度 DOLP <span class="math-var">ρ</span></span>
+                  <span id="valSimDolp" class="font-mono font-semibold text-blue-700">75%</span>
+                </div>
+                <input id="simDolp" type="range" min="0" max="100" step="1" value="75" class="w-full">
+              </div>
+
+              <!-- Photobleaching / Time Decay -->
+              <div class="p-3.5 rounded-xl bg-orange-50/40 border border-orange-200/70">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="font-medium text-slate-700">时间衰减 / 光漂白率</span>
+                  <span id="valSimDecay" class="font-mono font-semibold text-orange-700">0%</span>
+                </div>
+                <input id="simDecay" type="range" min="0" max="40" step="1" value="0" class="w-full orange-slider">
+                <p class="text-[11px] text-slate-500 mt-1.5">模拟 6 分钟测试内的焦面漂移或光漂白（第 2 组整体变小）</p>
+              </div>
+
+              <!-- Beam Walk-off Asymmetry -->
+              <div class="p-3.5 rounded-xl bg-orange-50/40 border border-orange-200/70">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="font-medium text-slate-700">光路偏心不对称度 (Walk-off)</span>
+                  <span id="valSimWalkoff" class="font-mono font-semibold text-orange-700">0%</span>
+                </div>
+                <input id="simWalkoff" type="range" min="0" max="30" step="1" value="0" class="w-full orange-slider">
+                <p class="text-[11px] text-slate-500 mt-1.5">模拟波片微倾导致机械 360° 周期内第 1/2 组花瓣不重合</p>
+              </div>
+            </div>
+          </div>
+
+      </div>
+      <div id="panelReal" class="p-3 hidden">
+          <!-- Left: Input Textarea -->
+          <div class="lg:col-span-5 flex flex-col">
+            <div class="flex items-center justify-between mb-2">
+              <label for="realDataInput" class="text-xs font-semibold text-slate-700">
+                粘贴实测光强序列 (支持换行 / 逗号 / 空格 / 制表符分隔)
+              </label>
+              <span id="parsedCountBadge" class="text-xs font-mono text-slate-500">0 个数值</span>
+            </div>
+            <textarea id="realDataInput" rows="7"
+              placeholder="从 Excel / Origin / WITec 直接复制一列峰强或积分面积粘贴至此（例如 73 个数值）..."
+              class="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition resize-y"></textarea>
+
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <button id="btnParseFit" type="button"
+                class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+                解析并最小二乘拟合
+              </button>
+              <button id="btnLoadSample" type="button"
+                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">
+                填入 73 点示例实测数据
+              </button>
+              <button id="btnClearReal" type="button"
+                class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium transition">
+                清空
+              </button>
+            </div>
+            <p id="realParseMsg" class="text-xs text-slate-500 mt-2 min-h-[1rem]"></p>
+          </div>
+
+      </div>
+    </section>
+      <details class="card p-4 hwp-coverage-panel">
+        <summary>采样覆盖与等效角</summary>
+        <label class="form-label" for="hwpEquivalentPeriod">光学角等效周期</label>
+        <select id="hwpEquivalentPeriod" class="select-input">
+          <option value="180" selected>180°（线偏振轴）</option>
+          <option value="360">360°（有向角）</option>
+        </select>
+        <p id="hwpCoverageSummary" role="status" class="field-help"></p>
+        <button id="btnCopyHwpCoverage" class="btn btn-secondary btn-sm" type="button">复制位点摘要</button>
+      </details>
+      <!-- Plot Angle Transform Control Module -->
+      <details class="card p-4 hwp-angle-jump-panel">
+        <summary>采集序号与角度定位</summary>
+      <!-- Test Angle Display & Input Zone (Linked) -->
+      <div class="hwp-angle-jump-controls">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1">
+              <label for="inputJumpN" class="text-[11px] text-slate-500">序号 <span class="math-var">n</span></label>
+              <input id="inputJumpN" type="number" min="0" max="72" step="1" value="0"
+                class="w-14 text-xs font-mono font-semibold text-slate-900 bg-transparent focus:outline-none text-right">
+            </div>
+
+            <div class="flex items-center gap-1.5 bg-blue-50/60 border border-blue-200 rounded-lg px-2.5 py-1">
+              <label for="inputJumpAlpha" class="text-[11px] text-blue-700">机械测试角 <span class="math-var">α</span> (°)</label>
+              <input id="inputJumpAlpha" type="number" step="0.5" value="0"
+                class="w-16 text-xs font-mono font-semibold text-blue-800 bg-transparent focus:outline-none text-right">
+            </div>
+
+            <div class="flex items-center gap-1.5 bg-orange-50/60 border border-orange-200 rounded-lg px-2.5 py-1">
+              <label for="inputJumpTheta" class="text-[11px] text-orange-700">光学测试角 <span class="math-var">θ</span> (°)</label>
+              <input id="inputJumpTheta" type="number" step="1" value="0"
+                class="w-16 text-xs font-mono font-semibold text-orange-800 bg-transparent focus:outline-none text-right">
+            </div>
+
+            <div class="flex items-center gap-1.5 bg-emerald-50/60 border border-emerald-200 rounded-lg px-2.5 py-1 text-[11px] text-emerald-700 font-mono">
+              <span>光强 I =</span>
+              <strong id="jumpIntensity">0.000</strong>
+            </div>
+          </div>
+
+          <button id="btnToggleAngleSeq" type="button"
+            class="text-xs font-medium text-blue-600 hover:text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-50 border border-blue-200/70 transition">
+            展开全部测试角度序列 (<span id="angleSeqCount">73</span>点)
+          </button>
+        </div>
+
+        <!-- Collapsible Test Angle Sequence Chips -->
+        <div id="angleSeqWrap" class="hidden mt-3 pt-3 border-t border-slate-100">
+          <div class="flex items-center justify-between text-[11px] text-slate-500 mb-2">
+            <span>点击任意测试角度标签可快速定位光路与图表光标（蓝：第1组 0°~360° · 橙：第2组 360°~720°）</span>
+            <span id="angleSeqSummary" class="font-mono text-slate-600"></span>
+          </div>
+          <div id="angleSeqList" class="max-h-36 overflow-y-auto flex flex-wrap gap-1.5 pr-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+      </details>
+      <details class="card p-4 sm:p-5 hwp-transform-panel">
+        <summary>绘图角度与坐标映射</summary>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+          <div>
+            <p class="text-xs text-slate-500 mt-0.5">
+              测试不同角度映射系数、零点偏移、旋转方向及周期分组如何转换到极坐标图与分布图中
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnResetPlotTransform" type="button"
+              class="text-xs text-slate-600 hover:text-blue-700 font-medium px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 transition">
+              恢复标准光学角 (2α)
+            </button>
+            <button id="btnCopyPlotData" type="button"
+              class="text-xs text-white font-medium px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 transition">
+              复制转换后绘图数据 (TSV)
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <!-- Angle Mapping Mode -->
+          <div>
+            <label for="selectPlotAngleMode" class="block text-[11px] font-medium text-slate-600 mb-1">
+              极坐标角度映射规则
+            </label>
+            <select id="selectPlotAngleMode"
+              class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+              <option value="optical" selected>光学偏振角 (跟随元件 2α/1α)</option>
+              <option value="mechanical">机械旋转角 (1×α · 演示四瓣误区)</option>
+              <option value="custom">自定义倍角系数 k·α</option>
+            </select>
+          </div>
+
+          <!-- Custom Factor k -->
+          <div>
+            <label for="inputPlotFactor" class="block text-[11px] font-medium text-slate-600 mb-1">
+              转换倍角系数 <span class="math-var">k</span>
+            </label>
+            <input id="inputPlotFactor" type="number" min="-10" max="10" step="0.5" value="2" disabled
+              class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-100 text-slate-500 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 transition disabled:cursor-not-allowed">
+          </div>
+
+          <!-- Zero Offset -->
+          <div>
+            <label for="inputPlotOffset" class="block text-[11px] font-medium text-slate-600 mb-1">
+              角度零点偏移 <span class="math-var">θ</span><sub>offset</sub> (°)
+            </label>
+            <input id="inputPlotOffset" type="number" min="-360" max="360" step="5" value="0"
+              class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+          </div>
+
+          <!-- Rotation Direction -->
+          <div>
+            <label for="selectPlotDir" class="block text-[11px] font-medium text-slate-600 mb-1">
+              极坐标旋转方向
+            </label>
+            <select id="selectPlotDir"
+              class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+              <option value="1" selected>逆时针 CCW (+θ)</option>
+              <option value="-1">顺时针 CW (-θ)</option>
+            </select>
+          </div>
+
+          <!-- Group / Period Highlight + Series X-Axis -->
+          <div>
+            <label for="selectGroupView" class="block text-[11px] font-medium text-slate-600 mb-1">
+              周期分组 / 图B横轴
+            </label>
+            <div class="flex gap-1.5">
+              <select id="selectGroupView"
+                class="w-1/2 px-2 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+                <option value="three" selected>三组对照 (0~36/36~72/18~54)</option>
+                <option value="standard">360°双组</option>
+                <option value="mid360">仅高亮18~54</option>
+                <option value="quad180">180°四段线</option>
+              </select>
+              <select id="selectSeriesX"
+                class="w-1/2 px-2 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+                <option value="n" selected>X: 序号n</option>
+                <option value="alpha">X: 机械角α</option>
+                <option value="plotTheta">X: 绘图角θ</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Transform Formula & Current Point Mapping Trace -->
+        <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 font-mono">
+            <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold" id="plotFormulaBadge">
+              θ_plot(n) = +(2.0 × α(n) + 0°)
+            </span>
+            <span class="text-slate-600" id="plotTransformTrace">
+              当前点 #0: α = 0.0° → θ_plot = 0.0° (极坐标 0.0°)
+            </span>
+          </div>
+          <span id="plotTransformHint" class="text-[11px] text-slate-500">
+            提示：切换“机械旋转角 (1×α)”可直观看到未乘2倍角时极坐标变成4瓣的现象
+          </span>
+        </div>
+      </details>
+    </aside>
+    <section class="optics-workbench-results" aria-label="HWP 光路与分析结果">
+  <!-- Compact Module Bar -->
+  <div class="card hwp-stage-bar">
+    <div class="p-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="font-semibold text-slate-800">HWP 采集推演与 2 倍角光路</span>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+          <span class="w-2 h-2 rounded-full bg-blue-600"></span>第 1 组 (0°~360°)
+        </span>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 font-medium">
+          <span class="w-2 h-2 rounded-full bg-orange-600"></span>第 2 组 (360°~720°)
+        </span>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-600"></span>第 3 组 (180°~540°)
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnHwpSendToSingle" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer">发送到「单通道偏振」分析 →</button>
+      </div>
+    </div>
+  </div>
+
+      <!-- Right: Real-time Calculation Outputs -->
+      <section class="card hwp-step-results" aria-label="步进与周期实时推演结果">
+          <div class="hwp-step-grid grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <!-- Steps -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-xs text-slate-500 mb-1">等分步数 (<span class="math-var">N</span> - 1)</div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="outSteps" class="text-2xl font-bold font-mono text-slate-900">72</span>
+                <span class="text-xs text-slate-500">步</span>
+              </div>
+              <div id="outStepsSub" class="text-[11px] text-slate-400 mt-1 font-mono">序号 n = 0 ~ 72</div>
+            </div>
+
+            <!-- Mechanical Step -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-xs text-slate-500 mb-1">电机机械步进角 Δ<span class="math-var">α</span></div>
+              <div class="flex items-baseline gap-1">
+                <span id="outDeltaAlpha" class="text-2xl font-bold font-mono text-slate-900">5.00°</span>
+              </div>
+              <div id="outDeltaAlphaSub" class="text-[11px] text-slate-400 mt-1 font-mono">360° ÷ 72</div>
+            </div>
+
+            <!-- Optical Step (Highlighted) -->
+            <div class="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200">
+              <div class="text-xs text-blue-700 font-medium mb-1">光学偏振步进角 Δ<span class="math-var">θ</span></div>
+              <div class="flex items-baseline gap-1">
+                <span id="outDeltaTheta" class="text-2xl font-bold font-mono text-blue-700">10.00°</span>
+              </div>
+              <div id="outDeltaThetaSub" class="text-[11px] text-blue-600/80 mt-1 font-mono">2 × 5.00° (乘以10的由来)</div>
+            </div>
+
+            <!-- Total Optical Span -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-xs text-slate-500 mb-1">光学总扫角 Δ<span class="math-var">θ</span><sub>total</sub></div>
+              <div class="flex items-baseline gap-1">
+                <span id="outTotalTheta" class="text-2xl font-bold font-mono text-slate-900">720°</span>
+              </div>
+              <div id="outTotalAlphaSub" class="text-[11px] text-slate-400 mt-1 font-mono">机械扫角 360°</div>
+            </div>
+
+            <!-- Full Cycles -->
+            <div class="p-3.5 rounded-xl bg-orange-50/70 border border-orange-200">
+              <div class="text-xs text-orange-700 font-medium mb-1">完整偏振周期数 (360°)</div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="outCycles" class="text-2xl font-bold font-mono text-orange-700">2.00</span>
+                <span class="text-xs text-orange-700">组</span>
+              </div>
+              <div id="outCyclesSub" class="text-[11px] text-orange-600/80 mt-1">出现 4 个极大值峰</div>
+            </div>
+
+            <!-- Total Acquisition Time -->
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div class="text-xs text-slate-500 mb-1">预计纯采集总耗时</div>
+              <div class="flex items-baseline gap-1">
+                <span id="outTime" class="text-xl sm:text-2xl font-bold font-mono text-slate-900">6分05秒</span>
+              </div>
+              <div id="outTimeSub" class="text-[11px] text-slate-400 mt-1 font-mono">73 × 5.0s × 1 = 365s</div>
+            </div>
+          </div>
+      </section>
+    <!-- SECTION 2: Interactive Optical Path & 2x Angle SVG Schematic -->
+    <section class="card p-5 hwp-optical-path">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <span class="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-mono">02</span>
+            采集光路
+          </h2>
+        </div>
+
+        <!-- Live Telemetry Pills -->
+        <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <span id="badgeGroup" class="px-2.5 py-1 rounded-full font-sans font-semibold bg-blue-100 text-blue-700 border border-blue-200">
+            第 1 组 (0°~360°)
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+            n = <strong id="pillN">0</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+            α = <strong id="pillAlpha">0.0°</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+            θ = <strong id="pillTheta">0.0°</strong>
+          </span>
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+            I = <strong id="pillIntensity">0.00</strong>
+          </span>
+        </div>
+      </div>
+
+      <!-- Pure Vector SVG Optical Path -->
+      <div class="w-full overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2">
+        <svg id="opticalSvg" viewBox="0 54 1000 184" class="w-full min-w-[680px] h-auto select-none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrowBlue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563EB"/>
+            </marker>
+            <marker id="arrowOrange" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#EA580C"/>
+            </marker>
+            <marker id="arrowSlate" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#64748B"/>
+            </marker>
+            <marker id="arrowGreen" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#059669"/>
+            </marker>
+            <linearGradient id="beamGrad1" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#2563EB" stop-opacity="0.35"/>
+            </linearGradient>
+            <linearGradient id="beamGrad2" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#10B981" stop-opacity="0.35"/>
+              <stop offset="100%" stop-color="#059669" stop-opacity="0.15"/>
+            </linearGradient>
+          </defs>
+
+          <!-- Optical Axis Centerline -->
+          <line x1="35" y1="138" x2="950" y2="138" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6 5"/>
+
+          <!-- Light Beam Segments -->
+          <rect x="135" y="130" width="135" height="16" fill="url(#beamGrad1)" rx="2"/>
+          <rect x="355" y="130" width="125" height="16" fill="url(#beamGrad1)" rx="2"/>
+          <rect x="565" y="130" width="125" height="16" fill="url(#beamGrad1)" rx="2"/>
+          <rect id="svgTransmittedBeam" x="765" y="130" width="105" height="16" fill="#059669" fill-opacity="0.35" rx="2"/>
+
+          <!-- Propagation Arrows -->
+          <line x1="175" y1="138" x2="215" y2="138" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+          <line x1="395" y1="138" x2="435" y2="138" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+          <line x1="605" y1="138" x2="645" y2="138" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+          <line x1="795" y1="138" x2="835" y2="138" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+          <!-- ==================== STAGE 1: Sample Emission ==================== -->
+          <g transform="translate(88, 138)">
+            <!-- Front-view Polarization Cross-section -->
+            <circle cx="0" cy="0" r="46" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+            <!-- 0° reference dashed line (horizontal) -->
+            <line x1="-40" y1="0" x2="40" y2="0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>
+            <line x1="0" y1="-40" x2="0" y2="40" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>
+            <text x="34" y="-4" font-size="9" fill="#94A3B8" font-family="JetBrains Mono">0°</text>
+            <!-- Angle arc for phi0 -->
+            <path id="svgPhi0Arc" d="" fill="none" stroke="#64748B" stroke-width="1.2"/>
+            <!-- Sample polarization double-headed vector -->
+            <g id="svgSampleVec" transform="rotate(-35)">
+              <line x1="-34" y1="0" x2="34" y2="0" stroke="#0F172A" stroke-width="2.5" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+            </g>
+            <!-- Labels -->
+            <text x="0" y="-64" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">1. 样品发射光</text>
+            <text id="svgLabelPhi0" x="0" y="68" text-anchor="middle" font-size="11" font-family="JetBrains Mono" fill="#475569">偏振主轴 φ₀ = 35°</text>
+            <text x="0" y="84" text-anchor="middle" font-size="10" fill="#94A3B8">532nm 激发信号</text>
+          </g>
+
+          <!-- ==================== STAGE 2: Rotating HWP ==================== -->
+          <g transform="translate(310, 138)">
+            <!-- Outer motorized mount ring -->
+            <circle cx="0" cy="0" r="52" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2" stroke-dasharray="4 3"/>
+            <!-- Inner Waveplate Optic -->
+            <circle cx="0" cy="0" r="42" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+            <!-- Reference 0° line -->
+            <line x1="-38" y1="0" x2="38" y2="0" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="3 3"/>
+            <text x="32" y="-4" font-size="9" fill="#94A3B8" font-family="JetBrains Mono">0°</text>
+            <!-- Mechanical angle alpha arc -->
+            <path id="svgAlphaArc" d="" fill="none" stroke="#2563EB" stroke-width="1.8"/>
+            <!-- Rotating Fast Axis -->
+            <g id="svgHwpAxis" transform="rotate(0)">
+              <line x1="-37" y1="0" x2="37" y2="0" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round"/>
+              <!-- Small tick marks indicating fast axis -->
+              <circle cx="37" cy="0" r="3.5" fill="#2563EB"/>
+              <circle cx="-37" cy="0" r="3.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+              <text x="16" y="-7" font-size="9" font-weight="600" fill="#2563EB">快轴</text>
+            </g>
+            <!-- Labels -->
+            <text id="svgStage2Title" x="0" y="-64" text-anchor="middle" font-size="12" font-weight="600" fill="#1D4ED8">2. 旋转半波片 (HWP)</text>
+            <text id="svgLabelAlpha" x="0" y="68" text-anchor="middle" font-size="11" font-family="JetBrains Mono" font-weight="600" fill="#2563EB">机械角 α = 0.0°</text>
+            <text id="svgStage2Sub" x="0" y="84" text-anchor="middle" font-size="10" fill="#64748B">电机步进 Δα = 5.0°</text>
+          </g>
+
+          <!-- ==================== STAGE 3: Rotated Polarization State ==================== -->
+          <g transform="translate(520, 138)">
+            <circle cx="0" cy="0" r="46" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+            <line x1="-40" y1="0" x2="40" y2="0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>
+            <line x1="0" y1="-40" x2="0" y2="40" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3 3"/>
+            <text x="34" y="-4" font-size="9" fill="#94A3B8" font-family="JetBrains Mono">0°</text>
+            <!-- Ghost of initial polarization -->
+            <g id="svgGhostVec" transform="rotate(-35)" opacity="0.22">
+              <line x1="-32" y1="0" x2="32" y2="0" stroke="#64748B" stroke-width="1.5" stroke-dasharray="3 2"/>
+            </g>
+            <!-- Outgoing polarization vector (rotates at 2α - φ0) -->
+            <g id="svgOutVec" transform="rotate(35)">
+              <line id="svgOutVecLine" x1="-34" y1="0" x2="34" y2="0" stroke="#EA580C" stroke-width="2.8" marker-start="url(#arrowOrange)" marker-end="url(#arrowOrange)"/>
+            </g>
+            <!-- Labels -->
+            <text id="svgStage3Title" x="0" y="-64" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">3. 出射偏振态 (2倍角)</text>
+            <text id="svgLabelOutPol" x="0" y="68" text-anchor="middle" font-size="11" font-family="JetBrains Mono" font-weight="600" fill="#EA580C">光学角 θ = 2α = 0.0°</text>
+            <text id="svgStage3Sub" x="0" y="84" text-anchor="middle" font-size="10" fill="#64748B">机械转 1° → 偏振转 2°</text>
+          </g>
+
+          <!-- ==================== STAGE 4: Fixed Analyzer ==================== -->
+          <g id="svgStage4Group" transform="translate(725, 138)">
+            <!-- Square fixed polarizer mount -->
+            <rect x="-40" y="-46" width="80" height="92" rx="10" fill="#FFFFFF" stroke="#0F172A" stroke-width="2"/>
+            <!-- Horizontal polarization grating lines (0° transmission axis) -->
+            <line x1="-30" y1="-26" x2="30" y2="-26" stroke="#94A3B8" stroke-width="1.2"/>
+            <line x1="-30" y1="-13" x2="30" y2="-13" stroke="#94A3B8" stroke-width="1.2"/>
+            <line x1="-30" y1="0" x2="30" y2="0" stroke="#059669" stroke-width="2.5" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+            <line x1="-30" y1="13" x2="30" y2="13" stroke="#94A3B8" stroke-width="1.2"/>
+            <line x1="-30" y1="26" x2="30" y2="26" stroke="#94A3B8" stroke-width="1.2"/>
+            <!-- Labels -->
+            <text x="0" y="-64" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">4. 固定检偏器 (0°)</text>
+            <text x="0" y="68" text-anchor="middle" font-size="11" font-weight="500" fill="#059669">透光轴恒定沿 0°</text>
+            <text x="0" y="84" text-anchor="middle" font-size="10" fill="#64748B">消除光栅偏振响应差异</text>
+          </g>
+
+          <!-- ==================== STAGE 5: Grating & CCD Detector ==================== -->
+          <g transform="translate(910, 138)">
+            <!-- Detector Box -->
+            <rect x="-44" y="-50" width="88" height="100" rx="10" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>
+            <text x="0" y="-32" text-anchor="middle" font-size="10" font-weight="600" fill="#E2E8F0">150 g/mm</text>
+            <text x="0" y="-19" text-anchor="middle" font-size="9" fill="#94A3B8">光谱仪 &amp; CCD</text>
+
+            <!-- Intensity Meter Bar Container -->
+            <rect x="-26" y="-6" width="52" height="36" rx="5" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+            <!-- Dynamic Intensity Fill Bar -->
+            <rect id="svgCcdBar" x="-22" y="2" width="38" height="20" rx="3" fill="#10B981"/>
+            <!-- Numeric Intensity Readout -->
+            <text id="svgCcdText" x="0" y="42" text-anchor="middle" font-size="11" font-family="JetBrains Mono" font-weight="600" fill="#34D399">I = 0.78</text>
+
+            <!-- Labels -->
+            <text x="0" y="-64" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">5. 光栅与探测器</text>
+            <text x="0" y="68" text-anchor="middle" font-size="11" fill="#475569">马吕斯定律透射</text>
+            <text x="0" y="84" text-anchor="middle" font-size="10" font-family="JetBrains Mono" fill="#64748B">∝ cos²(θ - φ₀)</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Playback & Index Slider Bar -->
+      <div class="hwp-playback mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-4 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnPlayPause" type="button"
+            class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition min-w-[92px]">
+            <svg id="iconPlay" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="iconPause" class="w-3.5 h-3.5 hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="playPauseText">自动演示</span>
+          </button>
+          <button id="btnStepPrev" type="button" title="上一步"
+            class="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button id="btnStepNext" type="button" title="下一步"
+            class="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+
+        <div class="hwp-playhead flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs">
+            <label for="sliderIndex" class="font-medium text-slate-700">光谱序号 <span class="math-var">n</span></label>
+            <span id="sliderRangeLabel" class="font-mono text-slate-500">0 / 72 (0.0° → 720.0°)</span>
+          </div>
+          <input id="sliderIndex" type="range" min="0" max="72" step="1" value="0" class="w-full">
+        </div>
+      </div>
+
+    </section>
+
+      <!-- Charts Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Chart A: Polar Plot -->
+      <div class="card p-5 lg:col-span-5 flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-mono">A</span>
+              极坐标偏振图 (Polar Plot)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">蓝：第 1 组 (0°~360°) · 橙：第 2 组 (360°~720°) · 绿虚线：第 3 组 (180°~540°)</p>
+          </div>
+          <span id="polarModeTag" class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+            模拟数据
+          </span>
+        </div>
+        <div class="relative w-full aspect-square max-h-[380px] mx-auto">
+          <canvas id="polarCanvas" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+
+      <!-- Chart B: Index vs Intensity -->
+      <div class="card p-5 lg:col-span-7 flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-md bg-slate-100 text-slate-600 flex items-center justify-center text-xs font-mono">B</span>
+              采集序号 - 光强分布图 (Index vs Intensity)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">虚线标出 180°/360°/540° 周期分界点，直观展示为何 73 个点出现 4 个峰并拆成三组 (0~36 / 36~72 / 18~54) 处理</p>
+          </div>
+          <span class="text-[11px] font-mono text-slate-500">点击图表可定位序号</span>
+        </div>
+        <div class="relative w-full flex-1 min-h-[290px] sm:min-h-[340px]">
+          <canvas id="seriesCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+        </div>
+      </div>
+      </div>
+      <details class="card p-3 hwp-step-explanation">
+        <summary>角度换算与分组说明</summary>
+        <span id="formulaBadge" class="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
+              θ(n) = 2 · (α₀ + n · Δα)
+            </span>
+        <p class="text-xs text-slate-500 mt-0.5">
+            拖动光谱序号滑块或点击播放，观察半波片快轴机械旋转 <span class="math-var font-semibold">α</span> 时，出射偏振方向如何同步旋转 <span class="math-var font-semibold">2α</span> 并通过固定检偏器进入光栅。
+          </p>
+        <div id="calcSummaryNote" class="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 leading-relaxed">
+          <!-- Populated dynamically -->
+        </div>
+      </details>
+          <!-- Right: Mathematical Formula & Live Simulation Summary -->
+          <div class="card flex flex-col justify-between p-4" data-hwp-result="sim">
+            <div>
+              <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2.5">马吕斯定律理论模型</h3>
+              <div class="p-3 rounded-lg bg-white border border-slate-200 font-mono text-xs text-slate-800 space-y-1.5">
+                <div>I(θ) = I<sub>min</sub> + (I<sub>max</sub> - I<sub>min</sub>) · cos²(θ - θ<sub>0</sub>)</div>
+                <div class="text-slate-500">线性化拟合：I(θ) = A + B·cos(2θ) + C·sin(2θ)</div>
+                <div class="text-blue-700 font-semibold">DOLP ρ = (I<sub>max</sub> - I<sub>min</sub>) / (I<sub>max</sub> + I<sub>min</sub>) = √(B²+C²) / A</div>
+              </div>
+
+              <div class="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div class="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <div class="text-slate-400">第 1 组 (0°~360°) DOLP</div>
+                  <div id="simOutDolp1" class="text-base font-bold font-mono text-blue-700 mt-0.5">75.0%</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <div class="text-slate-400">第 2 组 (360°~720°) DOLP</div>
+                  <div id="simOutDolp2" class="text-base font-bold font-mono text-orange-600 mt-0.5">75.0%</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-white border border-emerald-200">
+                  <div class="text-emerald-700">第 3 组 (180°~540°) DOLP</div>
+                  <div id="simOutDolp3" class="text-base font-bold font-mono text-emerald-700 mt-0.5">75.0%</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <div class="text-slate-400">第 2 组 / 第 1 组 强度比</div>
+                  <div id="simOutRatio" class="text-base font-bold font-mono text-slate-900 mt-0.5">100.0%</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-white border border-slate-200">
+                  <div class="text-slate-400">第 1 组拟合主轴 θ₀</div>
+                  <div id="simOutAxis1" class="text-base font-bold font-mono text-slate-900 mt-0.5">35.0°</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-white border border-emerald-200">
+                  <div class="text-emerald-700">第 3 组拟合主轴 θ₀</div>
+                  <div id="simOutAxis3" class="text-base font-bold font-mono text-emerald-700 mt-0.5">35.0°</div>
+                </div>
+              </div>
+            </div>
+
+            <p class="text-[11px] text-slate-500 mt-3 leading-relaxed">
+              提示：当“光漂白率”或“偏心度”不为 0 时，观察上方极坐标图中蓝点与橙圈的分离程度，即可直观理解将 73 个点拆成两组质控的实验意义。
+            </p>
+          </div>
+          <!-- Right: Fitting Results Table -->
+          <div class="card p-4 flex flex-col justify-between" data-hwp-result="real">
+            <div>
+              <div class="flex items-center justify-between mb-2.5">
+                <h3 class="text-xs font-semibold text-slate-700 uppercase tracking-wider">分组线性化最小二乘拟合结果</h3>
+                <button id="btnCopyReport" type="button"
+                  class="text-xs text-blue-600 hover:text-blue-700 font-medium px-2.5 py-1 rounded-lg hover:bg-blue-50 transition">
+                  复制拟合报告
+                </button>
+              </div>
+
+              <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                      <th class="py-2.5 px-3 font-semibold">数据分组</th>
+                      <th class="py-2.5 px-3 font-semibold font-mono">I_max</th>
+                      <th class="py-2.5 px-3 font-semibold font-mono">I_min</th>
+                      <th class="py-2.5 px-3 font-semibold">DOLP (%)</th>
+                      <th class="py-2.5 px-3 font-semibold">主轴 θ₀ (°)</th>
+                      <th class="py-2.5 px-3 font-semibold font-mono">R²</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fitTableBody" class="divide-y divide-slate-100 font-mono bg-white">
+                    <tr>
+                      <td colspan="6" class="py-6 text-center text-slate-400 font-sans">
+                        请在左侧粘贴光强数据或点击“填入 73 点示例实测数据”进行计算
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Diagnostic Banner -->
+            <div id="realDiagBox" class="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed hidden">
+            </div>
+          </div>
+  <!-- Footer -->
+  <footer class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 text-center text-xs text-slate-400">
+    半波片线偏振光谱交互分析工具 · 所有计算均在浏览器本地实时完成，支持离线使用
+  </footer>
+    </section>
+  </div>
+        </div>
+
+        <!-- 模块 2：波片旋转偏振态演化与庞加莱球 -->
+        <div id="poincareStage" data-workspace-panel="poincare" data-display="block" class="module-stage-pane optics-layout-root poincare-root">
+<svg class="grain" aria-hidden="true"><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#grain)"/></svg>
+
+<div class="optics-workbench">
+  <aside class="optics-workbench-controls" aria-label="波片与采样参数">
+  <!-- ============ 控制台 ============ -->
+  <section class="panel deck">
+    <h2 class="optics-control-heading">波片与采样参数</h2>
+      <p class="poincare-control-help">设置波片延迟、入射偏振和快轴转角，观察出射偏振态的变化。</p>
+    <div class="deck-grid">
+      <div class="field poincare-wide-control">
+        <span class="label">波片类型</span>
+        <div class="seg" id="plateSeg">
+          <input type="radio" name="plate" id="p-qwp" value="qwp" checked>
+          <label for="p-qwp">λ/4 · 90°</label>
+          <input type="radio" name="plate" id="p-hwp" value="hwp">
+          <label for="p-hwp">λ/2 · 180°</label>
+          <input type="radio" name="plate" id="p-custom" value="custom">
+          <label for="p-custom">自定义</label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label" for="deltaSlider">相位延迟 δ <span class="val" id="deltaVal">90°</span></label>
+        <input type="range" id="deltaSlider" min="0" max="360" step="1" value="90">
+      </div>
+
+      <div class="field">
+        <label class="label" for="alphaSlider">入射偏振角 α <span class="val" id="alphaVal">0°</span></label>
+        <input type="range" id="alphaSlider" min="-90" max="90" step="1" value="0">
+      </div>
+
+      <div class="field poincare-wide-control">
+        <label class="label" for="thetaSlider">当前快轴角 θ <span class="val" id="thetaVal">0°</span></label>
+        <input type="range" id="thetaSlider" min="0" max="360" step="0.5" value="0">
+      </div>
+
+      <div class="field">
+        <label class="label" for="nInput">采样点数 N <span class="val" id="nVal">37 点</span></label>
+        <input type="number" class="num" id="nInput" min="3" max="721" step="1" value="37">
+      </div>
+
+      <div class="field">
+        <label class="label" for="stepInput">采样间隔 Δθ <span class="val" id="stepVal">10°</span></label>
+        <input type="number" class="num" id="stepInput" min="0.5" max="180" step="0.1" value="10">
+      </div>
+
+      <div class="field poincare-wide-control">
+        <span class="label">快捷采样（N − 1 = 360° / Δθ，含 0° 与 360° 端点）</span>
+        <div class="chips" id="stepChips">
+          <button class="chip" data-step="10">Δθ=10° · 37 点</button>
+          <button class="chip" data-step="5">Δθ=5° · 73 点</button>
+          <button class="chip" data-step="2">Δθ=2° · 181 点</button>
+          <button class="chip" data-step="1">Δθ=1° · 361 点</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <button class="btn play" id="playBtn"><span class="dot"></span><span id="playLabel">暂停</span></button>
+        <label class="label" for="speedSlider">转速 <span class="val" id="speedVal">45°/s</span></label>
+        <input type="range" id="speedSlider" min="5" max="240" step="1" value="45" style="max-width:180px">
+      </div>
+    </div>
+  </section>
+
+  </aside>
+  <section class="optics-workbench-results" aria-label="偏振态演化视图">
+    <div class="panel poincare-view-toolbar">
+      <h1>波片偏振态</h1>
+      <div class="segmented-control" role="group" aria-label="图形视图">
+        <button class="segmented-btn active" type="button" data-poincare-view="path" aria-controls="poincarePathView" aria-pressed="true">光路</button>
+        <button class="segmented-btn" type="button" data-poincare-view="wheel" aria-controls="poincareWheelView" aria-pressed="false">演化轮盘</button>
+        <button class="segmented-btn" type="button" data-poincare-view="sphere" aria-controls="poincareSphereView" aria-pressed="false">庞加莱球</button>
+      </div>
+      <button id="btnPoincareSyncHwp" class="btn btn-secondary btn-sm" type="button">发送采样设置至 HWP 推演</button>
+    </div>
+
+    <section class="panel poincare-chart" id="poincarePathView" data-poincare-panel="path">
+      <div class="panel-head">
+        <div>
+          <h2>光路示意 · 主视图</h2>
+          <div class="hint">横向 = 偏振 x 方向，纵向 = y 方向；光沿 +z 传播（朝向观察者）。绿色虚线 = 波片快轴，琥珀色虚线 = 慢轴。</div>
+        </div>
+          </div>
+      <div class="canvas-wrap">
+        <canvas id="mainCanvas" width="860" height="470"></canvas>
+      </div>
+    </section>
+
+    <section class="panel poincare-chart" id="poincareWheelView" data-poincare-panel="wheel" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>演化轮盘 · 360° 采样</h2>
+          <div class="hint">外圈角度 = 波片快轴方位角 θ；每一采样点处绘制该 θ 下的出射偏振态。</div>
+        </div>
+          </div>
+      <div class="canvas-wrap">
+        <canvas id="wheelCanvas" width="600" height="600"></canvas>
+      </div>
+      <div class="legend" id="wheelLegend"></div>
+    </section>
+
+    <section class="panel poincare-chart" id="poincareSphereView" data-poincare-panel="sphere" hidden>
+      <div class="panel-head">
+        <div>
+          <h2>庞加莱球 · 状态轨迹</h2>
+          <div class="hint">拖动旋转视角。北极 = 右旋圆偏振，南极 = 左旋圆偏振，赤道 = 线偏振。</div>
+        </div>
+          </div>
+      <div class="canvas-wrap">
+        <canvas id="poincareCanvas" class="grabbable" width="600" height="600" tabindex="0" aria-label="庞加莱球轨迹，拖动或使用方向键旋转视角"></canvas>
+      </div>
+    </section>
+
+    <section class="panel readout">
+      <div class="panel-head">
+        <h2>实时状态</h2>
+          </div>
+      <div class="ro-body" id="readout">
+        <div class="ro-row"><span class="ro-k">出射偏振类型</span><span class="state-pill" id="roType">—</span></div>
+        <div class="ro-row"><span class="ro-k">方位角 ψ（长轴）</span><span class="ro-v" id="roPsi">—</span></div>
+        <div class="ro-row"><span class="ro-k">椭率角 χ</span><span class="ro-v" id="roChi">—</span></div>
+        <div class="ro-row"><span class="ro-k">椭率 e = b / a</span><span class="ro-v" id="roE">—</span></div>
+        <div class="ro-row"><span class="ro-k">旋转方向（屏幕）</span><span class="ro-v" id="roDir">—</span></div>
+        <div class="ro-row"><span class="ro-k">旋向 S₃ 符号</span><span class="ro-v" id="roS3">—</span></div>
+        <div class="stokes" id="roStokes">Stokes: —</div>
+      </div>
+    </section>
+
+    <details class="panel notes">
+      <summary>物理模型与采样约定</summary>
+      <h3>物理要点</h3>
+      <p>波片快轴角 θ、相位延迟 δ 的琼斯矩阵（在 x–y 基下）：</p>
+      <span class="formula">M(θ,δ) = R(−θ)·diag(1, e^{iδ})·R(θ)</span>
+      <p>出射态 <code>E<sub>out</sub> = M·E<sub>in</sub></code>。对 <b>λ/2 波片</b>（δ=180°）恒为线偏振，出射方位角 <code>ψ = 2θ − α</code>：快轴转 180°，出射线偏振转过 360°。</p>
+      <p>对 <b>λ/4 波片</b>（δ=90°）：快轴与入射平行/垂直（θ=α, α+90°）→ 线偏振；快轴与入射成 45°（θ=α±45°）→ 圆偏振；其余角度 → 椭圆偏振。</p>
+      <h3>对称性</h3>
+      <p>波片矩阵对 θ 以 <b>180° 为周期</b>，故 360° 旋转内偏振态完整重复 <b>两遍</b>；θ 与 θ+90° 交换快慢轴，圆偏振旋向反转。</p>
+      <h3>采样约定</h3>
+      <p>采样满足 <code>N − 1 = 360° / Δθ</code>，含 0° 与 360° 两个端点。例如 <code>Δθ=10° → 37 点</code>，<code>Δθ=5° → 73 点</code>。两个输入框实时联动。</p>
+      <p>旋向约定：S₃ &gt; 0 记为右旋圆偏振（RCP），电场矢量旋转方向以屏幕箭头为准。</p>
+    </details>
+  </section>
+</div>
+        </div>
+
+        <!-- 模块 3：光的偏振交互光学实验室 -->
+        <div id="opticsLabStage" data-workspace-panel="opticslab" data-display="block" class="module-stage-pane optics-layout-root optics-lab-root">
+  <div class="optics-workbench">
+    <aside class="optics-workbench-controls" aria-label="光学实验目录与参数">
+      <h2 class="optics-control-heading">实验目录</h2>
+      <nav class="chapter-nav" aria-label="实验目录"><div class="chapter-links" id="chapter-links">
+    <a href="#polarizer"><b>01</b> 偏振片</a>
+    <a href="#rotation"><b>02</b> 旋光</a>
+    <a href="#states"><b>03</b> 偏振态</a>
+    <a href="#interface"><b>04</b> 反射与折射</a>
+    <a href="#waveplates"><b>05</b> 波片 λ/4 与 λ/2</a>
+    <a href="#fresnel"><b>06</b> 菲涅耳系数</a>
+    <a href="#analyzer"><b>07</b> 偏振度</a>
+    <a href="#top">光学演示概览</a>
+</div></nav>
+      <div class="global-controls">
+      <button id="motion" class="utility" type="button" aria-pressed="true"><span id="motion-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停动画</span></button>
+      <button id="reset" class="utility" type="button"><span aria-hidden="true">↺</span>重置参数</button>
+    </div>
+      <section class="lab-chapter-controls" data-chapter-controls="polarizer">
+        <h2 class="optics-control-heading">偏振片与线偏振 · 参数</h2>
+        <div class="fields">
+        <label class="field pick"><span>入射光</span><select id="polar-source"><option value="unpolarized">非偏振光</option><option value="linear">水平线偏振光</option></select></label>
+        <label class="field"><span>透光轴 <output id="polar-angle-value" for="polar-angle"></output></span><input id="polar-angle" type="range" min="0" max="180" value="90"></label>
+      </div>
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="rotation" hidden>
+        <h2 class="optics-control-heading">旋光与偏振方向 · 参数</h2>
+        <div class="fields">
+        <label class="field"><span>入射偏振方向 <output id="rotation-input-value" for="rotation-input"></output></span><input id="rotation-input" type="range" min="0" max="180" value="0"></label>
+        <label class="field"><span>旋光角 θ <output id="rotation-angle-value" for="rotation-angle"></output></span><input id="rotation-angle" type="range" min="-90" max="90" value="35"></label>
+      </div>
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="states" hidden>
+        <h2 class="optics-control-heading">电场如何画出偏振态 · 参数</h2>
+        <div class="presets" aria-label="偏振态预设">
+            <button type="button" data-state="linear">线偏振</button><button type="button" data-state="left">左旋椭圆</button>
+            <button type="button" data-state="right">右旋椭圆</button><button type="button" data-state="circle">圆偏振</button>
+          </div>
+          <label class="field"><span><span>振幅比 A<sub>y</sub>/A<sub>x</sub></span> <output id="state-ratio-value" for="state-ratio"></output></span><input id="state-ratio" type="range" min="0" max="2" step="0.01" value="0.55"></label>
+          <label class="field"><span>相位差 δ <output id="state-phase-value" for="state-phase"></output></span><input id="state-phase" type="range" min="-180" max="180" value="-65"></label>
+          <label class="field pick"><span>观察视角</span><select id="state-view"><option value="against">迎着来光看（面向光源）</option><option value="along">沿着光传播方向看（背向光源）</option></select></label>
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="interface" hidden>
+        <h2 class="optics-control-heading">介质界面的反射与折射 · 参数</h2>
+        <div class="fields indices">
+            <label class="field"><span>折射率 n₁ <output id="index-first-value" for="index-first"></output></span><input id="index-first" type="range" min="1" max="2.5" step="0.01" value="1"></label>
+            <label class="field"><span>折射率 n₂ <output id="index-second-value" for="index-second"></output></span><input id="index-second" type="range" min="1" max="2.5" step="0.01" value="1.5"></label>
+          </div>
+          <label class="field pick"><span>入射偏振</span><select id="interface-source"><option value="unpolarized">非偏振光</option><option value="s">s 偏振 · 垂直入射面</option><option value="p">p 偏振 · 平行入射面</option></select></label>
+          <label class="field"><span>入射角 i <output id="incidence-value" for="incidence"></output></span><input id="incidence" type="range" min="0" max="89.9" step="any" value="45"></label>
+          <div class="presets"><button id="brewster" type="button">布儒斯特角</button><button id="critical" type="button">临界角</button></div>
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="waveplates" hidden>
+        <h2 class="optics-control-heading">四分之一波片与半波片 · 参数</h2>
+        <div class="plate-controls">
+        <label class="field plate-entrance"><span>入射偏振方向 <output id="plate-input-value" for="plate-input"></output></span><input id="plate-input" type="range" min="0" max="180" value="0"></label>
+        <fieldset class="plate-slot">
+          <legend>第一片</legend>
+          <label class="field pick"><span>类型</span><select id="plate-first-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
+          <label class="field"><span>快轴 <output id="plate-first-value" for="plate-first"></output></span><input id="plate-first" type="range" min="0" max="180" value="45"></label>
+        </fieldset>
+        <fieldset class="plate-slot" id="plate-second-slot">
+          <legend><label class="toggle-label"><input id="plate-enabled" type="checkbox" checked> 插入第二片</label></legend>
+          <label class="field pick"><span>类型</span><select id="plate-second-type"><option value="quarter">λ/4 波片</option><option value="half">λ/2 半波片</option></select></label>
+          <label class="field"><span>快轴 <output id="plate-second-value" for="plate-second"></output></span><input id="plate-second" type="range" min="0" max="180" value="45"></label>
+        </fieldset>
+      </div>
+        <div class="presets">
+          <button type="button" id="plate-half-demo">演示 λ/2 旋转线偏振</button>
+          <a id="send-to-analyzer" href="#analyzer">将出射光送入检偏器 ↓</a>
+        </div>
+
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="fresnel" hidden>
+        <h2 class="optics-control-heading">反射与透射强度 · 参数</h2>
+        <label class="field single"><span>联动入射角 i <output id="fresnel-angle-value" for="fresnel-angle"></output></span><input id="fresnel-angle" type="range" min="0" max="89.9" step="any" value="45"></label>
+      </section>
+      <section class="lab-chapter-controls" data-chapter-controls="analyzer" hidden>
+        <h2 class="optics-control-heading">转动检偏器，测量偏振度 · 参数</h2>
+        <div class="fields">
+        <label class="field pick"><span>待测光</span><select id="analyzer-source"><option value="custom">水平部分线偏振光</option><option value="circular">圆偏振光</option><option value="unpolarized">非偏振光</option><option value="plate">实验 05 的波片出射光</option><option value="reflected">实验 04 的反射光</option><option value="transmitted">实验 04 的透射光</option></select></label>
+        <label class="field"><span>检偏轴 <output id="analyzer-angle-value" for="analyzer-angle"></output></span><input id="analyzer-angle" type="range" min="0" max="180" value="25"></label>
+      </div>
+      <label class="field single" id="analyzer-custom"><span>设定线偏振度 <output id="analyzer-degree-value" for="analyzer-degree"></output></span><input id="analyzer-degree" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+      <div class="analyzer-optics">
+        <label class="toggle-label"><input id="analyzer-plate" type="checkbox"> 检偏器前插入 λ/4 波片</label>
+        <label class="field" id="analyzer-fast-field" hidden><span>快轴 <output id="analyzer-fast-value" for="analyzer-fast"></output></span><input id="analyzer-fast" type="range" min="0" max="180" value="0"></label>
+      </div>
+      </section>
+    </aside>
+    <section class="optics-workbench-results experiment-grid" aria-label="光学实验视图">
+    <section class="experiment" id="polarizer" aria-labelledby="title-polarizer">
+      <header class="section-head"><span class="number">01</span><div><h2 id="title-polarizer">偏振片与线偏振</h2><p>理想偏振片只透过电场在透光轴上的分量。</p></div></header>
+      <figure class="panel">
+        <canvas id="polar-diagram" class="diagram small" role="img" aria-label="入射光经过偏振片成为线偏振光"></canvas>
+        <figcaption id="polar-caption"></figcaption>
+      </figure>
+      <div class="readout"><span id="polar-equation" class="equation"></span><strong id="polar-power"></strong></div>
+    </section>
+    <section class="experiment" id="rotation" hidden aria-labelledby="title-rotation">
+      <header class="section-head"><span class="number">02</span><div><h2 id="title-rotation">旋光与偏振方向</h2><p>线偏振光经过理想旋光介质后，振动方向转过 θ。</p></div></header>
+      <figure class="panel">
+        <canvas id="rotation-diagram" class="diagram small" role="img" aria-label="线偏振光通过旋光介质，出射偏振方向相对入射方向旋转"></canvas>
+        <figcaption>横截面上的双向箭头表示线偏振的振动方向。</figcaption>
+      </figure>
+      <div class="readout"><span class="equation">α<sub>out</sub> = α<sub>in</sub> + θ（模 180°）</span><strong id="rotation-result"></strong></div>
+    </section>
+    <section class="experiment wide" id="states" hidden aria-labelledby="title-states">
+      <header class="section-head"><span class="number">03</span><div><h2 id="title-states">电场如何画出偏振态</h2><p>两个正交分量的相对振幅与相位差共同决定轨迹。</p></div></header>
+        <div class="paired-plots">
+          <figure class="panel">
+            <canvas id="state-orbit" class="diagram square" role="img" aria-label="在固定传播位置观察电场端点的偏振轨迹"></canvas>
+            <figcaption id="state-view-caption">迎着来光看</figcaption>
+          </figure>
+          <figure class="panel">
+            <canvas id="state-components" class="diagram square" role="img" aria-label="横向电场的两个正交分量随时间振荡"></canvas>
+            <figcaption><i class="dot teal"></i>E<sub>x</sub> <i class="dot amber"></i>E<sub>y</sub></figcaption>
+          </figure>
+        </div>
+      <div class="lab-chapter-readouts">
+          <div class="readout compact"><strong id="state-result"></strong><span id="state-turn"></span></div>
+          <p class="note">本页以迎着来光看的方向命名旋向，画面逆时针为左旋。轨迹角度以物理 +x 轴为基准。采用 E<sub>y</sub> = A<sub>y</sub> cos(ωt + δ)。</p>
+        </div>
+    </section>
+    <section class="experiment wide" id="interface" hidden aria-labelledby="title-interface">
+      <header class="section-head"><span class="number">04</span><div><h2 id="title-interface">介质界面的反射与折射</h2><p>从介质 n₁ 入射到介质 n₂。所有角度均从界面法线量起。</p></div></header>
+        <figure class="panel">
+          <canvas id="interface-diagram" class="diagram landscape" role="img" aria-label="介质界面上的入射光、反射光、折射光与法线"></canvas>
+          <figcaption><i class="dot ink"></i>入射光 <i class="dot amber"></i>反射光 <i class="dot teal"></i>折射光 · 亮度随功率变化</figcaption>
+        </figure>
+      <div class="lab-chapter-readouts">
+          <div class="readout compact"><strong id="interface-result"></strong><span id="interface-extra"></span></div>
+          <p class="note">在布儒斯特角，p 偏振光的反射率降到零，非偏振入射光的反射光只保留 s 分量。</p>
+        </div>
+    </section>
+    <section class="experiment wide" id="waveplates" hidden aria-labelledby="title-waveplates">
+      <header class="section-head"><span class="number">05</span><div><h2 id="title-waveplates">四分之一波片与半波片</h2><p>λ/4 和 λ/2 波片分别让慢轴分量相对快轴滞后 90° 和 180°。各角度均相对水平轴。</p></div></header>
+      <figure class="panel">
+        <canvas id="plate-diagram" class="diagram plate" role="img" aria-label="入射光经过类型可选、快轴可转动的波片后，电场轨迹的变化"></canvas>
+        <figcaption class="plate-stages"><span>入射 <b>线偏振</b></span><span>经第一片 <b id="plate-mid"></b><small id="plate-mid-detail"></small></span><span>最终出射 <b id="plate-final"></b><small id="plate-final-detail"></small></span></figcaption>
+      </figure>
+      <div class="plate-actions">
+        <p class="note" id="plate-guide"></p>
+      </div>
+    </section>
+    <section class="experiment" id="fresnel" hidden aria-labelledby="title-fresnel">
+      <header class="section-head"><span class="number">06</span><div><h2 id="title-fresnel">反射与透射强度</h2><p>点击图表或拖动滑块调节入射角，实验 04 的光路会随之更新。</p></div></header>
+      <figure class="panel">
+        <canvas id="fresnel-diagram" class="diagram small" role="img" aria-label="s 和 p 偏振的反射率随入射角变化，并标出当前入射角"></canvas>
+        <figcaption><i class="dot teal"></i>s 偏振 <i class="dot amber"></i>p 偏振 <span id="fresnel-markers"></span></figcaption>
+      </figure>
+      <table class="metrics">
+        <caption>反射率与透射率 · 无吸收介质</caption>
+        <thead><tr><th scope="col">入射偏振</th><th scope="col">反射率 R</th><th scope="col">透射率 T</th></tr></thead>
+        <tbody><tr data-incidence="s"><th scope="row">s</th><td id="reflect-s"></td><td id="transmit-s"></td></tr>
+        <tr data-incidence="p"><th scope="row">p</th><td id="reflect-p"></td><td id="transmit-p"></td></tr>
+        <tr data-incidence="unpolarized"><th scope="row">非偏振光</th><td id="reflect-total"></td><td id="transmit-total"></td></tr></tbody>
+      </table>
+      <details>
+        <summary>菲涅耳公式与强度归一化</summary>
+        <p class="equation">R<sub>s</sub> = [(n₁ cos i − n₂ cos t)/(n₁ cos i + n₂ cos t)]²<br>R<sub>p</sub> = [(n₂ cos i − n₁ cos t)/(n₂ cos i + n₁ cos t)]²</p>
+        <p>对单独的 s 或 p 分量，T = 1 − R。非偏振光起始时两分量各占 I₀/2，因此总反射率为 (R<sub>s</sub> + R<sub>p</sub>)/2。</p>
+      </details>
+    </section>
+    <section class="experiment" id="analyzer" hidden aria-labelledby="title-analyzer">
+      <header class="section-head"><span class="number">07</span><div><h2 id="title-analyzer">转动检偏器，测量偏振度</h2><p>比较圆偏振光与非偏振光，观察在检偏器前插入 λ/4 波片会怎样。</p></div></header>
+      <figure class="panel">
+        <canvas id="analyzer-diagram" class="diagram small" role="img" aria-label="透过线性检偏器的强度随检偏轴角度变化"></canvas>
+        <figcaption><i class="dot teal"></i>检偏曲线 <i class="dot amber"></i>当前强度</figcaption>
+      </figure>
+      <div class="readout"><span class="equation">P<sub>线</sub> = (I<sub>max</sub> − I<sub>min</sub>)/(I<sub>max</sub> + I<sub>min</sub>)</span><strong id="analyzer-result"></strong></div>
+      <div id="analyzer-degrees" class="inline-metrics degree-metrics"></div>
+      <div id="analyzer-metrics" class="inline-metrics"></div>
+      <p class="note" id="analyzer-note"></p>
+    </section>
+      <section class="hero" id="top" hidden>
+    <div class="hero-copy">
+      <h1>光的偏振</h1>
+      <p class="intro">观察光波的横截面，电场端点可以沿直线往返，也可以描出圆或椭圆。调节偏振片、旋光角和波片快轴，观察这些轨迹怎样改变。</p>
+      <a class="start" href="#polarizer">开始实验 <span aria-hidden="true">↓</span></a>
+    </div>
+    <figure class="hero-figure">
+      <canvas id="hero" role="img" aria-label="沿 z 轴传播的偏振光，青色曲线描绘横向电场随传播位置的变化"></canvas>
+      <figcaption><i class="dot teal"></i>电场轨迹 <i class="dot amber"></i>瞬时电场</figcaption>
+    </figure>
+  </section>
+    </section>
+  </div>
+        </div>
+        <div id="experimentToolsStage" class="workspace-document" data-workspace-panel="tools" data-display="flex" style="display:none">
+          <iframe data-src="experiment-tools.html?embedded=1" title="交互式实验设计与快速分析工具"></iframe>
+        </div>
+        <div id="knowledgeStage" class="workspace-document" data-workspace-panel="knowledge" data-display="flex" style="display:none">
+          <iframe data-src="manual.html?embedded=1" title="低温量子光学知识库"></iframe>
+        </div>
       </section>
     </main>
   </div>
+
+  <div id="workspaceNotice" class="workspace-notice" role="status" aria-live="polite"></div>
+  <dialog id="workspaceTransferDialog" class="workspace-transfer" aria-labelledby="workspaceTransferTitle" aria-describedby="workspaceTransferSummary">
+    <form method="dialog">
+      <h2 id="workspaceTransferTitle"></h2>
+      <p id="workspaceTransferSummary"></p>
+      <div class="workspace-transfer-actions">
+        <button class="btn btn-secondary" value="cancel" autofocus>取消</button>
+        <button class="btn btn-primary" value="apply">应用到目标工作区</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Raman 轻量提示条 -->
   <div id="ramanToast" class="raman-toast" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -1383,6 +2591,8 @@
   <script src="js/core/data-quality.js"></script>
   <script src="js/core/xlsx-exporter.js"></script>
   <script src="js/core/state-store.js"></script>
+  <script src="js/core/polarization-physics.js"></script>
+  <script src="js/core/workspace-router.js"></script>
   <script src="js/algorithms/baseline-engine.js"></script>
   <script src="js/algorithms/filter-engine.js"></script>
   <script src="js/algorithms/malus-fitter.js"></script>
@@ -1393,6 +2603,9 @@
   <script src="js/raman/xlsx-reader.js"></script>
   <script src="js/raman/raman-engine.js"></script>
   <script src="js/raman/raman-app.js"></script>
+  <script src="js/hwp-sim/hwp-sim-app.js"></script>
+  <script src="js/waveplate-poincare/poincare-app.js"></script>
+  <script src="js/optics-lab/optics-lab-app.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

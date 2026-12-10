@@ -628,7 +628,9 @@ class ReportEngine {
   <p style="font-size:13px;line-height:1.75;color:#334155;background:#f8fafc;padding:14px;border-radius:6px;border:1px solid #e2e8f0;">
     <b>结论状态：</b>${esc(qualityAudit?.claimLevel || 'unknown')}。${esc(DataQuality.format(qualityAudit))}<br>
     <b>处理记录：</b>${esc(provenance?.processedAt || '-')}；基线=${esc(provenance?.baseline?.algorithm || '-')}；参数=${esc(JSON.stringify(provenance?.baseline?.options || {}))}；负值截断=${provenance?.baseline?.clampZero ? '开启' : '关闭'}；相位对齐=${esc(provenance?.phaseAlignment || '关闭')}。<br>
-    <b>复现标识：</b>${esc(provenance?.analysisId || '-')}；源文件=${esc(provenance?.source?.fileName || provenance?.source?.sourceType || '-')}；SHA-256=${esc(provenance?.source?.sha256 || '-')}；解析接受/拒绝=${provenance?.parserDiagnostics?.acceptedLines || 0}/${provenance?.parserDiagnostics?.rejectedLines || 0}。<br>
+    <b>复现标识：</b>${esc(provenance?.analysisId || '-')}；源文件=${esc(provenance?.source?.label || provenance?.source?.fileName || provenance?.source?.sourceType || '-')}；SHA-256=${esc(provenance?.source?.sha256 || '-')}；解析接受/拒绝=${provenance?.parserDiagnostics?.acceptedLines || 0}/${provenance?.parserDiagnostics?.rejectedLines || 0}。<br>
+    <b>数据类别：</b>${esc(({ simulation: '模拟数据', derived: '光谱峰提取', measured: '实测数据' })[provenance?.source?.dataKind] || provenance?.source?.sourceType || '-')}。<br>
+    <b>数据来源记录：</b>${esc(JSON.stringify(provenance?.source || {}))}。<br>
     <b>实验元数据：</b>${esc(JSON.stringify(provenance?.experiment || {}))}。<br>
     <b>参与分析的数据组：</b>${(qualityAudit?.analysisGroups || []).join('、') || '无'}；<b>已排除的数据组：</b>${(qualityAudit?.excludedGroups || []).join('、') || '无'}。均值、误差、平滑和拟合仅使用参与分析的数据组。<br>
     <b>解释限制：</b>DoLP、消光比和拟合参数均是此处理配置下的派生结果。自动相位对齐只用于展示；若启用负值截断，相关指标可能偏高。仅凭该强度扫描与经验谐波模型，不能将二/四阶谐波比作为独立的波片延迟标定；需结合已知输入偏振、检偏器零位、暗场/空白和独立校准测量。

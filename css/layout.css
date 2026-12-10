@@ -89,7 +89,7 @@ html, body {
 
 /* 左侧配置侧边栏 (3步流线化) */
 .sidebar {
-  width: 380px;
+  width: var(--workspace-sidebar-width);
   min-width: 340px;
   max-width: 440px;
   background: var(--bg-surface);

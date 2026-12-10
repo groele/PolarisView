@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>交互式实验设计与快速分析工具 | PolarisView</title>
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/design-tokens.css">
+  <link rel="stylesheet" href="css/manual.css">
+  <link rel="stylesheet" href="css/reference-workspace.css">
+</head>
+<body class="pv-experiment-tools">
+  <header class="pv-manual-topbar">
+    <div class="brand-title">PolarisView</div>
+    <nav class="pv-manual-nav" aria-label="工作台模式">
+      <a data-workspace-link href="index.html?mode=tools" class="active" aria-current="page">设计与快算</a>
+      <a data-workspace-link href="index.html?mode=optics">偏振光学</a>
+      <a data-workspace-link href="index.html?mode=single">单通道偏振</a>
+      <a data-workspace-link href="index.html?mode=raman">Raman / PL</a>
+      <a data-workspace-link href="index.html?mode=knowledge">知识库</a>
+    </nav>
+    <button class="reference-theme" id="themeBtn" type="button" data-manual-onclick="toggleTheme()">暗色模式</button>
+  </header>
+<main class="tool-workspace">
+<section class="tool-section" id="toolbox">
+<div class="tool-workspace-body">
+<aside class="tool-workspace-sidebar" aria-label="实验工具与输入参数">
+<header class="tool-workspace-header"><h1>交互式实验设计与快速分析工具</h1>
+<p>所有计算均在浏览器本地完成，不上传数据。正式论文分析仍应使用版本化脚本、完整协方差和系统校准。</p></header>
+<div class="tool-tabs" role="tablist" aria-label="实验工具" aria-orientation="vertical">
+  <div class="tool-tab-group" role="group" aria-label="实验规划">
+    <p aria-hidden="true">实验规划</p>
+    <button class="tool-tab active" id="tab-wizard" type="button" data-panel="wizard" role="tab" aria-selected="true" aria-controls="panel-wizard" tabindex="0">实验设计向导</button>
+    <button class="tool-tab" id="tab-naming" type="button" data-panel="naming" role="tab" aria-selected="false" aria-controls="panel-naming" tabindex="-1">命名规范</button>
+    <button class="tool-tab" id="tab-time-estimate" type="button" data-panel="time-estimate" role="tab" aria-selected="false" aria-controls="panel-time-estimate" tabindex="-1">采集时间估算</button>
+  </div>
+  <div class="tool-tab-group" role="group" aria-label="快速分析">
+    <p aria-hidden="true">快速分析</p>
+    <button class="tool-tab" id="tab-four" type="button" data-panel="four" role="tab" aria-selected="false" aria-controls="panel-four" tabindex="-1">圆偏振 PL / 四通道分析</button>
+    <button class="tool-tab" id="tab-gfit" type="button" data-panel="gfit" role="tab" aria-selected="false" aria-controls="panel-gfit" tabindex="-1">g 因子拟合</button>
+    <button class="tool-tab" id="tab-powerfit" type="button" data-panel="powerfit" role="tab" aria-selected="false" aria-controls="panel-powerfit" tabindex="-1">功率律拟合</button>
+    <button class="tool-tab" id="tab-convert" type="button" data-panel="convert" role="tab" aria-selected="false" aria-controls="panel-convert" tabindex="-1">光谱换算</button>
+  </div>
+</div>
+</aside>
+<section class="tool-workspace-content" aria-label="计算与分析结果" tabindex="0">
+
+<div class="tool-panel active show" id="panel-wizard" role="tabpanel" aria-labelledby="tab-wizard">
+<div class="tool-panel-heading"><h2>实验设计向导</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#decision_tree">实验设计决策树 →</a> <a data-workspace-link href="index.html?mode=knowledge#measurement-reference">测试数据内容参考 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-wizard" aria-labelledby="tab-wizard">
+<div class="tool-card"><h3>选择研究任务</h3><div class="field-grid">
+<label>主要测量<select id="wizType"><option value="circular">圆偏振 PL（四通道）</option><option value="linear">线偏振 PL/Raman</option><option value="gate">电压依赖 PL</option><option value="magnet">磁场依赖 PL</option><option value="ferro">铁电零偏读取</option><option value="raman">Raman 张量/声子</option><option value="mapping">空间 Mapping</option></select></label>
+<label>样品体系<select id="wizSample"><option>TMD 单层</option><option>范德华异质结</option><option>磁性二维材料/TMD</option><option>铁电/TMD</option><option>手性分子/TMD</option><option>低对称材料</option></select></label>
+<label>是否施加磁场<select id="wizB"><option value="no">否</option><option value="yes">是，正负场</option></select></label>
+<label>是否施加电压<select id="wizV"><option value="no">否</option><option value="gate">连续栅压</option><option value="write">脉冲写入/零偏读取</option></select></label>
+</div><button class="primary-btn" data-manual-onclick="buildWizard()">生成建议方案</button></div>
+</section>
+<div class="tool-results">
+<div class="tool-card"><h3>推荐 SOP 与输出</h3><div class="result-panel" id="wizardOut">选择条件后生成。</div><button class="soft-btn" data-manual-onclick="copyText(document.getElementById('wizardOut').innerText)">复制方案</button></div>
+</div>
+</div>
+</div>
+<div class="tool-panel" id="panel-four" role="tabpanel" aria-labelledby="tab-four" hidden>
+<div class="tool-panel-heading"><h2>圆偏振 PL / 四通道分析</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#circular_pol">四通道圆偏振 PL / Raman →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-four" aria-labelledby="tab-four" hidden>
+<div class="tool-card"><h3>原始积分面积、误差与通道效率</h3><div class="field-grid four-channel-fields">
+<label>I++<input id="ipp" type="number" value="1200"/></label><label>σ(I++)<input id="eipp" type="number" value="35"/></label><label>η++<input id="etapp" step="0.01" type="number" value="1"/></label>
+<label>I+-<input id="ipm" type="number" value="600"/></label><label>σ(I+-)<input id="eipm" type="number" value="25"/></label><label>η+-<input id="etapm" step="0.01" type="number" value="1"/></label>
+<label>I-+<input id="imp" type="number" value="500"/></label><label>σ(I-+)<input id="eimp" type="number" value="22"/></label><label>η-+<input id="etamp" step="0.01" type="number" value="1"/></label>
+<label>I--<input id="imm" type="number" value="1100"/></label><label>σ(I--)<input id="eimm" type="number" value="32"/></label><label>η--<input id="etamm" step="0.01" type="number" value="1"/></label>
+<label>基底背景 (Bg)<input id="fourBg" type="number" value="485"/></label>
+</div><button class="primary-btn" data-manual-onclick="calcFourAdvanced()">校正并计算</button></div>
+</section>
+<div class="tool-results">
+<div class="tool-card"><h3>结果</h3><div class="metric-grid" id="fourMetrics"></div><div class="result-panel" id="fourOut"></div><div class="notice">圆偏振 PL 的四个激发/探测组合通道用于重建圆偏振可观测量，因此统一归入本模块。误差使用浏览器端 Monte Carlo 传播；通道效率应来自波长分辨偏振校准。</div></div>
+</div>
+</div></div>
+<div class="tool-panel" id="panel-gfit" role="tabpanel" aria-labelledby="tab-gfit" hidden>
+<div class="tool-panel-heading"><h2>g 因子拟合</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#magneto_theory">磁光谱理论与 g 因子计算 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-gfit" aria-labelledby="tab-gfit" hidden>
+<div class="tool-card"><h3>粘贴 B 与 ΔE</h3><p>每行格式：<code>B(T), ΔE(meV)</code></p><textarea class="data-input" id="gData">-9,-4.45
+-6,-2.98
+-3,-1.48
+0,0.03
+3,1.52
+6,2.96
+9,4.47</textarea><button class="primary-btn" data-manual-onclick="fitG()">线性拟合</button> <button class="soft-btn" data-manual-onclick="triggerImport('#gData')">导入数据</button></div>
+</section>
+<div class="tool-results">
+<div class="tool-card"><h3>拟合结果</h3><div class="result-panel" id="gFitOut"></div><svg class="plot" id="gPlot" viewbox="0 0 600 300"></svg></div>
+</div>
+</div></div>
+<div class="tool-panel" id="panel-powerfit" role="tabpanel" aria-labelledby="tab-powerfit" hidden>
+<div class="tool-panel-heading"><h2>功率律拟合</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#temperature_power">温度、功率与时间依赖 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-powerfit" aria-labelledby="tab-powerfit" hidden>
+<div class="tool-card"><h3>粘贴功率与积分面积</h3><p>每行格式：<code>P, I</code>，要求均为正数。</p><textarea class="data-input" id="powerData">1,95
+2,183
+5,425
+10,790
+20,1440
+50,3010
+100,5200</textarea><button class="primary-btn" data-manual-onclick="fitPower()">拟合 I ∝ P^α</button> <button class="soft-btn" data-manual-onclick="triggerImport('#powerData')">导入数据</button></div>
+</section>
+<div class="tool-results">
+<div class="tool-card"><h3>拟合结果</h3><div class="result-panel" id="powerFitOut"></div><svg class="plot" id="powerPlot" viewbox="0 0 600 300"></svg></div>
+</div>
+</div></div>
+<div class="tool-panel" id="panel-convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
+<div class="tool-panel-heading"><h2>光谱换算</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#pl">PL 测试与分析 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-convert" aria-labelledby="tab-convert" hidden>
+<div class="tool-card spectral-unit-card"><h3>能量、波长与波数互转</h3><p>直接修改任意一项，其余两项会立即同步；高亮行表示当前换算源。</p>
+<div class="spectral-sync-list">
+  <label class="spectral-sync-row is-source" id="rowSpecWavelength"><span class="spectral-quantity"><b>波长 λ</b><small>当前输入</small></span><input id="specWavelength" inputmode="decimal" data-manual-oninput="syncPhotonUnits('wavelength')" step="any" type="number" value="620"/><span class="spectral-unit">nm</span></label>
+  <label class="spectral-sync-row" id="rowSpecEnergy"><span class="spectral-quantity"><b>能量 E</b><small>当前输入</small></span><input id="specEnergy" inputmode="decimal" data-manual-oninput="syncPhotonUnits('energy')" step="any" type="number"/><span class="spectral-unit">eV</span></label>
+  <label class="spectral-sync-row" id="rowSpecWavenumber"><span class="spectral-quantity"><b>绝对波数 ν̃</b><small>当前输入</small></span><input id="specWavenumber" inputmode="decimal" data-manual-oninput="syncPhotonUnits('wavenumber')" step="any" type="number"/><span class="spectral-unit">cm⁻¹</span></label>
+</div>
+<div class="spectral-sync-status" id="specSyncStatus" aria-live="polite"></div>
+</div>
+<div class="tool-card raman-convert-card"><h3>Raman 位移换算</h3><p>由激光与散射波长计算 Raman 位移，或由激光波长和位移反算 Stokes 波长。</p><div class="field-grid">
+<label>激光波长 λL (nm)<input id="laserWl" step="0.01" type="number" value="532"/></label><label>散射光波长 λS (nm)<input id="scatterWl" step="0.01" type="number" value="545"/></label>
+<label>Raman 位移 (cm⁻¹)<input id="ramanShift" step="0.01" type="number" value="448"/></label>
+</div><button class="primary-btn" data-manual-onclick="convertSpectra()">执行 Raman 换算</button></div>
+</section>
+<div class="tool-results">
+<section class="tool-card">
+  <h3>光子能量、波长与绝对波数</h3>
+  <dl class="photon-result-grid" aria-live="polite">
+    <div><dt>波长 λ</dt><dd id="photonResultWavelength">—</dd></div>
+    <div><dt>能量 E</dt><dd id="photonResultEnergy">—</dd></div>
+    <div><dt>绝对波数 ν̃</dt><dd id="photonResultWavenumber">—</dd></div>
+  </dl>
+  <div class="notice"><strong>定义边界：</strong>绝对波数为 <span class="field-name">1/λ</span>，不是 Raman 位移；换算采用 <span class="field-name">hc = 1239.841984 eV·nm</span>。</div>
+</section>
+<section class="tool-card"><h3>Raman 位移与 Stokes 波长</h3><div class="result-panel" id="convertOut"></div></section>
+</div>
+</div></div>
+<div class="tool-panel" id="panel-naming" role="tabpanel" aria-labelledby="tab-naming" hidden>
+<div class="tool-panel-heading"><h2>命名规范</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#sample_labels">样品命名与标签 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-naming" aria-labelledby="tab-naming" hidden>
+<div class="tool-card filename-generator-input">
+  <div class="section-kicker">NAMING ENGINE</div>
+  <div class="filename-header-row">
+    <h3>标准文件名生成器</h3>
+    <span class="filename-badge" title="所有输入框内的空格均自动转为单下划线">␣ 空格 → _ 自动转换</span>
+  </div>
+  <p class="filename-generator-intro">集中调整样品与多场测量参数；输入变化后右侧实时生成标准名称。</p>
+
+  <div class="filename-section-box">
+    <div class="filename-section-head">
+      <h4 class="filename-section-title">1. 测试模式与样品标识 <small>Sample Identity</small></h4>
+    </div>
+    <div class="filename-field-grid">
+      <label class="filename-type-field">测试类型<select id="fnType" data-manual-onchange="updateFilenameForm()">
+        <option value="PL">PL光谱 (PL)</option>
+        <option value="CircularPol">圆偏振PL (Circular Pol)</option>
+        <option value="LinearPolPL">线偏振PL (LP PL)</option>
+        <option value="Raman">Raman光谱 (Raman)</option>
+        <option value="LinearPolRaman">线偏振Raman (LP Raman)</option>
+        <option value="PowerDep">功率依赖</option>
+        <option value="MagnetDep">磁场依赖</option>
+        <option value="GateDep">电压依赖</option>
+        <option value="TempDep">温度依赖</option>
+        <option value="Reflect">反射光谱</option>
+        <option value="SHG">SHG光谱 (SHG)</option>
+        <option value="PolSHG">偏振SHG (Pol SHG)</option>
+      </select></label>
+      <label>层数 / 结构 (Layer)<input id="fnLayer" placeholder="如 1L 或 hBN 1L" value="1L"/></label>
+      <label>材料 (Material)<input id="fnMaterial" placeholder="如 MoS2 或 WSe2 MoS2" value="MoS2"/></label>
+      <label>区域 (Region)<input id="fnRegion" placeholder="如 R01 或 R01 center" value="R01"/></label>
+    </div>
+  </div>
+
+  <div class="filename-section-box env-highlight">
+    <div class="filename-section-head">
+      <h4 class="filename-section-title">2. 多场基准环境 <small>磁场 B · 电学 V · 温度 T · 功率 P（全模式通用，为 0 不显示）</small></h4>
+      <button type="button" class="filename-chip" data-manual-onclick="resetFilenameEnv()" title="恢复 0T、0V、1.65K、0mW">重置 0T / 0V / 1.65K / 0mW</button>
+    </div>
+    <div class="filename-field-grid cols2">
+      <div>
+        <label id="lbl_fnB">磁场 B (T)<input id="fnB" placeholder="0T（为0不显示）；如 +9、-4.5" value="0T"/></label>
+        <div class="filename-quick-chips">
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnB','0T')">0T</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnB','+9T')">+9T</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnB','-9T')">-9T</button>
+        </div>
+      </div>
+      <div>
+        <label id="lbl_fnV">电学 V (V)<input id="fnV" placeholder="0V（为0不显示）；如 +1.0、Vg 1.5V" value="0V"/></label>
+        <div class="filename-quick-chips">
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnV','0V')">0V</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnV','Vg +1.0V')">Vg_+1.0V</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnV','Vg -1.0V')">Vg_-1.0V</button>
+        </div>
+      </div>
+      <div>
+        <label id="lbl_fnT">样品温度 T (K)<input id="fnT" placeholder="默认 1.65（为0不显示）" value="1.65"/></label>
+        <div class="filename-quick-chips">
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnT','1.65')">1.65K</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnT','4.2')">4.2K</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnT','77')">77K</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnT','300')">300K</button>
+        </div>
+      </div>
+      <div>
+        <label id="lbl_fnP">激发功率 P (mW)<input id="fnP" placeholder="0mW（为0不显示）；如 0.05mW、50uW" value="0"/></label>
+        <div class="filename-quick-chips">
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnP','0')">0 (隐藏)</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnP','50uW')">50uW</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnP','0.1mW')">0.1mW</button>
+          <button type="button" class="filename-chip" data-manual-onclick="setFnField('fnP','1mW')">1mW</button>
+        </div>
+      </div>
+    </div>
+    <p class="filename-env-hint">支持直接输入数字（自动补齐 <code>T</code> / <code>V</code> / <code>K</code> / <code>mW</code>）或含空格复合条件；数值为 <code>0</code> 的环境项不会写入命名标签。</p>
+  </div>
+
+  <div class="filename-section-box filename-conditions" id="fnConditionsWrap">
+    <div class="filename-section-head">
+      <h4 class="filename-section-title">3. 模式参数与扩展备注 <small>Mode &amp; Custom Tag</small></h4>
+    </div>
+    <div class="filename-field-grid cols2">
+      <label id="lbl_fnPol">偏振通道 (Pol)
+        <select id="fnPol" style="margin-top: 6px;">
+          <option value="45_0">45_0 (I++)</option>
+          <option value="45_90">45_90 (I+-)</option>
+          <option value="-45_0">-45_0 (I-+)</option>
+          <option value="-45_90">-45_90 (I--)</option>
+        </select>
+      </label>
+      <label id="lbl_fnGrating">光栅 (Grating)<input id="fnGrating" value="1800g"/></label>
+      <label id="lbl_fnCustom" class="span-full">附加备注标签 (Tag，可选)<input id="fnCustom" placeholder="如 532nm、upSweep、spot2（留空不写入，空格自动转 _）" value=""/></label>
+    </div>
+  </div>
+  <div class="filename-actions">
+    <button class="soft-btn" type="button" data-manual-onclick="makeFilename()">刷新预览</button>
+    <button class="soft-btn" type="button" data-manual-onclick="resetFilenameAll()">恢复全部默认</button>
+  </div>
+</div>
+</section>
+<div class="tool-results">
+<div class="tool-card filename-generator-output">
+  <div class="section-kicker">LIVE OUTPUT</div>
+  <div class="filename-header-row">
+    <h3>实时名称预览</h3>
+    <span class="filename-badge" id="fnModeBadge">PL 光谱模式</span>
+  </div>
+  <p class="filename-generator-intro">只生成标准名称本体，不附加 <code>.csv</code>、<code>.txt</code> 等扩展名。</p>
+  <div class="filename-preview">
+    <div class="filename-preview-top">
+      <span class="preview-label">当前标准名称</span>
+      <div class="filename-preview-meta">
+        <span class="filename-meta-pill" id="fnSpaceStatus">空格自动转 _ 就绪</span>
+        <span class="filename-meta-pill" id="fnCharCount">0 字符</span>
+      </div>
+    </div>
+    <code id="filenameOut" aria-live="polite">正在生成…</code>
+  </div>
+  <div class="filename-actions">
+    <button class="primary-btn" id="copyFilenameBtn" type="button" data-manual-onclick="copyGeneratedFilename()">复制标准名称</button>
+  </div>
+  <div class="filename-logic">
+    <div class="filename-logic-head">
+      <h4>实时命名字段拆解</h4>
+      <small>测试类型 → 偏振/模式 → 样品标识 → 多场实验条件</small>
+    </div>
+    <div class="filename-token-flow" id="filenameTokenFlow">
+      <span class="token-item"><em>类型</em>PL</span>
+    </div>
+  </div>
+  <div class="filename-history" id="fnHistoryBox" style="display:none;">
+    <div class="filename-history-head">
+      <h4>最近复制记录（点击再次复制）</h4>
+      <button type="button" class="filename-chip" data-manual-onclick="clearFilenameHistory()">清空</button>
+    </div>
+    <div class="filename-history-list" id="fnHistoryList"></div>
+  </div>
+<p class="filename-output-note"><strong>示例：</strong><code>PL_CP_1L_MoS2_R01_45_0_1.65K_0.1mW</code><br/>输入中的空格会自动转换为下划线 <code>_</code>；多场环境（磁场 <code>B</code>、电学 <code>V</code>、温度 <code>T</code>、功率 <code>P</code>）数值为 <code>0</code> 时自动隐藏，不写入命名标签；小数点原样保留：<code>1.65</code> → <code>1.65K</code>。</p>
+</div>
+</div>
+</div></div>
+<div class="tool-panel" id="panel-time-estimate" role="tabpanel" aria-labelledby="tab-time-estimate" hidden>
+<div class="tool-panel-heading"><h2>采集时间估算</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#test_start">开始测试与处理 →</a></div></div><div class="tool-split">
+<section class="tool-controls" id="controls-time-estimate" aria-labelledby="tab-time-estimate" hidden>
+<div class="tool-card time-estimate-input">
+  <h3>采集参数</h3><p>输入扫描规模、曝光设置和稳定等待时间，估算完整测量所需的光谱数量与总时长。</p>
+  <div class="field-grid"><label>扫描点数<input id="nPoints" type="number" value="19"/></label><label>偏振通道数<input id="nChannels" type="number" value="4"/></label><label>单次积分 (s)<input id="intTime" type="number" value="5"/></label><label>累积次数<input id="nAccum" type="number" value="2"/></label><label>每谱额外开销 (s)<input id="overhead" type="number" value="3"/></label><label>每点稳定等待 (s)<input id="settle" type="number" value="15"/></label><label>重复循环<input id="nRepeat" type="number" value="2"/></label><label>参考点额外数量<input id="nRef" type="number" value="4"/></label></div>
+  <button class="primary-btn" data-manual-onclick="estimateTime()">估算总时间</button>
+</div>
+</section>
+<div class="tool-results">
+<div class="tool-card time-estimate-output">
+  <div class="section-kicker">TIME BUDGET</div><h3>时间预算</h3>
+  <p>结果同时给出总光谱数、分钟和小时，便于安排制冷机、磁场与值守时段。</p>
+  <div class="result-panel" id="timeOut"></div>
+  <div class="notice"><strong>实验余量：</strong>建议在计算结果之外再预留 15–30%，用于重新对焦、异常点重测以及磁场或温度稳定。</div>
+</div>
+</div>
+</div></div>
+</section>
+</div>
+</section>
+</main>
+<input type="file" id="calculatorFileInput" accept=".txt,.csv,.tsv,.dat" aria-label="导入计算数据" hidden>
+<div id="plot-tooltip" class="plot-tooltip" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="js/manual/reference-page.js"></script>
+<script src="js/tools/experiment-tools.js"></script>
+</body>
+</html>

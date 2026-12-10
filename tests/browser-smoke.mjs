@@ -191,6 +191,7 @@ const port = server.address().port;
 try {
   const chrome = spawn(chromePath, [
     '--headless=new', '--disable-gpu', '--disable-software-rasterizer',
+    ...(process.env.POLARISVIEW_TEST_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-breakpad'] : []),
     '--disable-extensions', '--disable-gpu-shader-disk-cache',
     '--no-first-run', '--no-default-browser-check', '--dump-dom',
     '--virtual-time-budget=8000', `http://127.0.0.1:${port}/__browser_test__.html`

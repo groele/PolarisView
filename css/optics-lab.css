@@ -1,0 +1,189 @@
+/* optics-lab.css - 光的偏振交互光学实验室（作用域隔离） */
+
+.optics-lab-root {
+  --paper: var(--bg-app);
+  --card: var(--bg-surface);
+  --plot: var(--bg-sidebar);
+  --black: var(--text-main);
+  --muted: var(--text-muted);
+  --rule: var(--border-subtle);
+  --accent: var(--primary-700);
+  --accent-tint: color-mix(in srgb, var(--primary-500) 10%, var(--bg-surface));
+  --teal: #0f766e;
+  --amber: #b45309;
+  --mint: #a9f0c9;
+  --cream: #f2ce83;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+[data-theme="dark"] .optics-lab-root {
+  --accent: #93c5fd;
+  --teal: #5eead4;
+  --amber: #fdba74;
+}
+.optics-lab-root *, .optics-lab-root *::before, .optics-lab-root *::after { box-sizing: border-box; }
+
+.optics-lab-root {  margin: 0; background: var(--paper); color: var(--black); font: inherit; font-size: .84rem; line-height: 1.55  }
+.optics-lab-root a { color: inherit }
+.optics-lab-root button, .optics-lab-root select, .optics-lab-root input { font: inherit }
+.optics-lab-root button, .optics-lab-root select, .optics-lab-root input[type=range], .optics-lab-root input[type=checkbox] { cursor: pointer }
+.optics-lab-root :focus-visible { outline: 2px solid var(--border-active); outline-offset: 2px }
+.optics-lab-root button:disabled, .optics-lab-root input:disabled { cursor: default; opacity: .5 }
+.optics-lab-root [hidden] { display: none !important }
+.optics-lab-root figure, .optics-lab-root p, .optics-lab-root h1, .optics-lab-root h2 { margin: 0 }
+.optics-lab-root .skip { position: fixed; top: 8px; left: 12px; z-index: 5; padding: 8px 12px; background: var(--card); transform: translateY(-200%) }
+.optics-lab-root .skip:focus { transform: none }
+.optics-lab-root .global-controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end }
+.optics-lab-root .utility { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; border: 1px solid var(--border-strong); background: var(--bg-surface-elevated); color: var(--black); border-radius: var(--radius-sm); padding: .28rem .55rem; font-size: .72rem; font-weight: 600; white-space: nowrap; min-height: 1.8rem }
+.optics-lab-root .utility span:first-child { color: var(--accent); font-size: .95rem }
+.optics-lab-root .utility:hover { background: var(--paper); border-color: var(--border-active) }
+.optics-lab-root .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); align-items: stretch; gap: .65rem; margin-top: .65rem; padding: .65rem; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-md); box-shadow: var(--shadow-sm) }
+.optics-lab-root .hero-copy { align-self: center; padding: .25rem .4rem }
+.optics-lab-root h1 { font-size: 1rem; font-weight: 700; line-height: 1.35 }
+.optics-lab-root .intro { max-width: 55ch; margin-top: .3rem; color: var(--muted); font-size: .8rem; line-height: 1.55 }
+.optics-lab-root .start { display: inline-flex; gap: .5rem; align-items: center; margin-top: .55rem; padding: .28rem .55rem; background: var(--primary-600); color: var(--text-on-primary); border-radius: var(--radius-sm); font-weight: 600; text-decoration: none; font-size: .74rem }
+.optics-lab-root .start:hover { background: var(--primary-700) }
+.optics-lab-root .hero-figure { min-width: 0; position: relative; display: grid; place-items: center; padding: .2rem .6rem 1rem; background: #101a2d; border-radius: var(--radius-sm) }
+.optics-lab-root #hero { width: 100%; max-width: 370px; aspect-ratio: 600 / 330; display: block }
+.optics-lab-root .hero-figure figcaption { color: #e2e8f0; position: absolute; bottom: .3rem; right: .65rem; font-size: .68rem; display: flex; align-items: center; gap: .2rem }
+.optics-lab-root .hero-figure .dot.teal { background: var(--mint) }
+.optics-lab-root .hero-figure .dot.amber { background: var(--cream) }
+.optics-lab-root .dot { display: inline-block; vertical-align: middle; width: 7px; height: 7px; border-radius: 50%; background: var(--black); margin: 0 4px 1px 0; flex: none }
+.optics-lab-root .dot:not(:first-child) { margin-left: 8px }
+.optics-lab-root .dot.teal { background: var(--teal) }
+.optics-lab-root .dot.amber { background: var(--amber) }
+.optics-lab-root .chapter-nav { padding: .2rem; background: var(--plot); border: 1px solid var(--rule); border-radius: var(--radius-sm) }
+.optics-lab-root .chapter-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: .16rem }
+.optics-lab-root .chapter-nav a[aria-current=location] { color: var(--accent); background: var(--card); box-shadow: var(--shadow-sm); font-weight: 600 }
+.optics-lab-root #fresnel-diagram { cursor: crosshair; touch-action: pan-y }
+.optics-lab-root .metrics [data-incidence][aria-current=true] { background: var(--accent-tint); color: var(--accent) }
+.optics-lab-root .plate-stages small { display: block; margin-top: 2px; font-size: .75rem; color: var(--muted) }
+.optics-lab-root .plate-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px 15px; flex-wrap: wrap; margin-top: 10px }
+.optics-lab-root .plate-actions a { color: var(--accent); text-underline-offset: 4px; font-weight: 700; font-size: .84rem }
+.optics-lab-root .analyzer-optics { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px }
+.optics-lab-root .analyzer-optics .field { flex: 1 1 145px }
+.optics-lab-root .analyzer-optics .toggle-label { white-space: normal }
+.optics-lab-root .degree-metrics { color: var(--accent) }
+.optics-lab-root .landmark-b { background: var(--amber) }
+.optics-lab-root .landmark-c { background: #514b7a }
+.optics-lab-root .chapter-nav a { text-align: left; text-decoration: none; font-size: .76rem; padding: .38rem .55rem; border-radius: 4px; white-space: nowrap }
+.optics-lab-root .chapter-nav a:hover, .optics-lab-root .chapter-nav a:focus-visible { background: var(--accent-tint) }
+.optics-lab-root .chapter-nav a:focus-visible { outline-offset: -2px }
+.optics-lab-root .chapter-nav b { font: 600 .76rem Consolas, monospace; color: var(--accent); margin-right: 3px }
+.optics-lab-root .experiment-grid { display: flex; flex-direction: column; gap: .65rem }
+.optics-lab-root .experiment { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); padding: .8rem; min-width: 0; scroll-margin-top: 67px }
+.optics-lab-root .section-head { display: flex; align-items: flex-start; gap: .45rem; margin-bottom: .6rem }
+.optics-lab-root .section-head h2 { font-size: .9rem; line-height: 1.4; font-weight: 700 }
+.optics-lab-root .section-head p { color: var(--muted); margin-top: .2rem; font-size: .76rem }
+.optics-lab-root .number { display: inline-grid; place-items: center; min-width: 1.34rem; min-height: 1.3rem; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--accent-tint); color: var(--accent); font: 700 .69rem var(--mono) }
+.optics-lab-root .panel { background: var(--plot); border: 1px solid var(--rule); border-radius: var(--radius-sm); min-width: 0; overflow: hidden }
+.optics-lab-root .diagram { width: 100%; display: block }
+.optics-lab-root .small { aspect-ratio: 480 / 202 }
+.optics-lab-root .square { aspect-ratio: 270 / 219 }
+.optics-lab-root .landscape { aspect-ratio: 640 / 275 }
+.optics-lab-root .plate { aspect-ratio: 920 / 180 }
+.optics-lab-root .panel figcaption { border-top: 1px solid var(--rule); color: var(--muted); font-size: .79rem; line-height: 1.5; text-align: center; padding: 7px 6px }
+.optics-lab-root .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.optics-lab-root .experiment > .fields, .optics-lab-root .experiment > .single { margin-top: 14px }
+.optics-lab-root .field { min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: .84rem; font-weight: 600 }
+.optics-lab-root .field > span { display: flex; align-items: baseline; gap: 4px; min-height: 22px }
+.optics-lab-root .field output { color: var(--accent); font: 700 .85rem var(--mono); margin-left: auto; white-space: nowrap }
+.optics-lab-root .field input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: var(--primary-600) }
+.optics-lab-root select { border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--black); width: 100%; min-height: 1.85rem; border-radius: var(--radius-sm); padding: .28rem .48rem; font-size: .78rem }
+.optics-lab-root .readout { margin-top: 13px; padding: 9px 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; background: var(--accent-tint); border-left: 3px solid var(--accent); border-radius: 0 4px 4px 0; min-height: 43px }
+.optics-lab-root .readout strong { color: var(--accent); font-size: .95rem; font-variant-numeric: tabular-nums }
+.optics-lab-root .equation { font-family: Cambria, "Microsoft YaHei UI", Georgia, serif; font-size: .97rem }
+.optics-lab-root .compact { margin-top: 0; justify-content: flex-start }
+.optics-lab-root .compact span { color: var(--muted); font-size: .81rem }
+.optics-lab-root .paired-plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px }
+.optics-lab-root .presets { display: flex; flex-wrap: wrap; gap: 6px }
+.optics-lab-root .presets button { color: var(--black); background: var(--bg-surface-elevated); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: .24rem .48rem; font-size: .73rem; min-height: 1.7rem }
+.optics-lab-root .presets button:hover:not(:disabled) { background: var(--paper); border-color: var(--border-active) }
+.optics-lab-root .presets [aria-pressed=true] { background: var(--primary-600); border-color: var(--primary-600); color: var(--text-on-primary) }
+.optics-lab-root .presets [aria-pressed=true]:hover { background: var(--primary-700) }
+.optics-lab-root .note { color: var(--muted); font-size: .79rem; line-height: 1.65 }
+.optics-lab-root .plate-stages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
+.optics-lab-root .plate-stages b { color: var(--accent); margin-left: 4px; white-space: nowrap }
+.optics-lab-root .plate-controls { display: grid; grid-template-columns: minmax(0, .8fr) repeat(2, minmax(0, 1fr)); gap: 13px; align-items: start; margin-top: 13px }
+.optics-lab-root .plate-entrance { padding-top: 13px }
+.optics-lab-root .plate-slot { min-width: 0; margin: 0; padding: 6px 10px 8px; border: 1px solid var(--rule); border-radius: 5px; display: grid; gap: 6px }
+.optics-lab-root .plate-slot legend { padding-inline: 5px; font-weight: 700; font-size: .84rem }
+.optics-lab-root .plate-slot legend .toggle-label { font-weight: 700 }
+.optics-lab-root .plate-slot:disabled .field { opacity: .67 }
+.optics-lab-root .plate-slot select:disabled { cursor: default }
+.optics-lab-root .plate-actions .presets { align-items: center }
+.optics-lab-root .toggle-label { display: flex; gap: 5px; align-items: center; font-size: .84rem; white-space: nowrap }
+.optics-lab-root .toggle-label input { accent-color: var(--primary-600); width: 17px; height: 17px; margin: 0 }
+.optics-lab-root .plate-note { margin-top: 7px }
+.optics-lab-root .metrics { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .83rem; text-align: left; font-variant-numeric: tabular-nums }
+.optics-lab-root .metrics caption { color: var(--muted); text-align: left; margin-bottom: 3px; font-size: .75rem }
+.optics-lab-root .metrics th, .optics-lab-root .metrics td { padding: 5px 7px; border-bottom: 1px solid var(--rule) }
+.optics-lab-root .metrics thead { background: var(--plot) }
+.optics-lab-root .metrics td { font-family: Consolas, monospace }
+.optics-lab-root details { margin-top: 10px; color: var(--muted); font-size: .81rem }
+.optics-lab-root details summary { cursor: pointer; color: var(--accent); font-weight: 600; padding-block: 3px }
+.optics-lab-root details p { margin-top: 4px }
+.optics-lab-root .inline-metrics { font-size: .82rem; color: var(--muted); margin-block: 9px 5px; font-variant-numeric: tabular-nums }
+.optics-lab-root .footer { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding-block: 22px 30px; color: var(--muted); font-size: .8rem }
+.optics-lab-root .footer a { white-space: nowrap; text-underline-offset: 3px }
+.optics-lab-root .no-script { margin: 14px; background: #fff2cf; color: var(--black); padding: 9px }
+@media (max-width: 720px) {
+  .optics-lab-root .utility { padding: 4px 7px; gap: 4px; font-size: .75rem }
+  .optics-lab-root .hero { grid-template-columns: minmax(0, 1fr) }
+  .optics-lab-root .hero-copy { padding: .2rem .35rem }
+  .optics-lab-root .hero-figure { padding: .16rem .35rem 1rem }
+  .optics-lab-root .hero-figure figcaption { right: .55rem; bottom: .3rem; font-size: .67rem }
+  .optics-lab-root .chapter-nav a { padding: 7px 8px; text-align: left; white-space: normal }
+  .optics-lab-root .plate-stages b { display: block; margin-left: 0 }
+  .optics-lab-root .plate-stages small { font-size: .68rem }
+  .optics-lab-root .experiment { scroll-margin-top: 60px }
+  .optics-lab-root .plate { aspect-ratio: 600 / 190 }
+  .optics-lab-root .plate-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .optics-lab-root .plate-slot { padding-inline: 6px }
+}
+@media (max-width: 360px) {
+  .optics-lab-root .global-controls { gap: 3px }
+  .optics-lab-root .utility { padding-inline: 5px }
+  .optics-lab-root .panel figcaption { font-size: .71rem }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+
+/* Dark-lab adaptive canvas surface synced with syncOpticsPalette(). */
+[data-theme="dark"] .optics-lab-root .panel canvas { background: #0f172a; }
+@media (max-width: 460px) {
+  .optics-lab-root .field > span { flex-wrap: wrap; }
+  .optics-lab-root .field output { margin-left: 0; }
+  .optics-lab-root .plate-controls { grid-template-columns: minmax(0, 1fr); }
+  .optics-lab-root .paired-plots { grid-template-columns: minmax(0, 1fr); }
+}
+
+.optics-lab-root .lab-chapter-controls {
+  display: grid;
+  gap: .6rem;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: .65rem;
+}
+.optics-lab-root .global-controls { justify-content: start; }
+.optics-lab-root .lab-chapter-controls .fields { grid-template-columns: minmax(0, 1fr); }
+.optics-lab-root .lab-chapter-controls .fields.indices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.optics-lab-root .lab-chapter-controls .plate-controls {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  align-items: stretch;
+}
+.optics-lab-root .lab-chapter-controls .plate-entrance { grid-column: 1 / -1; padding: 0; }
+.optics-lab-root .lab-chapter-controls .analyzer-optics { margin: 0; }
+.optics-lab-root .lab-chapter-readouts { display: grid; gap: .55rem; margin-top: .65rem; }
+.optics-lab-root .experiment > .panel .diagram { margin-inline: auto; }
+.optics-lab-root .experiment > .panel .small { max-width: min(100%, calc(55vh * 480 / 202)); }
+.optics-lab-root .experiment > .panel .landscape { max-width: min(100%, calc(55vh * 640 / 275)); }
+.optics-lab-root .hero { margin-top: 0; }
+.optics-lab-root .hero-figure { min-height: 13rem; }
+
+@media (max-width: 1100px) {
+  .optics-lab-root .chapter-links { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+}
+@media (max-width: 460px) {
+  .optics-lab-root .lab-chapter-controls .plate-controls { grid-template-columns: minmax(0, 1fr); }
+}

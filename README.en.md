@@ -4,6 +4,12 @@
 
 PolarisView is a Chrome extension for previewing, transparently preprocessing, analysing, fitting, and reporting half-wave-plate rotation polarization measurements.
 
+## Workspaces
+
+All seven workspaces pair a sidebar with a main area for figures, results, or reading. Experiment Tools contains eight design and calculation tools. The Knowledge Base contains the 34 reference chapters, measurement reference, search, and local notes. HWP, waveplate state, optics simulations, single-channel analysis, and Raman/PL remain accessible from the same navigation.
+
+Send ideal HWP sampling settings from Waveplate State to HWP Simulation. Send HWP intensity series or a Raman/PL peak window to Single Channel, with a direct micrograph-overlay action available for Raman/PL. Existing target data requires confirmation. Series arrive at 1× in optical degrees. Transferred simulation and spectral extraction sources retain their provenance in the analysis and export.
+
 ## Use cases
 
 PolarisView is designed for polarization-optics workflows such as rotating-HWP/analyzer intensity scans. It is especially useful for:
@@ -88,4 +94,4 @@ Pol.txt                        Optional measured example
 
 ## Version
 
-Current extension version: **v3.4.1** (unified polarized Raman `cm⁻¹` and PL `nm`/`eV` spectral matrix studio with auto-detection, lossless `nm ↔ eV` conversion, WITec multi-file merge, cross-angle cosmic ray removal, dual-config `||`/`⊥` overlay, and rig profiles; a failed import keeps the previous dataset).
+Current extension version: **v4.0.0** (unified polarized Raman `cm⁻¹` and PL `nm`/`eV` spectral matrix studio with auto-detection, lossless `nm ↔ eV` conversion, WITec multi-file merge, cross-angle cosmic ray removal, dual-config `||`/`⊥` overlay, and rig profiles; a failed import keeps the previous dataset).

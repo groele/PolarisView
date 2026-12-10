@@ -5,7 +5,6 @@
 
 class RamanStudioApp {
   constructor() {
-    this.mode = 'single'; // 'single' | 'raman'
     this.spectralMode = 'raman_cm'; // 'raman_cm' | 'pl_nm' | 'pl_ev'
     this.nativeSpectralMode = 'raman_cm';
     this.viewMode = 'grid'; // 'grid' | 'overlay'
@@ -32,25 +31,28 @@ class RamanStudioApp {
 
     this.spectrumChart = null;
     this.previewCharts = [];
+    this.previewChartOptions = new Map();
     this.previewResizeObserver = null;
+    this.preferenceRevision = 0;
 
-    this.restorePreferences();
-    this.bindModeSwitcher();
+    this.setupWorkspaceLayout();
     this.bindEvents();
     this.applySpectralModeUI();
+    this.syncPillStates();
     this.updateParamSummaryBadge();
-
-    try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('mode') === 'raman') {
-        this.setWorkspaceMode('raman');
-      }
-    } catch (_) {}
+    this.registerWorkspace();
+    this.restorePreferences();
   }
 
-  restorePreferences() {
+  get mode() {
+    return window.workspaceRouter?.mode || 'single';
+  }
+
+  async restorePreferences() {
+    const revision = this.preferenceRevision;
     try {
-      const saved = JSON.parse(localStorage.getItem('polarisview_raman_prefs') || '{}');
+      const saved = await window.WorkspacePreferences?.read('raman');
+      if (!saved || this.rawMatrix || revision !== this.preferenceRevision) return;
       if (saved.viewMode === 'grid' || saved.viewMode === 'overlay') this.viewMode = saved.viewMode;
       if (['polar', 'line', 'both'].includes(saved.plotType)) this.plotType = saved.plotType;
       if (saved.opticalFactor) {
@@ -83,13 +85,16 @@ class RamanStudioApp {
         if (el) el.checked = Boolean(saved.despike);
       }
       this.syncPillStates();
+      this.syncScanPresetSelection();
+      this.updateParamSummaryBadge();
     } catch (_) {}
   }
 
-  savePreferences() {
+  async savePreferences() {
+    this.preferenceRevision++;
     try {
       const polarCfg = this.getPolarConfig();
-      localStorage.setItem('polarisview_raman_prefs', JSON.stringify({
+      await window.WorkspacePreferences?.write('raman', {
         viewMode: this.viewMode,
         plotType: this.plotType,
         opticalFactor: polarCfg.opticalFactor,
@@ -99,16 +104,20 @@ class RamanStudioApp {
         angleOffset: polarCfg.angleOffset,
         shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
         despike: Boolean(document.getElementById('ramanChkDespike')?.checked)
-      }));
+      });
     } catch (_) {}
   }
 
   syncPillStates() {
     document.querySelectorAll('[data-view-mode]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.viewMode === this.viewMode);
+      const active = btn.dataset.viewMode === this.viewMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
     document.querySelectorAll('[data-plot-type]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.plotType === this.plotType);
+      const active = btn.dataset.plotType === this.plotType;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -249,93 +258,115 @@ class RamanStudioApp {
     badge.textContent = parts.join(' · ');
   }
 
-  bindModeSwitcher() {
-    const btnSingle = document.getElementById('btnWorkspaceSingle');
-    const btnRaman = document.getElementById('btnWorkspaceRaman');
-    if (!btnSingle || !btnRaman) return;
+  setupWorkspaceLayout() {
+    const pane = document.getElementById('ramanSidebarPane');
+    const [dataPanel, peakPanel] = pane.children;
+    const details = dataPanel.querySelector('.raman-collapsible');
+    const [summary, fields] = details.children;
+    const settingsPanel = document.createElement('div');
+    settingsPanel.className = 'panel-section';
+    const settingsHeader = document.createElement('div');
+    settingsHeader.className = 'section-header';
+    summary.firstElementChild.classList.add('section-title');
+    settingsHeader.append(...summary.children);
+    fields.style.removeProperty('padding-top');
+    settingsPanel.append(settingsHeader, fields);
+    details.remove();
+    pane.insertBefore(settingsPanel, peakPanel);
 
-    btnSingle.addEventListener('click', () => this.setWorkspaceMode('single'));
-    btnRaman.addEventListener('click', () => this.setWorkspaceMode('raman'));
+    this.sidebarContent = pane.parentElement;
+    const nav = document.createElement('nav');
+    nav.id = 'ramanSidebarTabNav';
+    nav.className = 'sidebar-tab-nav';
+    nav.dataset.workspacePanel = 'raman';
+    nav.dataset.display = 'flex';
+    nav.style.display = 'none';
+    nav.setAttribute('role', 'tablist');
+    nav.setAttribute('aria-label', '光谱矩阵分析步骤');
+    const tabs = [
+      { id: 'ramanSidebarData', text: '1. 数据源', panel: dataPanel },
+      { id: 'ramanSidebarSettings', text: '2. 采集与预处理', panel: settingsPanel },
+      { id: 'ramanSidebarPeaks', text: '3. 峰位窗口', panel: peakPanel }
+    ];
+    const activate = (index, focus = false) => {
+      tabs.forEach(({ panel, button }, i) => {
+        const selected = i === index;
+        panel.hidden = !selected;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-selected', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      });
+      this.sidebarContent.scrollTop = 0;
+      if (focus) tabs[index].button.focus();
+    };
+    tabs.forEach((tab, index) => {
+      const button = document.createElement('button');
+      button.id = `${tab.id}Tab`;
+      button.type = 'button';
+      button.className = 'tab-btn';
+      button.textContent = tab.text;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-controls', tab.id);
+      tab.panel.id = tab.id;
+      tab.panel.setAttribute('role', 'tabpanel');
+      tab.panel.setAttribute('aria-labelledby', button.id);
+      tab.button = button;
+      button.addEventListener('click', () => activate(index));
+      button.addEventListener('keydown', event => {
+        const targets = {
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          ArrowRight: (index + 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1
+        };
+        const target = targets[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        activate(target, true);
+      });
+      nav.append(button);
+    });
+    this.sidebarContent.before(nav);
+    activate(0);
+
+    for (const card of document.querySelectorAll('.raman-spectrum-card, .raman-preview-card')) {
+      const toolbar = card.firstElementChild;
+      toolbar.classList.add('toolbar', 'raman-chart-toolbar');
+      card.before(toolbar);
+    }
+  }
+
+  registerWorkspace() {
+    window.workspaceRouter?.registerModule('raman', {
+      onActivate: () => {
+        this.sidebarContent.scrollTop = this.sidebarScrollTop || 0;
+        this.ensureSpectrumChart();
+        if (this.pendingRender) this.renderAll();
+        this.updateSharedKpiRibbon();
+        this.updateChartTheme();
+        requestAnimationFrame(() => this.resizeCharts());
+      },
+      onDeactivate: () => { this.sidebarScrollTop = this.sidebarContent.scrollTop; },
+      onThemeChange: () => this.updateChartTheme()
+    });
   }
 
   setWorkspaceMode(mode) {
-    if (this.mode === mode) return;
-    this.mode = mode;
-    const isRaman = mode === 'raman';
+    window.workspaceRouter?.setMode(mode);
+  }
 
-    const btnSingle = document.getElementById('btnWorkspaceSingle');
-    const btnRaman = document.getElementById('btnWorkspaceRaman');
-    btnSingle?.classList.toggle('active', !isRaman);
-    btnSingle?.setAttribute('aria-pressed', String(!isRaman));
-    btnRaman?.classList.toggle('active', isRaman);
-    btnRaman?.setAttribute('aria-pressed', String(isRaman));
+  resizeCharts() {
+    if (this.mode !== 'raman') return;
+    this.spectrumChart?.resize();
+    this.previewCharts.forEach(chart => chart.resize());
+  }
 
-    const singleNav = document.getElementById('singleSidebarTabNav');
-    if (singleNav) singleNav.style.display = isRaman ? 'none' : 'flex';
-    for (const id of ['tabDataBaseline', 'tabFitVisual', 'tabStatsDetails']) {
-      const el = document.getElementById(id);
-      if (el) el.style.display = isRaman ? 'none' : '';
-    }
-    if (!isRaman) {
-      const activeBtn = singleNav?.querySelector('.tab-btn.active');
-      const targetId = activeBtn?.getAttribute('aria-controls') || 'tabDataBaseline';
-      for (const id of ['tabDataBaseline', 'tabFitVisual', 'tabStatsDetails']) {
-        const el = document.getElementById(id);
-        if (el) el.style.display = id === targetId ? 'block' : 'none';
-      }
-    }
-    const ramanSidebar = document.getElementById('ramanSidebarPane');
-    if (ramanSidebar) ramanSidebar.style.display = isRaman ? 'flex' : 'none';
-
-    const singleToolbar = document.getElementById('singleMainToolbar');
-    const singleViewport = document.getElementById('chartViewport');
-    const ramanStage = document.getElementById('ramanMainStage');
-    if (singleToolbar) singleToolbar.style.display = isRaman ? 'none' : 'flex';
-    if (singleViewport) singleViewport.style.display = isRaman ? 'none' : '';
-    if (ramanStage) ramanStage.style.display = isRaman ? 'flex' : 'none';
-
-    // Hide single-channel header export buttons while in Raman mode to avoid disabled clutter
-    for (const id of ['btnGenerateReport', 'btnExportPng', 'btnExportSvg', 'btnExportCsv', 'btnExportXlsx']) {
-      const btn = document.getElementById(id);
-      if (btn) btn.style.display = isRaman ? 'none' : '';
-    }
-
-    // Sync KPI ribbon labels semantically with active mode
-    const labelMap = isRaman
-      ? {
-          kpiLabelDolp: '调制度 DoLP',
-          kpiLabelEr: '消光比 (ER)',
-          kpiLabelTheta: '极大值角 θmax',
-          kpiLabelR2: '拟合优度 R²',
-          kpiLabelBg: '当前选中峰位',
-          kpiLabelMod: '极小值角 θmin',
-          kpiLabelRmse: '周期一致性 r'
-        }
-      : {
-          kpiLabelDolp: '调制度代理',
-          kpiLabelEr: '消光比 (ER)',
-          kpiLabelTheta: '快轴偏角 θ₀',
-          kpiLabelR2: '拟合优度 R²',
-          kpiLabelBg: '底噪 I_bg (占比)',
-          kpiLabelMod: '调制度 Depth',
-          kpiLabelRmse: '均方根 RMSE'
-        };
-    for (const [id, text] of Object.entries(labelMap)) {
-      const el = document.getElementById(id);
-      if (el) el.textContent = text;
-    }
-
-    if (isRaman) {
-      this.ensureSpectrumChart();
-      this.updateSharedKpiRibbon();
-      setTimeout(() => {
-        this.spectrumChart?.resize();
-        this.previewCharts.forEach(c => c.resize());
-      }, 40);
-    } else {
-      window.app?.updateDashboard?.();
-      setTimeout(() => window.app?.chartManager?.resize?.(), 40);
-    }
+  updateChartTheme() {
+    const theme = document.body.dataset.theme || 'light';
+    if (theme === this.chartTheme) return;
+    this.chartTheme = theme;
+    this.renderSpectrumChart();
+    this.previewChartOptions.forEach((buildOption, chart) => chart.setOption(buildOption()));
   }
 
   snapToLocalPeak(clickedShift, searchRadius = null) {
@@ -648,11 +679,11 @@ class RamanStudioApp {
     });
 
     const loadDemo = () => {
-      this.applyMatrix(RamanEngine.createDemoMatrix());
+      this.applyMatrix({ ...RamanEngine.createDemoMatrix(), isDemo: true });
       this.showToast('已载入 3 峰偏振拉曼演示数据');
     };
     const loadPlDemo = () => {
-      this.applyMatrix(RamanEngine.createDemoPlMatrix());
+      this.applyMatrix({ ...RamanEngine.createDemoPlMatrix(), isDemo: true });
       this.showToast('已载入 2 峰二维激子偏振 PL 演示数据 (nm)');
     };
     document.getElementById('ramanBtnLoadDemo').addEventListener('click', loadDemo);
@@ -905,18 +936,7 @@ class RamanStudioApp {
     document.getElementById('ramanBtnExportExcel')?.addEventListener('click', () => this.exportMultiExcel());
     document.getElementById('ramanBtnExportExcelSidebar')?.addEventListener('click', () => this.exportMultiExcel());
 
-    document.getElementById('themeToggle')?.addEventListener('click', () => {
-      if (this.mode === 'raman') {
-        setTimeout(() => this.renderAll(), 20);
-      }
-    });
-
-    window.addEventListener('resize', () => {
-      if (this.mode === 'raman') {
-        this.spectrumChart?.resize();
-        this.previewCharts.forEach(c => c.resize());
-      }
-    });
+    window.addEventListener('resize', () => this.resizeCharts());
   }
 
   getActiveWindow() {
@@ -976,7 +996,8 @@ class RamanStudioApp {
 
   loadPastedText(text, sourceName = '粘贴文本数据') {
     const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(text);
-    this.applyMatrix(XlsxReader.buildSpectralMatrix(rows, sourceName, meta));
+    const matrix = XlsxReader.buildSpectralMatrix(rows, sourceName, meta);
+    this.applyMatrix({ ...matrix, sourceKind: 'pasted_text' });
     this.showToast(`已导入：${sourceName}`);
   }
 
@@ -1099,7 +1120,7 @@ class RamanStudioApp {
     }
     this.applySpectralModeUI();
     this.matrix = this.prepareWorkingMatrix(matrix, true);
-    this.ensureSpectrumChart();
+    if (this.mode === 'raman') this.ensureSpectrumChart();
 
     // Auto-match WITec scan preset for common point counts (19/37/73/145)
     const suggested = RamanEngine.suggestScanPreset(matrix.spectrumCount);
@@ -1138,7 +1159,7 @@ class RamanStudioApp {
     rangeEl.value = 0;
 
     document.getElementById('ramanDatasetStatus').textContent =
-      `已加载 [${detectedSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)` +
+      `${matrix.isDemo ? '模拟示例' : '已加载'} [${detectedSpec.shortLabel}]: ${matrix.fileName} (${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱)` +
       (hadReference ? ' · 已解除上一份对照谱的关联' : '');
     document.getElementById('ramanSpectrumHint').textContent =
       `快捷键: ←/→ 调峰位 · [/] 调缝宽 · 1~9 切窗口`;
@@ -1183,7 +1204,7 @@ class RamanStudioApp {
     const profile = {
       app: 'PolarisView',
       type: 'witec_rig_profile',
-      version: '3.4.1',
+      version: window.POLARISVIEW_VERSION,
       exportedAt: new Date().toISOString(),
       settings: {
         spectralMode: this.spectralMode,
@@ -1498,9 +1519,27 @@ class RamanStudioApp {
   }
 
   renderAll() {
+    this.pendingRender = this.mode !== 'raman';
+    if (this.pendingRender) return;
     this.renderSpectrumChart();
     this.renderPreviewCharts();
+    this.chartTheme = document.body.dataset.theme || 'light';
     this.renderSummaryTable();
+  }
+
+  getChartPalette() {
+    const style = getComputedStyle(document.body);
+    const token = name => style.getPropertyValue(name).trim();
+    const isDark = document.body.dataset.theme === 'dark';
+    return {
+      foreground: token('--text-main'),
+      muted: token('--text-muted'),
+      grid: token('--border-subtle'),
+      axis: token('--border-strong'),
+      surface: token('--bg-surface'),
+      tooltipSurface: token('--bg-surface-elevated'),
+      accent: token(isDark ? '--border-active' : '--primary-600')
+    };
   }
 
   renderWindowList() {
@@ -1524,28 +1563,28 @@ class RamanStudioApp {
 
       card.innerHTML = `
         <div class="raman-peak-head">
-          <div style="display:flex;align-items:center;gap:0.35rem;">
-            <input type="checkbox" class="win-enable" ${win.enabled ? 'checked' : ''} title="显示/隐藏">
+          <div class="raman-peak-identity">
+            <input type="checkbox" class="win-enable" ${win.enabled ? 'checked' : ''} title="显示/隐藏" aria-label="显示峰位窗口 ${idx + 1}">
             <span style="font-size:0.65rem;color:var(--text-muted);font-weight:700;">#${idx + 1}</span>
-            <input type="text" class="raman-peak-name" value="${this.escapeHtml(win.name)}">
+            <input type="text" class="raman-peak-name" value="${this.escapeHtml(win.name)}" aria-label="峰位窗口 ${idx + 1} 名称">
           </div>
-          <div style="display:flex;gap:0.25rem;">
-            <button class="btn btn-secondary btn-xs win-send" type="button" title="送入单通道工作台精处理">精处理</button>
-            <button class="btn btn-secondary btn-xs win-del" type="button" title="删除">×</button>
+          <div class="raman-card-actions">
+            <button class="btn btn-secondary btn-xs win-send" type="button" title="将主光谱矩阵的峰窗口序列发送至单通道分析" ${this.rawMatrix.isSingleSpectrum ? 'disabled' : ''}>送至单通道</button>
+            <button class="btn btn-secondary btn-xs win-del" type="button" aria-label="删除峰位窗口 ${idx + 1}">×</button>
           </div>
         </div>
         <div class="raman-peak-grid">
           <div>
-            <label>中心峰位 (${spec.unit})${companion ? ` · ${companion}` : ''}</label>
-            <input type="number" class="win-center" value="${win.center}" step="${spec.centerFineStep}">
+            <label class="form-label" for="ramanWinCenter${win.id}">中心峰位 (${spec.unit})${companion ? ` · ${companion}` : ''}</label>
+            <input id="ramanWinCenter${win.id}" type="number" class="input-text win-center" value="${win.center}" step="${spec.centerFineStep}">
           </div>
           <div>
-            <label>半缝宽 ${spec.hwSymbol} (${spec.unit})</label>
-            <input type="number" class="win-hw" value="${win.halfWidth}" step="${spec.hwStep}" min="${spec.minHalfWidth}">
+            <label class="form-label" for="ramanWinHalfWidth${win.id}">半缝宽 ${spec.hwSymbol} (${spec.unit})</label>
+            <input id="ramanWinHalfWidth${win.id}" type="number" class="input-text win-hw" value="${win.halfWidth}" step="${spec.hwStep}" min="${spec.minHalfWidth}">
           </div>
         </div>
         <div class="raman-peak-foot">
-          <select class="win-method" style="font-size:0.68rem;padding:1px 3px;border-radius:3px;border:1px solid var(--border-subtle);background:var(--bg-app);color:var(--text-main);">
+          <select class="select-input win-method" aria-label="提取方式">
             <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>积分面积(扣基线)</option>
             <option value="peak_local_bg" ${win.method === 'peak_local_bg' ? 'selected' : ''}>局部峰值(扣基线)</option>
             <option value="area_raw" ${win.method === 'area_raw' ? 'selected' : ''}>原始积分面积</option>
@@ -1640,36 +1679,56 @@ class RamanStudioApp {
 
   sendToSingleChannel(winId, targetView = 'polar') {
     const item = this.extractedList?.find(e => e.win.id === winId);
-    if (!item || !window.app) return;
-    const polarCfg = this.getPolarConfig();
-    const hasOffset = Math.abs(polarCfg.angleOffset || 0) > 1e-6;
-    const effectiveMult = hasOffset ? 1 : polarCfg.opticalFactor;
-    const text = item.result.rawSeries
-      .map(pt => `${hasOffset ? pt.opticalAngle : pt.mechAngle}\t${pt.y.toFixed(4)}`)
-      .join('\n');
-    const datasetName = `${this.matrix.fileName} · ${item.win.name}`;
-
-    this.setWorkspaceMode('single');
-    const rawDataInput = document.getElementById('rawDataInput');
-    const angleMultiplier = document.getElementById('angleMultiplier');
-    if (rawDataInput) rawDataInput.value = text;
-    if (angleMultiplier) angleMultiplier.value = effectiveMult;
-    window.app.store?.setState({ currentDatasetName: datasetName });
-    window.app.ingestText(text, effectiveMult, {
-      sourceType: 'raman_matrix',
-      fileName: datasetName,
-      encoding: 'UTF-8'
-    });
-    if (targetView === 'overlay') {
-      document.querySelector('#singleMainToolbar [data-view="overlay"]')?.click();
+    if (!item || !this.rawMatrix || this.rawMatrix.isSingleSpectrum) {
+      this.showToast('需要多角度光谱矩阵和可提取的峰位窗口。', true);
+      return;
     }
+    const { fileName: matrixName, sourceFiles, isDemo, sourceKind, mergeMethod, interpolatedFiles } = this.rawMatrix;
+    const fileName = this.workbook?.fileName || matrixName;
+    const { startAngle, stepAngle, opticalFactor, angleOffset, rotationDir, polarConfig } = this.getPolarConfig();
+    const { xLow, xHigh, pointCount } = item.result.window;
+    const { name, center, method } = item.win;
+    const { unit } = this.getAxisSpec();
+    const integrated = method !== 'peak_local_bg' && pointCount > 1;
+    return window.workspaceRouter?.transfer('single', {
+      type: 'series',
+      label: `${isDemo ? '模拟 · ' : ''}${matrixName} · ${name}`,
+      targetView,
+      rows: item.result.rawSeries.map(({ opticalAngle, y }) => [opticalAngle, y]),
+      provenance: {
+        sourceType: 'raman_matrix',
+        origin: 'raman',
+        dataKind: isDemo ? 'simulation' : 'derived',
+        fileName,
+        angleBasis: 'optical',
+        angleUnit: 'deg',
+        intensityUnit: integrated ? `a.u.·${unit}` : 'a.u.',
+        processing: {
+          sourceKind: isDemo ? 'demo' : sourceKind || 'file',
+          sourceFiles: sourceFiles || (isDemo || sourceKind === 'pasted_text' ? [] : [fileName]),
+          sheetName: this.workbook?.sheetName ?? null,
+          mergeMethod: mergeMethod || null,
+          interpolatedFiles: interpolatedFiles || [],
+          peak: { name, center, xLow, xHigh, unit, method, pointCount },
+          angle: { startAngle, stepAngle, opticalFactor, angleOffset, rotationDir, polarConfig },
+          spectralAxis: {
+            importedMode: this.nativeSpectralMode,
+            analysisMode: this.spectralMode,
+            offset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0
+          },
+          despike: {
+            enabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+            rayleighExclusion: this.getRayleighConfig(),
+            ...this.lastDespikeInfo
+          }
+        }
+      }
+    });
   }
 
   renderSpectrumChart() {
     if (!this.matrix || !this.summary || !this.spectrumChart) return;
-    const isDark = document.body.getAttribute('data-theme') === 'dark';
-    const textColor = isDark ? '#e2e8f0' : '#1e293b';
-    const gridColor = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)';
+    const { foreground: textColor, grid: gridColor, accent, axis, tooltipSurface } = this.getChartPalette();
     const displayMode = document.getElementById('ramanSelectSpectrumDisplay').value;
     const { shiftAxis, spectra } = this.matrix;
     const { mean, min, max, activeIndices } = this.summary;
@@ -1699,7 +1758,7 @@ class RamanStudioApp {
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
-        lineStyle: { width: 1.6, color: '#2563eb' },
+        lineStyle: { width: 1.6, color: accent },
         markArea: { silent: true, data: markAreaData }
       });
     } else if (displayMode === 'modulation') {
@@ -1735,7 +1794,7 @@ class RamanStudioApp {
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
-        lineStyle: { width: 1.8, color: '#2563eb' },
+        lineStyle: { width: 1.8, color: accent },
         markArea: { silent: true, data: markAreaData }
       });
     }
@@ -1745,6 +1804,9 @@ class RamanStudioApp {
       animation: false,
       tooltip: {
         trigger: 'axis',
+        backgroundColor: tooltipSurface,
+        borderColor: axis,
+        textStyle: { color: textColor },
         axisPointer: { type: 'cross' },
         formatter: (params) => {
           if (!Array.isArray(params) || params.length === 0) return '';
@@ -1784,7 +1846,7 @@ class RamanStudioApp {
       },
       dataZoom: [
         { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
-        { type: 'slider', xAxisIndex: 0, height: 15, bottom: 3 }
+        { type: 'slider', xAxisIndex: 0, height: 15, bottom: 3, borderColor: axis, textStyle: { color: textColor } }
       ],
       series
     }, { replaceMerge: ['series'] });
@@ -1795,10 +1857,20 @@ class RamanStudioApp {
       try { c.dispose(); } catch (_) {}
     }
     this.previewCharts = [];
+    this.previewChartOptions.clear();
+  }
+
+  initPreviewChart(container, buildOption) {
+    const chart = echarts.init(container);
+    chart.setOption(buildOption());
+    this.previewChartOptions.set(chart, buildOption);
+    this.previewCharts.push(chart);
+    return chart;
   }
 
   renderPreviewCharts() {
     this.disposePreviewCharts();
+    this.previewResizeObserver?.disconnect();
     const container = document.getElementById('ramanPreviewContainer');
     if (!this.matrix || !this.extractedList) return;
 
@@ -1840,15 +1912,10 @@ class RamanStudioApp {
 
     // Ensure responsive centering on any container resize
     if (typeof ResizeObserver !== 'undefined') {
-      if (this.previewResizeObserver) this.previewResizeObserver.disconnect();
-      this.previewResizeObserver = new ResizeObserver(() => {
-        this.previewCharts.forEach(c => c.resize());
-      });
+      this.previewResizeObserver = new ResizeObserver(() => this.resizeCharts());
       this.previewResizeObserver.observe(container);
     }
-    requestAnimationFrame(() => {
-      this.previewCharts.forEach(c => c.resize());
-    });
+    requestAnimationFrame(() => this.resizeCharts());
   }
 
   renderSingleWindowCard(container, item, plotType, cycleMode, showFit, showThetaMax, polarCfg, pendingInits) {
@@ -1874,11 +1941,11 @@ class RamanStudioApp {
           <span>${this.escapeHtml(win.name)}</span>
           <span style="font-size:0.68rem;font-weight:400;color:var(--text-muted);">${rangeTag}</span>
         </div>
-        <div style="display:flex;gap:0.25rem;">
+        <div class="raman-card-actions">
           <button class="btn btn-secondary btn-xs btn-card-copy" type="button" title="复制拟合曲线数据到剪贴板">复制</button>
           <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 4× 高清 PNG">PNG</button>
-          <button class="btn btn-secondary btn-xs btn-card-overlay" type="button" title="将该峰极坐标直接送入样品显微照片叠加视图">叠图</button>
-          <button class="btn btn-primary btn-xs btn-card-send" type="button">精处理</button>
+          <button class="btn btn-secondary btn-xs btn-card-overlay" type="button" title="将主光谱矩阵的峰窗口序列发送至显微图叠加">叠图</button>
+          <button class="btn btn-primary btn-xs btn-card-send" type="button">送至单通道</button>
         </div>
       </div>
       <div class="raman-kpi-strip">
@@ -1899,7 +1966,7 @@ class RamanStudioApp {
           <span>${erStr} / ${dolpStr}</span>
         </div>
       </div>
-      <div class="raman-chart-box" style="display:grid;grid-template-columns:${plotType === 'both' ? '1fr 1fr' : '1fr'};gap:0.5rem;"></div>
+      <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
     `;
     container.appendChild(card);
 
@@ -1924,40 +1991,36 @@ class RamanStudioApp {
     const cardCharts = [];
     if (plotType === 'polar' || plotType === 'both') {
       const div = document.createElement('div');
-      div.style.cssText = 'width:100%;height:260px;';
+      div.className = 'raman-preview-plot';
       box.appendChild(div);
       pendingInits.push(() => {
-        const chart = echarts.init(div);
-        chart.setOption(this.buildPolarOption([item], cycleMode, showFit, showThetaMax, polarCfg));
+        const chart = this.initPreviewChart(div, () => this.buildPolarOption([item], cycleMode, showFit, showThetaMax, polarCfg));
         chart.on('click', (p) => {
           if (p.seriesType === 'scatter' && Array.isArray(p.value)) {
             this.jumpToAngleSpectrum(Number(p.value[1]), item.result);
           }
         });
-        this.previewCharts.push(chart);
         cardCharts.push(chart);
       });
     }
     if (plotType === 'line' || plotType === 'both') {
       const div = document.createElement('div');
-      div.style.cssText = 'width:100%;height:260px;';
+      div.className = 'raman-preview-plot';
       box.appendChild(div);
       pendingInits.push(() => {
-        const chart = echarts.init(div);
-        chart.setOption(this.buildLineOption([item], cycleMode, showFit));
+        const chart = this.initPreviewChart(div, () => this.buildLineOption([item], cycleMode, showFit));
         chart.on('click', (p) => {
           if (Array.isArray(p.value)) {
             this.jumpToAngleSpectrum(Number(p.value[0]), item.result, cycleMode === 'index');
           }
         });
-        this.previewCharts.push(chart);
         cardCharts.push(chart);
       });
     }
 
     card.querySelector('.btn-card-png').addEventListener('click', () => {
       if (cardCharts.length === 0) return;
-      const url = cardCharts[0].getDataURL({ type: 'png', pixelRatio: 4, backgroundColor: '#ffffff' });
+      const url = cardCharts[0].getDataURL({ type: 'png', pixelRatio: 4, backgroundColor: this.getChartPalette().surface });
       const a = document.createElement('a');
       a.href = url;
       const spec = this.getAxisSpec();
@@ -1974,37 +2037,31 @@ class RamanStudioApp {
         <div class="raman-win-title">多峰位偏振叠加对比 (${items.length} 个窗口)</div>
         <span style="font-size:0.7rem;color:var(--text-muted);">${polarCfg.normalize ? '已归一化 [0, 1]' : '原始强度（建议开启归一化）'}</span>
       </div>
-      <div class="raman-chart-box" style="display:grid;grid-template-columns:${plotType === 'both' ? '1fr 1fr' : '1fr'};gap:0.65rem;"></div>
+      <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
     `;
     container.appendChild(card);
 
     const box = card.querySelector('.raman-chart-box');
     if (plotType === 'polar' || plotType === 'both') {
       const div = document.createElement('div');
-      div.style.cssText = 'width:100%;height:340px;';
+      div.className = 'raman-preview-plot';
       box.appendChild(div);
       pendingInits.push(() => {
-        const chart = echarts.init(div);
-        chart.setOption(this.buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg));
-        this.previewCharts.push(chart);
+        this.initPreviewChart(div, () => this.buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg));
       });
     }
     if (plotType === 'line' || plotType === 'both') {
       const div = document.createElement('div');
-      div.style.cssText = 'width:100%;height:340px;';
+      div.className = 'raman-preview-plot';
       box.appendChild(div);
       pendingInits.push(() => {
-        const chart = echarts.init(div);
-        chart.setOption(this.buildLineOption(items, cycleMode, showFit));
-        this.previewCharts.push(chart);
+        this.initPreviewChart(div, () => this.buildLineOption(items, cycleMode, showFit));
       });
     }
   }
 
   buildPolarOption(items, cycleMode, showFit, showThetaMax, polarCfg) {
-    const isDark = document.body.getAttribute('data-theme') === 'dark';
-    const textColor = isDark ? '#e2e8f0' : '#1e293b';
-    const gridColor = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)';
+    const { foreground: textColor, muted, axis, surface, tooltipSurface } = this.getChartPalette();
 
     const series = [];
     const selectedGroup = polarCfg.selectedGroup || 'mean';
@@ -2020,7 +2077,7 @@ class RamanStudioApp {
             symbol: 'circle',
             symbolSize: 6,
             itemStyle: {
-              color: isDark ? '#0f172a' : '#ffffff',
+              color: surface,
               borderColor: cColor,
               borderWidth: 1.8
             },
@@ -2042,7 +2099,7 @@ class RamanStudioApp {
           symbol: 'circle',
           symbolSize: 7,
           itemStyle: {
-            color: isDark ? '#0f172a' : '#ffffff',
+            color: surface,
             borderColor: win.color,
             borderWidth: 2
           },
@@ -2093,7 +2150,7 @@ class RamanStudioApp {
           coordinateSystem: 'polar',
           symbol: 'diamond',
           symbolSize: 6,
-          itemStyle: { color: isDark ? '#0f172a' : '#ffffff', borderColor: '#f97316', borderWidth: 1.8 },
+          itemStyle: { color: surface, borderColor: '#f97316', borderWidth: 1.8 },
           data: refPts,
           z: 3
         });
@@ -2130,7 +2187,7 @@ class RamanStudioApp {
         type: 'text',
         left: 10,
         top: 8,
-        style: { text: scaleLabel, font: '11px sans-serif', fill: isDark ? '#94a3b8' : '#64748b' }
+        style: { text: scaleLabel, font: '11px sans-serif', fill: muted }
       });
     }
 
@@ -2138,11 +2195,14 @@ class RamanStudioApp {
       animation: false,
       tooltip: {
         trigger: 'item',
+        backgroundColor: tooltipSurface,
+        borderColor: axis,
+        textStyle: { color: textColor },
         formatter: (p) => {
           if (Array.isArray(p.value)) {
-            return `${p.seriesName}<br>角度: ${Number(p.value[1]).toFixed(1)}°<br>强度: ${Number(p.value[0]).toFixed(3)}`;
+            return `${this.escapeHtml(p.seriesName)}<br>角度: ${Number(p.value[1]).toFixed(1)}°<br>强度: ${Number(p.value[0]).toFixed(3)}`;
           }
-          return p.seriesName;
+          return this.escapeHtml(p.seriesName);
         }
       },
       legend: items.length > 1 ? { bottom: 2, textStyle: { color: textColor, fontSize: 10 } } : undefined,
@@ -2160,7 +2220,7 @@ class RamanStudioApp {
         clockwise: false,
         axisLine: { lineStyle: { color: textColor } },
         axisLabel: { color: textColor, fontSize: 10, margin: 6, formatter: '{value}°' },
-        splitLine: { lineStyle: { color: gridColor } }
+        splitLine: { lineStyle: { color: axis } }
       },
       radiusAxis: {
         min: 0,
@@ -2168,16 +2228,14 @@ class RamanStudioApp {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { show: false },
-        splitLine: { lineStyle: { color: gridColor } }
+        splitLine: { lineStyle: { color: axis } }
       },
       series
     };
   }
 
   buildLineOption(items, cycleMode, showFit) {
-    const isDark = document.body.getAttribute('data-theme') === 'dark';
-    const textColor = isDark ? '#e2e8f0' : '#1e293b';
-    const gridColor = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.08)';
+    const { foreground: textColor, grid: gridColor, axis, tooltipSurface } = this.getChartPalette();
     const series = [];
     let xName = '光学偏振角 θ (°)';
 
@@ -2263,7 +2321,7 @@ class RamanStudioApp {
 
     return {
       animation: false,
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', backgroundColor: tooltipSurface, borderColor: axis, textStyle: { color: textColor } },
       legend: { bottom: 2, textStyle: { color: textColor, fontSize: 10 } },
       grid: { left: 46, right: 14, top: 18, bottom: 44 },
       xAxis: {
@@ -2365,7 +2423,8 @@ class RamanStudioApp {
   async exportMontagePng() {
     if (!this.previewCharts || this.previewCharts.length === 0) return;
     const enabled = (this.extractedList || []).filter(e => e.win.enabled);
-    const urls = this.previewCharts.map(c => c.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#ffffff' }));
+    const { foreground, grid, surface } = this.getChartPalette();
+    const urls = this.previewCharts.map(c => c.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: surface }));
     const imgs = await Promise.all(urls.map(src => new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
@@ -2385,7 +2444,7 @@ class RamanStudioApp {
     canvas.width = cols * cellW + (cols + 1) * pad;
     canvas.height = rows * (cellH + headerH) + (rows + 1) * pad;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = surface;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     imgs.forEach((img, idx) => {
@@ -2394,7 +2453,7 @@ class RamanStudioApp {
       const x = pad + c * (cellW + pad);
       const y = pad + r * (cellH + headerH + pad);
 
-      ctx.strokeStyle = '#e2e8f0';
+      ctx.strokeStyle = grid;
       ctx.lineWidth = 2;
       ctx.strokeRect(x, y, cellW, cellH + headerH);
 
@@ -2402,7 +2461,7 @@ class RamanStudioApp {
         ? `${enabled[idx].win.name}  |  θmax: ${enabled[idx].result.stats.thetaMax !== null ? enabled[idx].result.stats.thetaMax.toFixed(1) + '°' : '--'}  |  R²: ${enabled[idx].result.stats.rSquaredPercent !== null ? enabled[idx].result.stats.rSquaredPercent.toFixed(1) + '%' : '--'}`
         : `${this.matrix?.fileName || 'Raman Polarized Preview'} (#${idx + 1})`;
 
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = foreground;
       ctx.font = 'bold 26px "Segoe UI", "Microsoft YaHei", sans-serif';
       ctx.fillText(meta, x + 20, y + 42);
       ctx.drawImage(img, x + (cellW - img.width) / 2, y + headerH);

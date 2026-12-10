@@ -1253,7 +1253,8 @@ class PolarChartManager {
   triggerDownload(dataUrl, filename) {
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = filename;
+    const simulated = this.currentData?.provenance?.source?.dataKind === 'simulation';
+    link.download = simulated ? 'simulation_' + filename : filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

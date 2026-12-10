@@ -1,0 +1,250 @@
+/**
+ * Workbench navigation and one-time transfers between modules.
+ * Data stays with its owning module until the target accepts a transfer.
+ */
+class WorkspaceRouter {
+  constructor() {
+    this.mode = null;
+    this.modules = new Map();
+    this.pendingTransfer = null;
+    this.opticsMode = 'hwpsim';
+    this.opticsHashes = new Map();
+  }
+
+  registerModule(mode, hooks) {
+    this.modules.set(mode, hooks);
+  }
+
+  start() {
+    this.links = [...document.querySelectorAll('[data-workspace]')];
+    this.opticsLinks = [...document.querySelectorAll('[data-optics-view]')];
+    this.dialog = document.getElementById('workspaceTransferDialog');
+    this.dialog.addEventListener('submit', event => {
+      event.preventDefault();
+      const requested = event.submitter?.value;
+      const pending = this.pendingTransfer;
+      this.pendingTransfer = null;
+      this.dialog.close();
+      if (requested === 'apply' && pending) this.applyTransfer(pending);
+    });
+    this.dialog.addEventListener('cancel', () => { this.pendingTransfer = null; });
+    for (const link of this.links) {
+      link.addEventListener('click', () => {
+        const mode = link.dataset.workspace;
+        if (mode === 'optics') this.openOptics(this.opticsMode);
+        else this.setMode(mode);
+      });
+    }
+    for (const link of this.opticsLinks) {
+      link.addEventListener('click', () => this.openOptics(link.dataset.opticsView));
+    }
+    document.getElementById('workspaceGuide').addEventListener('click', () => {
+      this.setMode('knowledge', { hash: this.activeNavLink()?.dataset.guide || '' });
+    });
+    for (const mode of ['tools', 'knowledge']) this.registerDocument(mode);
+    const exportsMenu = document.getElementById('workspaceExports');
+    exportsMenu.addEventListener('click', event => {
+      if (event.target.closest('button')) exportsMenu.open = false;
+    });
+    const applyLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      const mode = params.get('mode');
+      this.setMode(this.supportsMode(mode) ? mode : 'single', {
+        fromLocation: true, hash: window.location.hash, optics: params.get('optics')
+      });
+    };
+    window.addEventListener('popstate', applyLocation);
+    applyLocation();
+  }
+
+  isOpticsView(mode) {
+    return this.opticsLinks.some(link => link.dataset.opticsView === mode);
+  }
+
+  supportsMode(mode) {
+    return this.links.some(link => link.dataset.workspace === mode) || this.isOpticsView(mode);
+  }
+
+  openOptics(mode) {
+    this.setMode(mode, { hash: this.opticsHashes.get(mode) || '' });
+  }
+
+  activeNavLink() {
+    return this.opticsLinks.find(link => link.dataset.opticsView === this.mode) ||
+      this.links.find(link => link.dataset.workspace === this.mode);
+  }
+
+  setMode(mode, { hash = '', fromLocation = false, optics = null } = {}) {
+    if (!this.links || !this.supportsMode(mode)) return;
+    if (hash && !hash.startsWith('#')) hash = '#' + hash;
+    if (mode === 'tools' && hash === '#panel-polfit') {
+      mode = 'single';
+      hash = '#fit';
+    }
+    if (mode === 'optics') mode = this.isOpticsView(optics) ? optics : this.opticsMode;
+    if (!['tools', 'knowledge', 'opticslab', 'single'].includes(mode)) hash = '';
+    if (mode === 'single' && hash !== '#fit') hash = '';
+    const opticsView = this.isOpticsView(mode);
+    if (opticsView) {
+      this.opticsMode = mode;
+      this.opticsHashes.set(mode, hash);
+    }
+    const changed = this.mode !== mode;
+    if (changed) {
+      this.modules.get(this.mode)?.onDeactivate?.();
+      this.mode = mode;
+      this.render();
+    }
+    if (changed || hash || fromLocation) {
+      try {
+        this.modules.get(mode)?.onActivate?.(hash);
+        if (mode === 'single' && hash === '#fit') {
+          document.querySelector('#singleSidebarTabNav [aria-controls="tabFitVisual"]').click();
+        }
+        this.notifyThemeChange(document.body.dataset.theme || 'light');
+      } catch (err) {
+        this.announce('无法打开工作区：' + err.message, true);
+      }
+    }
+    if (!fromLocation) {
+      const url = new URL(window.location.href);
+      if (mode === 'single') url.searchParams.delete('mode');
+      else url.searchParams.set('mode', opticsView ? 'optics' : mode);
+      if (opticsView) url.searchParams.set('optics', mode);
+      else url.searchParams.delete('optics');
+      url.hash = hash;
+      if (url.href !== window.location.href) window.history.pushState(null, '', url);
+    }
+  }
+
+  render() {
+    const opticsView = this.isOpticsView(this.mode);
+    document.getElementById('opticsSubviewNav').hidden = !opticsView;
+    for (const link of [...this.links, ...this.opticsLinks]) {
+      const route = link.dataset.workspace || link.dataset.opticsView;
+      const active = route === this.mode || (route === 'optics' && opticsView);
+      link.classList.toggle('active', active);
+      link.setAttribute('aria-pressed', String(active));
+    }
+    for (const panel of document.querySelectorAll('[data-workspace-panel]')) {
+      panel.style.display = panel.dataset.workspacePanel === this.mode ? (panel.dataset.display || '') : 'none';
+    }
+    const analysisMode = this.mode === 'single' || this.mode === 'raman';
+    const body = document.getElementById('appBody');
+    body.dataset.workspaceMode = this.mode;
+    body.classList.toggle('full-stage-mode', !analysisMode);
+    document.getElementById('appSidebar').style.display = analysisMode ? '' : 'none';
+    document.getElementById('sharedKpiRibbon').style.display = analysisMode ? '' : 'none';
+
+    const singleNav = document.getElementById('singleSidebarTabNav');
+    const activeTab = singleNav.querySelector('[aria-selected="true"]')?.getAttribute('aria-controls');
+    for (const panel of singleNav.querySelectorAll('[aria-controls]')) {
+      const id = panel.getAttribute('aria-controls');
+      document.getElementById(id).style.display = this.mode === 'single' && id === activeTab ? 'block' : 'none';
+    }
+
+    const menu = document.getElementById('workspaceExports');
+    menu.open = false;
+    menu.hidden = !analysisMode;
+    const guide = document.getElementById('workspaceGuide');
+    guide.hidden = !this.activeNavLink()?.dataset.guide;
+    const labels = this.mode === 'raman'
+      ? ['调制度 DoLP', '消光比 (ER)', '极大值角 θmax', '拟合优度 R²', '当前选中峰位', '极小值角 θmin', '周期一致性 r']
+      : ['调制度代理', '消光比 (ER)', '快轴偏角 θ₀', '拟合优度 R²', '底噪 I_bg (占比)', '调制度 Depth', '均方根 RMSE'];
+    ['Dolp', 'Er', 'Theta', 'R2', 'Bg', 'Mod', 'Rmse'].forEach((key, i) => {
+      document.getElementById('kpiLabel' + key).textContent = labels[i];
+    });
+    if (this.mode === 'single') {
+      document.getElementById('btnExportSvg').hidden = window.app.activeView === 'overlay';
+    }
+  }
+
+  notifyThemeChange(theme) {
+    this.modules.get(this.mode)?.onThemeChange?.(theme);
+  }
+
+  registerDocument(mode) {
+    const frame = document.querySelector('[data-workspace-panel="' + mode + '"] iframe');
+    const syncTheme = theme => {
+      const doc = frame.contentDocument;
+      if (doc?.documentElement && doc.URL !== 'about:blank') doc.documentElement.dataset.theme = theme;
+    };
+    frame.addEventListener('load', () => {
+      const doc = frame.contentDocument;
+      if (!doc || doc.URL === 'about:blank') return;
+      syncTheme(document.body.dataset.theme || 'light');
+      doc.addEventListener('click', event => {
+        const link = event.target.closest('a[data-workspace-link]');
+        if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const url = new URL(link.href);
+        const mode = url.searchParams.get('mode');
+        if (url.href.split(/[?#]/)[0] !== new URL('index.html', location.href).href ||
+            !this.supportsMode(mode)) return;
+        event.preventDefault();
+        this.setMode(mode, { hash: url.hash, optics: url.searchParams.get('optics') });
+        this.activeNavLink()?.focus();
+      });
+    });
+    this.registerModule(mode, {
+      onActivate: hash => {
+        if (!frame.hasAttribute('src')) {
+          frame.src = frame.dataset.src + hash;
+        } else if (hash) {
+          const child = frame.contentWindow;
+          if (child.location.href === 'about:blank') frame.src = frame.dataset.src + hash;
+          else if (child.location.hash !== hash) child.location.replace(hash);
+          else {
+            child.document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView();
+          }
+        }
+      },
+      onThemeChange: syncTheme
+    });
+  }
+
+  announce(message, error = false) {
+    const notice = document.getElementById('workspaceNotice');
+    notice.textContent = message;
+    notice.dataset.error = String(error);
+    clearTimeout(this.noticeTimer);
+    if (message) this.noticeTimer = setTimeout(() => { notice.textContent = ''; }, 5200);
+  }
+
+  transfer(target, payload, onApplied) {
+    if (this.pendingTransfer) return;
+    try {
+      const prepare = this.modules.get(target)?.prepareTransfer;
+      if (!prepare) throw new Error('目标工作区无法接收该内容。');
+      const prepared = prepare(payload);
+      const pending = { target, ...prepared, onApplied };
+      if (!pending.confirm) {
+        this.applyTransfer(pending);
+        return;
+      }
+      document.getElementById('workspaceTransferTitle').textContent = pending.title;
+      document.getElementById('workspaceTransferSummary').textContent = pending.summary;
+      this.pendingTransfer = pending;
+      this.dialog.returnValue = '';
+      this.dialog.showModal();
+    } catch (err) {
+      this.pendingTransfer = null;
+      this.announce(err.message, true);
+    }
+  }
+
+  applyTransfer({ target, commit, after, message, onApplied }) {
+    try {
+      commit();
+      this.setMode(target);
+      after?.();
+      this.announce(message);
+      onApplied?.();
+    } catch (err) {
+      this.announce(err.message, true);
+    }
+  }
+}
+
+window.POLARISVIEW_VERSION = '4.0.0';
+window.workspaceRouter = new WorkspaceRouter();
+

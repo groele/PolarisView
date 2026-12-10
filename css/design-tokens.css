@@ -4,6 +4,7 @@
  */
 
 :root {
+  --workspace-sidebar-width: 380px;
   /* 基础品牌色调 - 沉稳物理学蓝与琥珀金 */
   --primary-50: #eff6ff;
   --primary-100: #dbeafe;

@@ -348,6 +348,7 @@ class PolarizationApp {
         b.setAttribute('aria-pressed', isTarget ? 'true' : 'false');
       });
       this.activeView = view;
+      document.getElementById("btnExportSvg").hidden = view === "overlay";
 
       chartViewport.classList.remove('dual-view');
       polarContainer.style.display = 'none';
@@ -402,29 +403,15 @@ class PolarizationApp {
       });
     });
 
-    // 主题切换
-    const themeToggle = document.getElementById('themeToggle');
-    if (themeToggle) {
-      themeToggle.addEventListener('click', () => {
-        const isDark = document.body.getAttribute('data-theme') === 'dark';
-        const newTheme = isDark ? 'light' : 'dark';
-        const targetJournalTheme = newTheme === 'dark' ? 'dark_lab' : 'nature';
-        document.body.setAttribute('data-theme', newTheme);
-        themeToggle.innerHTML = newTheme === 'dark'
-          ? '<svg class="ui-icon" aria-hidden="true"><use href="#i-sun"/></svg>亮色模式'
-          : '<svg class="ui-icon" aria-hidden="true"><use href="#i-moon"/></svg>暗色模式';
-        const journalSel = document.getElementById('journalTheme');
-        if (journalSel && [...journalSel.options].some(o => o.value === targetJournalTheme)) {
-          journalSel.value = targetJournalTheme;
-        }
-        this.chartManager.setJournalTheme(targetJournalTheme);
-        if (this.overlayManager) this.overlayManager.setTheme(targetJournalTheme);
-      });
-    }
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      const theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+      this.store.setState({ theme });
+      this.applyTheme(theme);
+    });
 
     // 侧边栏 3 步 Tab 切换
-    const tabBtns = document.querySelectorAll('.tab-btn');
-    const tabContents = document.querySelectorAll('.tab-pane');
+    const tabBtns = document.querySelectorAll('#singleSidebarTabNav .tab-btn');
+    const tabContents = document.querySelectorAll('#tabDataBaseline, #tabFitVisual, #tabStatsDetails');
     tabBtns.forEach(btn => {
       btn.addEventListener('click', () => {
         tabBtns.forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
@@ -1795,7 +1782,7 @@ class PolarizationApp {
     }
   }
 
-  ingestText(text, multiplier, source = {}, parsed = DataParser.parseRawDataDetailed(text, multiplier)) {
+  ingestText(text, multiplier, source = {}, parsed = DataParser.parseRawDataDetailed(text, multiplier), strict = false) {
     this.dataImportId++;
     this.currentRawText = text;
     this.currentRawPoints = parsed.points;
@@ -1806,10 +1793,16 @@ class PolarizationApp {
       sizeBytes: Number.isFinite(source.sizeBytes) ? source.sizeBytes : new Blob([text || '']).size,
       lastModified: source.lastModified || '',
       encoding: source.encoding || 'text',
-      sha256: ''
+      sha256: '',
+      ...(source.dataKind ? { dataKind: source.dataKind } : {}),
+      ...(source.label ? { label: source.label } : {}),
+      ...(source.origin ? { origin: source.origin, angleBasis: source.angleBasis, angleUnit: source.angleUnit,
+        intensityUnit: source.intensityUnit, upstream: source.processing } : {})
     };
+    this.analysisId = '';
+    this.processAndRender(strict);
     this.refreshFingerprint(text || '');
-    this.processAndRender();
+    this.updateSourceFingerprintDisplay();
   }
 
   tryRouteMatrixText(text, sourceName = '多列光谱矩阵', restoreInput = false) {
@@ -1977,7 +1970,7 @@ class PolarizationApp {
     this.chartManager.setFilterConfig(config);
   }
 
-  processAndRender() {
+  processAndRender(strict = false) {
     if (!Array.isArray(this.currentRawPoints) || this.currentRawPoints.length === 0) {
       this.parsedState = null;
       this.resetDerivedDisplays();
@@ -2113,6 +2106,9 @@ class PolarizationApp {
         }
       };
 
+      this.currentBaselineResult = baselineResult;
+      this.refreshKpiRibbon(stats?.summary, this.parsedState.fitResult, baselineResult);
+
       // 5. 保存遥测指标至插件 Storage
       if (stats && stats.summary) {
         const reportable = qualityAudit.claimLevel !== 'blocked';
@@ -2123,7 +2119,7 @@ class PolarizationApp {
         } else {
           this.store.saveLatestMetrics(stats.summary, fitResult);
           ExtensionBridge.notifyStateUpdate(stats.summary, fitResult);
-          this.updateStatsCards(stats.summary, fitResult, baselineResult);
+          this.updateStatsCards(stats.summary, fitResult);
         }
         this.updateDataTable(stats.stepStats, reportable);
       }
@@ -2138,6 +2134,7 @@ class PolarizationApp {
       this.setExportAvailability(true, Boolean(stats));
       this.updateEmptyWorkspaceVisibility();
     } catch (err) {
+      if (strict) throw err;
       console.error('数据处理管道异常:', err);
     }
   }
@@ -2216,11 +2213,106 @@ class PolarizationApp {
     this.processAndRender();
   }
 
+  applyTheme(theme) {
+    document.body.dataset.theme = theme;
+    const toggle = document.getElementById('themeToggle');
+    toggle.innerHTML = theme === 'dark'
+      ? '<svg class="ui-icon" aria-hidden="true"><use href="#i-sun"/></svg>亮色模式'
+      : '<svg class="ui-icon" aria-hidden="true"><use href="#i-moon"/></svg>暗色模式';
+    const journalTheme = theme === 'dark' ? 'dark_lab' : 'nature';
+    document.getElementById('journalTheme').value = journalTheme;
+    this.chartManager.setJournalTheme(journalTheme);
+    this.overlayManager?.setTheme(journalTheme);
+    window.workspaceRouter.notifyThemeChange(theme);
+  }
+
   getAppVersion() {
+    return globalThis.chrome?.runtime?.getManifest?.()?.version || window.POLARISVIEW_VERSION;
+  }
+
+  getSourceLabel() {
+    const source = this.sourceMetadata;
+    const tag = { simulation: '模拟数据', derived: '光谱峰提取', measured: '实测数据' }[source.dataKind];
+    const name = source.label || source.fileName || source.sourceType;
+    return tag ? tag + ' · ' + name : name;
+  }
+
+  activateWorkspace() {
+    const state = this.parsedState;
+    this.refreshKpiRibbon(state?.summary, state?.fitResult, this.currentBaselineResult);
+    requestAnimationFrame(() => {
+      if (window.workspaceRouter.mode === 'single') {
+        this.chartManager?.resize();
+        this.overlayManager?.resize();
+      }
+    });
+  }
+
+  prepareSeriesTransfer(payload) {
+    if (payload.type !== 'series' || !Array.isArray(payload.rows) || payload.rows.length < 3 ||
+        payload.rows.some(row => !Array.isArray(row) || row.length !== 2 || !row.every(Number.isFinite))) {
+      throw new Error('交接需要至少 3 行有效的角度与强度数据。');
+    }
+    if (payload.provenance?.angleUnit !== 'deg' || payload.provenance?.angleBasis !== 'optical') {
+      throw new Error('交接数据应使用光学角（°）。');
+    }
+    const text = DataParser.stringifyData(payload.rows.map(([rawX, y]) => ({ rawX, y })));
+    const parsed = DataParser.parseRawDataDetailed(text, 1);
+    const source = { ...structuredClone(payload.provenance), label: payload.label, encoding: 'UTF-8' };
+    const currentPoints = this.currentRawPoints;
+    const hasData = Boolean(currentPoints.length || document.getElementById('rawDataInput').value.trim());
+    const kind = { simulation: '模拟', measured: '实测', derived: '光谱峰提取' }[source.dataKind];
+    const [first, last] = [payload.rows[0][0], payload.rows.at(-1)[0]];
+    const targetView = payload.targetView === 'overlay' ? 'overlay' : 'polar';
+    return {
+      confirm: hasData,
+      title: '将数据发送至单通道偏振',
+      summary: [
+        kind + ' · ' + payload.label,
+        payload.rows.length + ' 点 · 光学角 ' + first.toFixed(2) + '° → ' + last.toFixed(2) + '° · 角度倍率 1×',
+        '强度单位：' + source.intensityUnit,
+        '确认后替换当前单通道数据，并沿用工作区现有分析设置。',
+        targetView === 'overlay' ? '将打开显微图叠加。请核对底图对应的样品。' : ''
+      ].filter(Boolean).join('\n'),
+      commit: () => {
+        if (this.currentRawPoints !== currentPoints) throw new Error('单通道数据已更新，请重新发起交接。');
+        this.acceptSeriesTransfer(text, parsed, source);
+      },
+      after: () => this.switchToView(targetView),
+      message: '已导入 ' + payload.rows.length + ' 点 · ' + kind + ' · 光学角（°，1×）' +
+        (targetView === 'overlay' ? ' · 请核对样品底图' : '')
+    };
+  }
+
+  acceptSeriesTransfer(text, parsed, source) {
+    const input = document.getElementById('rawDataInput');
+    const multiplier = document.getElementById('angleMultiplier');
+    const preset = document.getElementById('presetSelector');
+    const previous = {
+      text: this.currentRawText, points: this.currentRawPoints, diagnostics: this.parserDiagnostics,
+      source: this.sourceMetadata, analysisId: this.analysisId, presetKey: this.currentPresetKey,
+      input: input.value, multiplier: multiplier.value, preset: preset.value
+    };
+    input.value = text;
+    multiplier.value = '1';
+    preset.value = '';
+    this.currentPresetKey = null;
     try {
-      return typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '3.4.1';
-    } catch (e) {
-      return '3.4.1';
+      this.ingestText(text, 1, source, parsed, true);
+      this.store.setState({ currentDatasetName: source.label });
+    } catch (err) {
+      input.value = previous.input;
+      multiplier.value = previous.multiplier;
+      preset.value = previous.preset;
+      this.currentPresetKey = previous.presetKey;
+      this.currentRawText = previous.text;
+      this.currentRawPoints = previous.points;
+      this.parserDiagnostics = previous.diagnostics;
+      this.sourceMetadata = previous.source;
+      this.analysisId = previous.analysisId;
+      this.processAndRender();
+      this.updateSourceFingerprintDisplay();
+      throw new Error('应用失败，已恢复原有数据。', { cause: err });
     }
   }
 
@@ -2239,6 +2331,9 @@ class PolarizationApp {
 
   updateSourceFingerprintDisplay() {
     const output = document.getElementById('sourceFingerprint');
+    const indicator = document.getElementById('workspaceDatasetSource');
+    indicator.textContent = this.sourceMetadata.origin ? this.getSourceLabel() : '';
+    indicator.hidden = !indicator.textContent;
     if (!output) return;
     if (this.sourceMetadata.sourceType === 'empty') {
       output.textContent = '尚未导入数据。';
@@ -2247,7 +2342,7 @@ class PolarizationApp {
     const hash = this.sourceMetadata.sha256 && this.sourceMetadata.sha256 !== 'unavailable'
       ? `${this.sourceMetadata.sha256.slice(0, 16)}…`
       : '计算中/不可用';
-    output.textContent = `来源：${this.sourceMetadata.fileName || this.sourceMetadata.sourceType}｜编码：${this.sourceMetadata.encoding || '-'}｜SHA-256：${hash}｜Analysis ID：${this.analysisId || '生成中'}`;
+    output.textContent = `来源：${this.getSourceLabel()}｜编码：${this.sourceMetadata.encoding || '-'}｜SHA-256：${hash}｜Analysis ID：${this.analysisId || '生成中'}`;
   }
 
   setExportAvailability(enabled, hasStatistics = enabled) {
@@ -2261,17 +2356,32 @@ class PolarizationApp {
     });
   }
 
+  refreshKpiRibbon(summary, fit, baseline) {
+    if (window.workspaceRouter.mode !== 'single') return;
+    const p = fit?.params;
+    const bg = summary && baseline?.telemetry;
+    const values = {
+      Dolp: summary && (p?.dolpPercent ?? summary.dolpEmpiricalPercent) + '%',
+      ER: summary?.extinctionRatio, Modulation: summary && summary.modulationPercent + '%',
+      Theta: p && p.theta0 + '°', R2: p && p.rSquaredPercent + '%', Rmse: p?.rmse,
+      Bg: bg && bg.bgMean + ' (' + bg.bgRatioPercent + '%)'
+    };
+    for (const [key, value] of Object.entries(values)) {
+      document.getElementById('ribbon' + key).textContent = this.parsedState?.isReportable === false
+        ? '不可报告' : (value ?? '—');
+    }
+  }
+
   resetDerivedDisplays(label = '—') {
-    ['ribbonDolp', 'ribbonER', 'ribbonTheta', 'ribbonR2', 'ribbonBg', 'ribbonModulation', 'ribbonRmse',
-      'statDolp', 'statExtinctionRatio', 'statExtinctionDB', 'statModulation', 'fitTheta0', 'fitRSquared', 'fitRetardance', 'fitRmse']
+    this.refreshKpiRibbon();
+    ['statDolp', 'statExtinctionRatio', 'statExtinctionDB', 'statModulation', 'fitTheta0', 'fitRSquared', 'fitRetardance', 'fitRmse']
       .forEach(id => { const el = document.getElementById(id); if (el) el.textContent = label; });
     const tbody = document.getElementById('dataTableBody');
     if (tbody) tbody.innerHTML = '';
   }
 
   setBlockedDerivedDisplays() {
-    ['ribbonDolp', 'ribbonER', 'ribbonTheta', 'ribbonR2', 'ribbonBg', 'ribbonModulation', 'ribbonRmse',
-      'statDolp', 'statExtinctionRatio', 'statExtinctionDB', 'statModulation', 'fitTheta0', 'fitRSquared', 'fitRetardance', 'fitRmse']
+    ['statDolp', 'statExtinctionRatio', 'statExtinctionDB', 'statModulation', 'fitTheta0', 'fitRSquared', 'fitRetardance', 'fitRmse']
       .forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '不可报告'; });
   }
 
@@ -2296,34 +2406,8 @@ class PolarizationApp {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  updateStatsCards(summary, fitResult, baselineResult = null) {
+  updateStatsCards(summary, fitResult) {
     if (!summary) return;
-
-    // 1. 更新顶部实时 KPI 横幅 (含 DoLP)
-    const ribbonDolp = document.getElementById('ribbonDolp');
-    const ribbonER = document.getElementById('ribbonER');
-    const ribbonMod = document.getElementById('ribbonModulation');
-    const ribbonTheta = document.getElementById('ribbonTheta');
-    const ribbonR2 = document.getElementById('ribbonR2');
-    const ribbonBg = document.getElementById('ribbonBg');
-    const ribbonRmse = document.getElementById('ribbonRmse');
-
-    if (ribbonDolp) {
-      ribbonDolp.textContent = fitResult ? `${fitResult.params.dolpPercent}%` : `${summary.dolpEmpiricalPercent}%`;
-    }
-    if (ribbonER) ribbonER.textContent = summary.extinctionRatio;
-    if (ribbonMod) ribbonMod.textContent = `${summary.modulationPercent}%`;
-
-    if (fitResult) {
-      const p = fitResult.params;
-      if (ribbonTheta) ribbonTheta.textContent = `${p.theta0}°`;
-      if (ribbonR2) ribbonR2.textContent = `${p.rSquaredPercent}%`;
-      if (ribbonRmse) ribbonRmse.textContent = p.rmse;
-    }
-
-    if (baselineResult && baselineResult.telemetry && ribbonBg) {
-      ribbonBg.textContent = `${baselineResult.telemetry.bgMean} (${baselineResult.telemetry.bgRatioPercent}%)`;
-    }
 
     // 2. 更新面板内详细参数卡片 (含 DoLP)
     const elDolp = document.getElementById('statDolp');
@@ -2384,6 +2468,7 @@ class PolarizationApp {
     let csv = '# 1/2波片偏振测量综合分析导出数据\n';
     csv += `# Analysis ID: ${provenance.analysisId || '-'}; PolarisView: ${provenance.appVersion || '-'}\n`;
     csv += `# 数据来源: ${provenance.source?.fileName || provenance.source?.sourceType || '-'}; SHA-256: ${provenance.source?.sha256 || '-'}; 编码: ${provenance.source?.encoding || '-'}\n`;
+    csv += `# 数据来源记录: ${JSON.stringify(provenance.source || {})}\n`;
     csv += `# 处理时间(UTC): ${provenance.processedAt || '-'}\n`;
     csv += `# 原始数据点: ${audit.pointCount || 0}; 角度覆盖: ${audit.angleSpan || 0} deg; 重复x: ${audit.duplicateX || 0}; 拒绝行: ${provenance.parserDiagnostics?.rejectedLines || 0}\n`;
     csv += `# 分组模式: ${provenance.analysisMode || '-'}; 源点重复计入: ${audit.reusedSourcePoints || 0}\n`;
@@ -2429,27 +2514,36 @@ class PolarizationApp {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  window.app = new PolarizationApp();
+  const app = window.app = new PolarizationApp();
+  const router = window.workspaceRouter;
+  router.registerModule('single', {
+    onActivate: () => app.activateWorkspace(),
+    prepareTransfer: payload => app.prepareSeriesTransfer(payload)
+  });
+  router.start();
+  app.store.ready.then(() => {
+    if (!app.store.themeChanged) app.applyTheme(app.store.getState().theme);
+  });
+  // Compatibility with links produced by the former standalone Raman page.
+  const params = new URLSearchParams(location.search);
+  if (params.get('import') !== 'raman') return;
   try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('import') === 'raman') {
-      const raw = localStorage.getItem('polarisview_raman_handoff');
-      if (raw) {
-        const payload = JSON.parse(raw);
-        localStorage.removeItem('polarisview_raman_handoff');
-        const rawDataInput = document.getElementById('rawDataInput');
-        const angleMultiplier = document.getElementById('angleMultiplier');
-        if (rawDataInput) rawDataInput.value = payload.data || '';
-        if (angleMultiplier && payload.multiplier) angleMultiplier.value = payload.multiplier;
-        window.app.store?.setState({ currentDatasetName: payload.name || 'Raman 峰提取数据' });
-        window.app.ingestText(payload.data || '', payload.multiplier || 2, {
-          sourceType: 'raman_studio',
-          fileName: payload.name || 'raman_peak.txt',
-          encoding: 'UTF-8'
-        });
-      }
-    }
-  } catch (err) {
-    console.warn('Raman handoff import skipped:', err);
+    const raw = localStorage.getItem('polarisview_raman_handoff');
+    if (!raw) return;
+    const payload = JSON.parse(raw);
+    const rows = DataParser.parseRawData(payload.data, Number(payload.multiplier || 2)).map(p => [p.angle, p.y]);
+    router.transfer('single', {
+      type: 'series', rows, label: payload.name || 'Raman 峰提取数据',
+      provenance: { sourceType: 'raman_studio', fileName: payload.name, origin: 'raman',
+        dataKind: 'derived', angleBasis: 'optical', angleUnit: 'deg', intensityUnit: 'a.u.',
+        processing: { legacyAngleMultiplier: Number(payload.multiplier || 2) } }
+    }, () => {
+      if (localStorage.getItem('polarisview_raman_handoff') === raw) localStorage.removeItem('polarisview_raman_handoff');
+      const url = new URL(location.href);
+      url.searchParams.delete('import');
+      history.replaceState(null, '', url);
+    });
+  } catch (_) {
+    router.announce('旧版 Raman 交接数据无法读取。', true);
   }
 });

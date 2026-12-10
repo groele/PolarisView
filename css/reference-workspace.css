@@ -1,0 +1,408 @@
+/* PolarisView reference workspaces use the same surfaces and controls as analysis. */
+:root {
+  --reference-header: 3.1rem;
+  --reference-sidebar: 380px;
+  --bg: var(--bg-app);
+  --paper: var(--bg-surface);
+  --paper2: var(--bg-sidebar);
+  --ink: var(--text-main);
+  --muted: var(--text-muted);
+  --line: var(--border-subtle);
+  --accent: var(--primary-600);
+}
+html[data-theme="dark"] {
+  --bg: var(--bg-app);
+  --paper: var(--bg-surface);
+  --paper2: var(--bg-sidebar);
+  --ink: var(--text-main);
+  --muted: var(--text-muted);
+  --line: var(--border-subtle);
+  --accent: var(--primary-500);
+  --accent-light: rgba(96, 165, 250, 0.14);
+}
+html { scroll-padding-top: calc(var(--reference-header) + 1rem); }
+html[data-embedded="true"] { --reference-header: 0px; }
+html[data-embedded="true"] .pv-manual-topbar,
+html[data-embedded="true"] .reference-theme {
+  display: none;
+}
+.pv-knowledge,
+.pv-experiment-tools {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.pv-manual-topbar {
+  height: var(--reference-header);
+  padding: 0 1rem;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+.pv-manual-nav {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-wrap: nowrap;
+}
+.pv-manual-nav a, .reference-theme { white-space: nowrap; }
+.reference-theme { margin-left: auto; }
+.reference-clipboard-field {
+  position: fixed;
+  inset: 0 auto auto -1000px;
+  opacity: 0;
+}
+.pv-knowledge .progress { top: var(--reference-header); }
+.pv-knowledge .sidebar {
+  top: var(--reference-header);
+  padding: 1rem;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border-color: var(--line);
+}
+.pv-knowledge .sidebar .brand {
+  line-height: 1.35;
+  font-family: inherit;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text-main);
+  -webkit-text-fill-color: currentColor;
+  background: none;
+  animation: none;
+  margin: 0.15rem 0 0.65rem;
+}
+.pv-knowledge .search {
+  background: var(--bg-input);
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+.pv-knowledge .math-status,
+.pv-knowledge .sidebar-actions button {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border-color: var(--line);
+}
+.pv-knowledge .nav-group { margin-bottom: 0.8rem; }
+.pv-knowledge .nav-group-title,
+.pv-knowledge .search-count,
+.pv-knowledge .nav-item,
+.pv-knowledge .nav-item:hover,
+.pv-knowledge .clear-search:hover { color: var(--text-muted); }
+.pv-knowledge .nav-item {
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+}
+.pv-knowledge .nav-item:hover,
+.pv-knowledge .sidebar-actions button:hover,
+.pv-knowledge .nav-item.active {
+  background: var(--accent-light);
+  color: var(--text-main);
+  box-shadow: none;
+}
+.pv-knowledge .nav-item.active::before { background: var(--accent); width: 2px; }
+.pv-knowledge .sidebar-actions { border-color: var(--line); }
+.pv-knowledge .hero,
+.pv-knowledge .hero-cards-wrap {
+  color: var(--text-main);
+  background: var(--bg-surface);
+  box-shadow: none;
+  border-color: var(--line);
+}
+.pv-knowledge .hero {
+  padding: 1.75rem clamp(1rem, 3vw, 2.5rem) 1rem;
+  border-bottom: 0;
+}
+.pv-knowledge .hero h1 {
+  color: var(--text-main);
+  -webkit-text-fill-color: currentColor;
+  background: none;
+  animation: none;
+  font-family: inherit;
+  font-size: clamp(1.35rem, 2vw, 1.85rem);
+  font-weight: 700;
+  margin: 0 0 0.55rem;
+}
+.pv-knowledge .hero p { color: var(--text-muted); font-size: 0.9rem; }
+.pv-knowledge .hero-actions { margin-top: 1rem; }
+.pv-knowledge .hero-actions > :not(.primary),
+.pv-knowledge .reference-action,
+.reference-theme {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.32rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+.pv-knowledge .hero-actions > .primary {
+  background: var(--primary-600);
+  color: #fff;
+  border-color: var(--primary-600);
+  border-radius: var(--radius-sm);
+  padding: 0.32rem 0.7rem;
+  font-size: 0.8rem;
+  box-shadow: var(--shadow-sm);
+}
+.pv-knowledge .hero-cards-wrap { padding: 0.85rem clamp(1rem, 3vw, 2.5rem) 1.25rem; }
+.pv-knowledge .hero-cards { grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); }
+.pv-knowledge .hero-card {
+  background: var(--bg-app);
+  border-color: var(--line);
+  box-shadow: none;
+  border-radius: var(--radius-sm);
+}
+.pv-knowledge .hero-card strong {
+  color: var(--text-main);
+  -webkit-text-fill-color: currentColor;
+  background: none;
+}
+.pv-knowledge .hero-card span, .pv-knowledge .hero-card small { color: var(--text-muted); }
+.pv-knowledge .manual-section,
+.pv-knowledge .workflow-section {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.pv-knowledge .section-header h1 {
+  font-family: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.pv-knowledge .section-tools { flex-wrap: wrap; }
+.pv-knowledge .section-tools > * { white-space: nowrap; }
+
+.reference-table-viewport {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tool-workspace .tool-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.tool-workspace-header {
+  border-bottom: 1px solid var(--line);
+  padding: 0.8rem 0.85rem;
+}
+.tool-workspace-header h1 {
+  font: 700 1rem/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  margin: 0 0 0.3rem;
+}
+.tool-workspace-header p {
+  color: var(--text-muted);
+  font-size: 0.83rem;
+  margin: 0;
+}
+.tool-workspace-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.tool-workspace-sidebar {
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+}
+.tool-controls, .tool-results { display: grid; gap: 0.85rem; align-content: start; min-width: 0; }
+.tool-controls .tool-card { background: var(--bg-surface); }
+.tool-split {
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(360px, 1.15fr);
+  gap: 1rem;
+  align-items: start;
+}
+.tool-workspace .tool-tabs {
+  display: grid;
+  margin: 0;
+  padding: 0.75rem 0.65rem;
+  gap: 0.9rem;
+  grid-template-columns: 1fr;
+}
+.tool-tab-group { display: grid; align-content: start; gap: 0.18rem; }
+.tool-tab-group p {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  padding: 0 0.5rem;
+  margin: 0;
+}
+.tool-workspace .tool-tab {
+  text-align: left;
+  padding: 0.28rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.tool-workspace .tool-tab:hover { background: var(--bg-sidebar); color: var(--text-main); }
+.tool-workspace .tool-tab.active {
+  background: var(--accent-light);
+  color: var(--text-main);
+  border-color: var(--border-active);
+}
+.tool-workspace-content {
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg-app);
+  padding: 1rem 1.25rem;
+}
+.tool-workspace .tool-panel { opacity: 1; transform: none; transition: none; }
+.tool-workspace [hidden] { display: none; }
+.tool-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.tool-panel-heading h2 { font-size: 1rem; }
+.tool-references { display: flex; gap: 0.65rem; flex-wrap: wrap; font-size: 0.8rem; }
+.tool-workspace .tool-card {
+  background: var(--bg-surface);
+  padding: 0.95rem;
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.tool-inputs .tool-card { background: var(--bg-surface-elevated); }
+.tool-inputs .field-grid.cols4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tool-inputs .four-channel-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tool-inputs .filename-generator-input { grid-column: auto; }
+.tool-results .filename-generator-output { grid-column: auto; }
+.tool-inputs .filename-header-row { align-items: flex-start; flex-wrap: wrap; }
+.tool-inputs .spectral-sync-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto; }
+.tool-results .plot { min-height: min(320px, 42vw); }
+.photon-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.65rem;
+}
+.photon-result-grid > div {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--bg-app);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem;
+}
+.photon-result-grid dt { color: var(--text-muted); font-size: 0.8rem; }
+.photon-result-grid dd { font-weight: 700; overflow-wrap: anywhere; }
+.tool-workspace .tool-card h3 {
+  font-family: inherit;
+  font-size: 0.95rem;
+  margin-bottom: 0.7rem;
+}
+.tool-workspace .primary-btn {
+  background: var(--primary-600);
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--primary-600);
+  padding: 0.4rem 0.7rem;
+  margin-top: 0.75rem;
+  font-size: 0.82rem;
+}
+.tool-workspace .primary-btn:hover {
+  background: var(--primary-700);
+  box-shadow: var(--shadow-sm);
+  transform: none;
+}
+.tool-workspace .soft-btn {
+  background: var(--bg-surface);
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
+}
+.tool-workspace input,
+.tool-workspace select,
+.tool-workspace textarea { padding: 0.45rem 0.55rem; background: var(--bg-input); }
+.tool-workspace .result-panel { border-radius: var(--radius-sm); padding: 0.75rem; }
+.plot-tooltip {
+  position: fixed;
+  display: block;
+  pointer-events: none;
+  z-index: 80;
+  opacity: 0;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.75rem;
+}
+
+@media (min-width: 1101px) {
+  .pv-knowledge { overflow: hidden; }
+  .pv-knowledge .sidebar { width: var(--reference-sidebar); }
+  .pv-knowledge .main {
+    margin-left: var(--reference-sidebar);
+    height: calc(100vh - var(--reference-header));
+    min-height: 0;
+    overflow-y: auto;
+    scroll-padding-top: 0.75rem;
+  }
+  .pv-knowledge .progress { left: var(--reference-sidebar); }
+  .tool-workspace-body { height: calc(100vh - var(--reference-header)); }
+  .tool-workspace-sidebar, .tool-workspace-content { overscroll-behavior-y: contain; }
+}
+@media (max-width: 1100px) {
+  .tool-workspace-body { grid-template-columns: minmax(0, 1fr); }
+  .tool-workspace-sidebar { border-right: 0; }
+  .tool-workspace-content { border-top: 1px solid var(--line); }
+  .tool-workspace .tool-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tool-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .pv-knowledge .pv-manual-topbar { display: none; }
+  .pv-knowledge .main { height: auto; margin-left: 0; overflow: visible; }
+  .pv-knowledge, .reference-table-viewport { overflow: visible; }
+  .pv-knowledge .measurement-reference { display: block; }
+}
+
+/* 暗色模式高对比度统一修正（覆盖 manual.css 旧规则） */
+html[data-theme="dark"],
+html[data-theme="dark"] body,
+html[data-theme="dark"] .pv-knowledge .main {
+  background: var(--bg-app);
+  color: var(--text-main);
+}
+html[data-theme="dark"] .tool-workspace-header h1,
+html[data-theme="dark"] .tool-panel-heading h2,
+html[data-theme="dark"] .tool-workspace .tool-card h3,
+html[data-theme="dark"] .tool-workspace .tool-tab.active,
+html[data-theme="dark"] .tool-workspace .tool-tab:hover,
+html[data-theme="dark"] .pv-knowledge .manual-section h1,
+html[data-theme="dark"] .pv-knowledge .manual-section h2,
+html[data-theme="dark"] .pv-knowledge .manual-section h3 {
+  color: var(--text-main) !important;
+}
+html[data-theme="dark"] .tool-workspace .tool-tab,
+html[data-theme="dark"] .tool-tab-group p,
+html[data-theme="dark"] .pv-knowledge .nav-item {
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .tool-workspace input,
+html[data-theme="dark"] .tool-workspace select,
+html[data-theme="dark"] .tool-workspace textarea,
+html[data-theme="dark"] .tool-workspace .soft-btn,
+html[data-theme="dark"] .tool-workspace .filename-chip {
+  background: var(--bg-input) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-strong) !important;
+}
+html[data-theme="dark"] .tool-workspace .soft-btn:hover,
+html[data-theme="dark"] .tool-workspace .filename-chip:hover {
+  background: var(--bg-surface-elevated);
+  border-color: var(--border-active);
+}
+html[data-theme="dark"] .pv-knowledge .notice {
+  background: rgba(239, 68, 68, 0.14) !important;
+  color: var(--text-main) !important;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+html[data-theme="dark"] .pv-knowledge .notice strong {
+  color: #fca5a5;
+}

@@ -2066,7 +2066,8 @@ class PolarOverlayManager {
 
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = finalName;
+    const simulated = this.polarData?.provenance?.source?.dataKind === 'simulation';
+    link.download = simulated ? 'simulation_' + finalName : finalName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
