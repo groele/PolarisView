@@ -38,8 +38,15 @@ class XlsxExporter {
       reportable ? s.mean : '', reportable ? s.sd : '', reportable ? (s.se ?? '') : '',
       reportable ? s.rsd : '', reportable ? s.n : ''
     ]));
+    const isSingleCalibrated = Math.abs(angleOffsetDeg) > 1e-6;
+    const singleDataLabel = cfg.source?.fileName || cfg.source?.label || cfg.source?.sourceType || '单通道偏振数据';
+    const singleCalibNotice = isSingleCalibrated
+      ? `【重要提示】数据 ${singleDataLabel} 经过校对（偏振零位角矫正 Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg}°）。本工作簿中 OriginPro_Data 为校对后角度，原始未校对角度完整保留于 Raw_Preprocessing。`
+      : `数据 ${singleDataLabel} 未施加偏振零位角矫正（Δθ = 0°）。`;
     const notes = [
       ['Field', 'Value'],
+      ['Calibration_Status', isSingleCalibrated ? '【已校对 / CALIBRATED】' : '未校对 (RAW)'],
+      ['Calibration_Notice', singleCalibNotice],
       ['Analysis_ID', cfg.analysisId || ''],
       ['PolarisView_version', cfg.appVersion || ''],
       ['Exported_UTC', cfg.processedAt || new Date().toISOString()],
@@ -91,9 +98,9 @@ class XlsxExporter {
     ];
 
     const blob = this.createWorkbook([
+      { name: 'Processing_Notes', rows: notes },
       { name: 'OriginPro_Data', rows: originRows },
       { name: 'Raw_Preprocessing', rows: rawRows },
-      { name: 'Processing_Notes', rows: notes },
       { name: 'Analysis_Recipe', rows: recipeRows }
     ]);
     this.download(blob, `polarization_originpro_${this.fileStamp()}.xlsx`);
@@ -101,7 +108,7 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, spectralMode } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, spectralMode } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled);
     if (!matrix || enabled.length === 0) return null;
 
@@ -240,17 +247,34 @@ class XlsxExporter {
       rawRows.push(row);
     }
 
-    // Sheet 4: Acquisition, Calibration & Full Processing Operations Audit
+    // Sheet 1: Acquisition, Calibration & Full Processing Operations Audit
+    const hasShiftCalib = Math.abs(shiftOffNum) > 1e-6;
+    const hasAngleCalib = Math.abs(angleOffNum) > 1e-6;
+    const hasBaselineSub = Boolean(baselineInfo?.applied && baselineInfo.method && baselineInfo.method !== 'none');
+    const isCalibrated = hasShiftCalib || hasAngleCalib;
+    const dataLabel = matrix.fileName || '光谱数据';
+    const calibParts = [];
+    if (hasShiftCalib) calibParts.push(`横轴波数/波长校对 Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag}`);
+    if (hasAngleCalib) calibParts.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
+    if (hasBaselineSub) calibParts.push(`光谱矩阵扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
+    const calibNotice = isCalibrated
+      ? `【重要提示】数据 ${dataLabel} 经过校对（${calibParts.join('；')}）。本工作簿中 Fit_Summary 与 Polar_Mean_And_Fit 为校对后数据，原始未校对数据完整保留于 Raw_Angle_Series。`
+      : hasBaselineSub
+        ? `【已预处理】数据 ${dataLabel} 已执行光谱矩阵扣背底（${baselineInfo.method}），未施加波数偏移或偏振零位角矫正（Δω = 0, Δθ = 0°）。`
+        : `数据 ${dataLabel} 未施加波数偏移、扣背底或偏振零位角矫正（Δω = 0, Δθ = 0°）。`;
     const ramanOpLog = [
       `[1] 原始导入 (${matrix.fileName || 'unknown'}, ${matrix.spectrumCount} 条光谱 × ${matrix.rowCount} 像素)`,
       despikeEnabled ? `[2] 跨角度去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
-      Math.abs(shiftOffNum) > 1e-6 ? `[3] 横轴波数/波长校准 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校准: 0 (未偏移)',
-      Math.abs(angleOffNum) > 1e-6 ? `[4] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[4] 偏振零位角矫正: 0° (未偏转)',
-      `[5] 多峰窗口提取 (${enabled.map(e => `${e.win.name}:${e.win.method}`).join(', ')})`,
-      `[6] 周期分组 (${polarCfg?.selectedGroup || 'mean'}) + 归一化=${polarCfg?.normalize ? 'on' : 'off'} + 2θ/4θ 谐波最小二乘拟合`
+      hasShiftCalib ? `[3] 横轴波数/波长校准 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校准: 0 (未偏移)',
+      hasBaselineSub ? `[4] 光谱矩阵扣背底 (${baselineInfo.method}, 均值扣除 ${baselineInfo.meanSubtracted ?? 0}, 负值归零=${baselineInfo.clampZero ? 'on' : 'off'})` : '[4] 光谱矩阵扣背底: 关闭',
+      hasAngleCalib ? `[5] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[5] 偏振零位角矫正: 0° (未偏转)',
+      `[6] 多峰窗口提取 (${enabled.map(e => `${e.win.name}:${e.win.method}`).join(', ')})`,
+      `[7] 周期分组 (${polarCfg?.selectedGroup || 'mean'}) + 归一化=${polarCfg?.normalize ? 'on' : 'off'} + 2θ/4θ 谐波最小二乘拟合`
     ];
     const metaRows = [
       ['Field', 'Value'],
+      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (hasBaselineSub ? '已预处理 (未校对角度/波数)' : '未校对 (RAW)')],
+      ['Calibration_Notice', calibNotice],
       ['Source_File', matrix.fileName || ''],
       ['Spectral_Mode', modeId],
       ['X_Axis_Unit', unitTag],
@@ -266,6 +290,9 @@ class XlsxExporter {
       ['Si_Calibration_FWHM_cm-1', siCalibInfo?.fwhm ?? ''],
       ['Si_Calibration_SNR', siCalibInfo?.snr ?? ''],
       ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts in ${despikeInfo?.affectedSpectra || 0} spectra)` : 'off'],
+      ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
+      ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
+      ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Optical_Factor_k', polarCfg?.opticalFactor ?? 2],
@@ -283,10 +310,10 @@ class XlsxExporter {
     ];
 
     return this.createWorkbook([
+      { name: 'Acquisition_Metadata', rows: metaRows },
       { name: 'Fit_Summary', rows: summaryRows },
       { name: 'Polar_Mean_And_Fit', rows: meanRows },
-      { name: 'Raw_Angle_Series', rows: rawRows },
-      { name: 'Acquisition_Metadata', rows: metaRows }
+      { name: 'Raw_Angle_Series', rows: rawRows }
     ]);
   }
 
@@ -295,6 +322,123 @@ class XlsxExporter {
     if (!blob) return false;
     const prefix = String(payload?.spectralMode || '').startsWith('pl_') ? 'pl' : 'raman';
     this.download(blob, `${prefix}_multipeak_polar_${this.fileStamp()}.xlsx`);
+    return true;
+  }
+
+  /**
+   * Build a 3-sheet XLSX workbook for the processed full spectral matrix
+   * (after cosmic ray removal, wavenumber/eV calibration, and matrix baseline subtraction).
+   */
+  static buildProcessedMatrixWorkbook(payload) {
+    const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, spectralMode } = payload || {};
+    if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) return null;
+
+    const modeId = spectralMode || 'raman_cm';
+    const unitTag = modeId === 'pl_nm' ? 'nm' : (modeId === 'pl_ev' ? 'eV' : 'cm-1');
+    const axisLabel = modeId === 'pl_nm' ? 'Wavelength_nm' : (modeId === 'pl_ev' ? 'Photon_Energy_eV' : 'Raman_Shift_cm-1');
+    const axisPrec = modeId === 'pl_ev' ? 4 : 2;
+    const shiftOffNum = Number.isFinite(Number(shiftOffset)) ? Number(shiftOffset) : 0;
+    const angleOffNum = Number.isFinite(Number(polarCfg?.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
+    const startAngle = Number.isFinite(Number(polarCfg?.startAngle)) ? Number(polarCfg.startAngle) : 0;
+    const stepAngle = Number.isFinite(Number(polarCfg?.stepAngle)) ? Number(polarCfg.stepAngle) : 5;
+    const optFactor = Number.isFinite(Number(polarCfg?.opticalFactor)) ? Number(polarCfg.opticalFactor) : 2;
+    const rotDir = Number(polarCfg?.rotationDir) === -1 ? -1 : 1;
+
+    const hasShiftCalib = Math.abs(shiftOffNum) > 1e-6;
+    const hasAngleCalib = Math.abs(angleOffNum) > 1e-6;
+    const hasBaselineSub = Boolean(baselineInfo?.applied && baselineInfo.method && baselineInfo.method !== 'none');
+    const isCalibrated = hasShiftCalib || hasAngleCalib;
+    const dataLabel = matrix.fileName || '光谱矩阵';
+    const opsSummary = [];
+    if (despikeEnabled) opsSummary.push(`去宇宙射线 (${despikeInfo?.repairedPixels || 0} 点)`);
+    if (hasShiftCalib) opsSummary.push(`横轴校对 Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag}`);
+    if (hasBaselineSub) opsSummary.push(`扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
+    if (hasAngleCalib) opsSummary.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
+
+    const notice = isCalibrated
+      ? `【重要提示】数据 ${dataLabel} 经过校对（${opsSummary.join('；')}）。本工作簿 Processed_Spectrum_Matrix 为处理后的完整光谱矩阵。`
+      : opsSummary.length
+        ? `【已预处理】数据 ${dataLabel} 已执行预处理（${opsSummary.join('；')}），未施加波数/角度校对偏移。`
+        : `数据 ${dataLabel} 为未修改的原始光谱矩阵导出（Δω = 0, Δθ = 0°, 未扣背底）。`;
+
+    const opLog = [
+      `[1] 原始导入 (${dataLabel}, ${matrix.spectrumCount} 谱 × ${matrix.rowCount} 像素)`,
+      despikeEnabled ? `[2] 去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
+      hasShiftCalib ? `[3] 横轴校对 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校对: 0',
+      hasBaselineSub ? `[4] 矩阵扣背底 (${baselineInfo.method}, 均值扣除 ${baselineInfo.meanSubtracted ?? 0}, 负值归零=${baselineInfo.clampZero ? 'on' : 'off'})` : '[4] 矩阵扣背底: 关闭',
+      hasAngleCalib ? `[5] 偏振零位角矫正 (Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°)` : '[5] 偏振零位角矫正: 0°'
+    ];
+
+    const metaRows = [
+      ['Field', 'Value'],
+      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (opsSummary.length ? '已预处理 (未校对角度/波数)' : '未校对 (RAW)')],
+      ['Calibration_Notice', notice],
+      ['Export_Type', 'Processed_Full_Spectral_Matrix'],
+      ['Source_File', matrix.fileName || ''],
+      ['Spectral_Mode', modeId],
+      ['X_Axis_Unit', unitTag],
+      ['Exported_UTC', new Date().toISOString()],
+      ['Spectrum_Rows', matrix.rowCount],
+      ['Spectrum_Count', matrix.spectrumCount],
+      [`Axis_Range_${unitTag}`, `${matrix.shiftMin.toFixed(axisPrec)} to ${matrix.shiftMax.toFixed(axisPrec)}`],
+      [`Axis_Shift_Offset_${unitTag}`, shiftOffNum],
+      ['Si_Calibration_Temp_Preset', siCalibInfo?.tempPreset ?? ''],
+      ['Si_Calibration_Target_cm-1', siCalibInfo?.targetSi ?? ''],
+      ['Si_Calibration_Detected_SubPixel_cm-1', siCalibInfo?.detectedShift ?? ''],
+      ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts)` : 'off'],
+      ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
+      ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
+      ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
+      ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
+      ['Rayleigh_Mask', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
+      ['Angle_Zero_Offset_deg', angleOffNum],
+      ['Processing_Operations_Log', opLog.join(' | ')],
+      ['WITec_Header_Meta_JSON', JSON.stringify(matrix.witecMeta || {})]
+    ];
+
+    const nSpec = matrix.spectra.length;
+    const nRows = matrix.shiftAxis.length;
+    const matrixHeader = [axisLabel];
+    for (let s = 0; s < nSpec; s++) {
+      const optDeg = rotDir * (startAngle + s * stepAngle) * optFactor + angleOffNum;
+      matrixHeader.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
+    }
+    const matrixRows = [matrixHeader];
+    const meanRows = [[axisLabel, 'Mean_Intensity', 'Max_Intensity', 'Baseline_Mean_Subtracted']];
+    const baseMean = matrix.baselineMean || null;
+
+    for (let i = 0; i < nRows; i++) {
+      const xVal = Number(matrix.shiftAxis[i].toFixed(axisPrec));
+      const row = [xVal];
+      let sum = 0;
+      let maxV = -Infinity;
+      for (let s = 0; s < nSpec; s++) {
+        const v = matrix.spectra[s][i];
+        row.push(Number(v.toFixed(4)));
+        sum += v;
+        if (v > maxV) maxV = v;
+      }
+      matrixRows.push(row);
+      meanRows.push([
+        xVal,
+        Number((sum / nSpec).toFixed(4)),
+        Number(maxV.toFixed(4)),
+        baseMean ? Number(baseMean[i].toFixed(4)) : 0
+      ]);
+    }
+
+    return this.createWorkbook([
+      { name: 'Acquisition_Metadata', rows: metaRows },
+      { name: 'Processed_Spectrum_Matrix', rows: matrixRows },
+      { name: 'Mean_Spectrum', rows: meanRows }
+    ]);
+  }
+
+  static exportProcessedSpectrumMatrix(payload) {
+    const blob = this.buildProcessedMatrixWorkbook(payload);
+    if (!blob) return false;
+    const prefix = String(payload?.spectralMode || '').startsWith('pl_') ? 'pl' : 'raman';
+    this.download(blob, `${prefix}_processed_matrix_${this.fileStamp()}.xlsx`);
     return true;
   }
 
@@ -313,14 +457,25 @@ class XlsxExporter {
   static sheetXml(rows) {
     const rowXml = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => this.cellXml(value, c + 1, r + 1)).join('')}</row>`).join('');
     const count = Math.max(...rows.map(r => r.length), 1);
-    const cols = Array.from({ length: count }, (_, i) => `<col min="${i + 1}" max="${i + 1}" width="${i === 0 ? 14 : 18}" customWidth="1"/>`).join('');
+    const isKeyValSheet = rows[0]?.[0] === 'Field' && rows[0]?.[1] === 'Value';
+    const cols = Array.from({ length: count }, (_, i) => {
+      const width = isKeyValSheet ? (i === 0 ? 36 : 84) : (i === 0 ? 14 : 18);
+      return `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`;
+    }).join('');
     const filter = rows.length > 1 ? `<autoFilter ref="A1:${this.columnName(count)}${rows.length}"/>` : '';
     return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
   }
 
   static cellXml(value, col, row) {
     const ref = `${this.columnName(col)}${row}`;
-    const style = row === 1 ? ' s="1"' : typeof value === 'number' && Number.isFinite(value) ? ' s="2"' : '';
+    const isHighlight = row > 1 && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【重要提示】'));
+    const style = row === 1
+      ? ' s="1"'
+      : isHighlight
+        ? ' s="3"'
+        : typeof value === 'number' && Number.isFinite(value)
+          ? ' s="2"'
+          : '';
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
     if (value === null || value === undefined || value === '') return `<c r="${ref}"${style} t="inlineStr"><is><t></t></is></c>`;
     return `<c r="${ref}"${style} t="inlineStr"><is><t>${this.escapeXml(String(value))}</t></is></c>`;
@@ -339,7 +494,7 @@ class XlsxExporter {
     return `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Array.from({ length: count }, (_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${count + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
   }
 
-  static stylesXml() { return '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right><top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'; }
+  static stylesXml() { return '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><fonts count="3"><font><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right><top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'; }
 
   static zipStore(files) {
     const encoder = new TextEncoder(); const parts = []; const central = []; let offset = 0;

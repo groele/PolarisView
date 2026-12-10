@@ -776,7 +776,11 @@
               </div>
               <div style="display:flex;gap:0.4rem;margin-top:0.45rem;">
                 <button id="ramanBtnPaste" class="btn btn-secondary btn-sm" type="button" style="flex:1;">粘贴矩阵</button>
-                <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled>导出 Excel</button>
+                <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled title="导出多峰偏振拟合结果、原始角度与校准审计 (XLSX)">导出偏振 Excel</button>
+              </div>
+              <div style="display:flex;gap:0.35rem;margin-top:0.35rem;">
+                <button id="ramanBtnExportMatrixXlsx" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="导出经过去尖峰、波数校准与扣背底处理后的完整光谱矩阵 (XLSX)">导出处理后矩阵 (XLSX)</button>
+                <button id="ramanBtnExportMatrixCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后完整光谱矩阵 (CSV)">矩阵 CSV</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
                 <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
@@ -833,6 +837,23 @@
                       </span>
                       <span id="ramanDespikeBadge" class="badge badge-secondary" style="font-size:0.65rem;">关闭</span>
                     </label>
+                    <div style="display:flex;flex-direction:column;gap:0.3rem;margin-top:0.4rem;padding-top:0.35rem;border-top:1px dashed var(--border-subtle);">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.35rem;">
+                        <label class="form-label" for="ramanSelectBaseline" style="margin:0;white-space:nowrap;">光谱矩阵扣背底:</label>
+                        <span id="ramanBaselineBadge" class="badge badge-secondary" style="font-size:0.65rem;">关闭</span>
+                      </div>
+                      <select id="ramanSelectBaseline" class="select-input" style="padding:0.2rem 0.35rem;font-size:0.72rem;" title="对整个光谱矩阵逐谱扣除暗底或荧光背景（非破坏性，保留原始数据）">
+                        <option value="none" selected>不扣除背景（原始光谱）</option>
+                        <option value="min_const">常数暗底（逐谱最小值）</option>
+                        <option value="percentile_const">5% 分位暗底（抗暗噪点）</option>
+                        <option value="linear_ends">两端线性背底（首尾斜坡）</option>
+                        <option value="poly2_iter">迭代二次多项式（荧光背底）</option>
+                      </select>
+                      <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.71rem;color:var(--text-muted);cursor:pointer;">
+                        <input type="checkbox" id="ramanChkBaselineClamp">
+                        <span>扣背底后负值归零（可选）</span>
+                      </label>
+                    </div>
                     <div id="ramanRowSiCalib" style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.4rem;padding-top:0.35rem;border-top:1px dashed var(--border-subtle);">
                       <div style="display:flex;align-items:center;gap:0.35rem;">
                         <label id="ramanLblShiftOffset" class="form-label" for="ramanInputShiftOffset" style="margin:0;white-space:nowrap;">波数校准 Δω:</label>

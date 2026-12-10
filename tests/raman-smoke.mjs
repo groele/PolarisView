@@ -44,7 +44,7 @@ const xlsxBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
 assert.ok(xlsxBlob && xlsxBlob.size > 1000, 'Exported XLSX blob too small');
 const exportedAb = await xlsxBlob.arrayBuffer();
 const parsedExport = await XlsxReader.parseXlsxBuffer(exportedAb);
-assert.deepEqual(parsedExport.sheetNames, ['Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series', 'Acquisition_Metadata']);
+assert.deepEqual(parsedExport.sheetNames, ['Acquisition_Metadata', 'Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series']);
 assert.equal(parsedExport.sheets.Fit_Summary.length, 4);
 assert.equal(parsedExport.sheets.Raw_Angle_Series.length, 74);
 const polarMeanRows = parsedExport.sheets.Polar_Mean_And_Fit;
@@ -178,13 +178,37 @@ const dualBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
 });
 const dualAb = await dualBlob.arrayBuffer();
 const dualParsed = await XlsxReader.parseXlsxBuffer(dualAb);
+assert.equal(dualParsed.sheetNames[0], 'Acquisition_Metadata', 'Acquisition_Metadata must be the first sheet');
 assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Depol_Ratio_rho'));
 assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Fit_Theta_Max_deg_Primary'));
 assert.ok(dualParsed.sheets.Fit_Summary[0].includes('Measured_Theta_Max_deg_Ref'));
 assert.ok(dualParsed.sheets.Raw_Angle_Series[0].includes('Raw_Optical_Angle_deg'));
 assert.ok(dualParsed.sheets.Raw_Angle_Series[0].includes('Calibrated_Optical_Angle_deg'));
 const dualMeta = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
+assert.ok(String(dualMeta.Calibration_Status || '').includes('已校对'));
+assert.ok(String(dualMeta.Calibration_Notice || '').includes('经过校对'));
 assert.ok(String(dualMeta.Processing_Operations_Log || '').includes('[1]'));
+
+// 3g-2. Test matrix background subtraction & processed full spectral matrix XLSX export
+const baseSubRes = RamanEngine.subtractMatrixBaseline(calMatrix, 'poly2_iter', { clampZero: true, rayleighEnabled: true, rayleighMin: -50, rayleighMax: 50 });
+assert.equal(baseSubRes.applied, true);
+assert.ok(baseSubRes.meanSubtracted > 100, `Expected significant baseline subtraction on demo matrix, got ${baseSubRes.meanSubtracted}`);
+assert.ok(baseSubRes.matrix.spectra[0].every(v => v >= 0), 'Clamped matrix must be non-negative');
+const matBlob = XlsxExporter.buildProcessedMatrixWorkbook({
+  matrix: baseSubRes.matrix,
+  polarCfg: { startAngle: 0, stepAngle: 5, opticalFactor: 2, angleOffset: 15, rotationDir: 1 },
+  rayleighCfg: { enabled: true, min: -50, max: 50 },
+  stokesOnly: true,
+  shiftOffset: siCal.offset,
+  baselineInfo: baseSubRes,
+  spectralMode: 'raman_cm'
+});
+const matParsed = await XlsxReader.parseXlsxBuffer(await matBlob.arrayBuffer());
+assert.deepEqual(matParsed.sheetNames, ['Acquisition_Metadata', 'Processed_Spectrum_Matrix', 'Mean_Spectrum']);
+assert.equal(matParsed.sheets.Processed_Spectrum_Matrix.length, calMatrix.rowCount + 1);
+const matMeta = Object.fromEntries(matParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
+assert.ok(String(matMeta.Calibration_Notice || '').includes('经过校对'));
+assert.equal(matMeta.Matrix_Baseline_Method, 'poly2_iter');
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Mean'));
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Fitted'));
 const metaMap = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));

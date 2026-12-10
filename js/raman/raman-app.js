@@ -17,6 +17,7 @@ class RamanStudioApp {
     this.refRawMatrix = null;
     this.refMatrix = null;
     this.lastDespikeInfo = { repairedPixels: 0, affectedSpectra: 0 };
+    this.lastBaselineInfo = { method: 'none', clampZero: false, applied: false, meanSubtracted: 0 };
     this.lastShiftOffset = 0;
     this.summary = null;
     this.windows = [];
@@ -853,6 +854,7 @@ class RamanStudioApp {
     const reRenderIds = [
       'ramanChkStokesOnly', 'ramanChkRayleigh', 'ramanInputRayleighMin', 'ramanInputRayleighMax',
       'ramanChkDespike', 'ramanInputShiftOffset',
+      'ramanSelectBaseline', 'ramanChkBaselineClamp',
       'ramanSelectOpticalFactor', 'ramanSelectPolarConfig', 'ramanSelectRotationDir',
       'ramanInputStartAngle', 'ramanInputStepAngle', 'ramanInputAngleOffset',
       'ramanSelectSpectrumDisplay', 'ramanSelectGroup', 'ramanSelectCycleMode',
@@ -888,6 +890,8 @@ class RamanStudioApp {
     }
 
     // 偏振零位角矫正 Δθ 事件已委托至 RamanCalibrationController.bindEvents()
+    document.getElementById('ramanBtnExportMatrixXlsx')?.addEventListener('click', () => this.exportProcessedMatrixXlsx());
+    document.getElementById('ramanBtnExportMatrixCsv')?.addEventListener('click', () => this.exportProcessedMatrixCsv());
 
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
       const idx = Number(e.target.value);
@@ -1131,6 +1135,32 @@ class RamanStudioApp {
     if (Math.abs(shiftOffset) > 1e-6) {
       working = RamanEngine.applyShiftOffset(working, shiftOffset);
     }
+    const baseMethod = document.getElementById('ramanSelectBaseline')?.value || 'none';
+    const baseClamp = Boolean(document.getElementById('ramanChkBaselineClamp')?.checked);
+    if (baseMethod !== 'none') {
+      const rayCfg = this.getRayleighConfig();
+      const bRes = RamanEngine.subtractMatrixBaseline(working, baseMethod, {
+        clampZero: baseClamp,
+        rayleighEnabled: Boolean(rayCfg.enabled),
+        rayleighMin: rayCfg.min,
+        rayleighMax: rayCfg.max
+      });
+      working = bRes.matrix;
+      if (updateBadge) {
+        this.lastBaselineInfo = {
+          method: bRes.method,
+          clampZero: bRes.clampZero,
+          applied: bRes.applied,
+          meanSubtracted: bRes.meanSubtracted
+        };
+        const bBadge = document.getElementById('ramanBaselineBadge');
+        if (bBadge) bBadge.textContent = bRes.applied ? `已扣均值 ${bRes.meanSubtracted}` : '关闭';
+      }
+    } else if (updateBadge) {
+      this.lastBaselineInfo = { method: 'none', clampZero: false, applied: false, meanSubtracted: 0 };
+      const bBadge = document.getElementById('ramanBaselineBadge');
+      if (bBadge) bBadge.textContent = '关闭';
+    }
     return working;
   }
 
@@ -1194,9 +1224,13 @@ class RamanStudioApp {
     document.getElementById('ramanBtnExportCsv').disabled = matrix.isSingleSpectrum;
     const xlMain = document.getElementById('ramanBtnExportExcel');
     const xlSide = document.getElementById('ramanBtnExportExcelSidebar');
+    const matXlsx = document.getElementById('ramanBtnExportMatrixXlsx');
+    const matCsv = document.getElementById('ramanBtnExportMatrixCsv');
     const montageBtn = document.getElementById('ramanBtnExportMontage');
     if (xlMain) xlMain.disabled = matrix.isSingleSpectrum;
     if (xlSide) xlSide.disabled = matrix.isSingleSpectrum;
+    if (matXlsx) matXlsx.disabled = false;
+    if (matCsv) matCsv.disabled = false;
     if (montageBtn) montageBtn.disabled = matrix.isSingleSpectrum;
 
     const rangeEl = document.getElementById('ramanRangeSingleSpec');
@@ -2573,6 +2607,7 @@ class RamanStudioApp {
         tempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
         targetSi: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84
       },
+      baselineInfo: this.lastBaselineInfo,
       spectralMode: this.spectralMode
     });
     if (ok) {
@@ -2580,6 +2615,61 @@ class RamanStudioApp {
     } else {
       alert('请至少启用一个峰位窗口后再导出 Excel');
     }
+  }
+
+  exportProcessedMatrixXlsx() {
+    if (!this.matrix) return;
+    if (typeof XlsxExporter === 'undefined' || !XlsxExporter.exportProcessedSpectrumMatrix) {
+      alert('Excel 导出模块未加载');
+      return;
+    }
+    const ok = XlsxExporter.exportProcessedSpectrumMatrix({
+      matrix: this.matrix,
+      polarCfg: this.getPolarConfig(),
+      rayleighCfg: this.getRayleighConfig(),
+      stokesOnly: this.getAxisSpec().kind === 'raman' && Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
+      despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+      despikeInfo: this.lastDespikeInfo,
+      shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+      siCalibInfo: this.calibration?.getSiCalibSummary?.() || this.lastSiCalibInfo || {
+        tempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
+        targetSi: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84
+      },
+      baselineInfo: this.lastBaselineInfo,
+      spectralMode: this.spectralMode
+    });
+    if (ok) {
+      this.showToast('已导出处理后完整光谱矩阵 Excel (.xlsx)');
+    }
+  }
+
+  exportProcessedMatrixCsv() {
+    if (!this.matrix) return;
+    const spec = this.getAxisSpec();
+    const polarCfg = this.getPolarConfig();
+    const rotDir = polarCfg.rotationDir === -1 ? -1 : 1;
+    const axisLabel = this.spectralMode === 'pl_nm' ? 'Wavelength_nm' : (this.spectralMode === 'pl_ev' ? 'Photon_Energy_eV' : 'Raman_Shift_cm-1');
+    const headers = [axisLabel];
+    for (let s = 0; s < this.matrix.spectra.length; s++) {
+      const optDeg = rotDir * (polarCfg.startAngle + s * polarCfg.stepAngle) * polarCfg.opticalFactor + (polarCfg.angleOffset || 0);
+      headers.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
+    }
+    const lines = [headers.join(',')];
+    const prec = this.spectralMode === 'pl_ev' ? 4 : 2;
+    for (let i = 0; i < this.matrix.shiftAxis.length; i++) {
+      const row = [this.matrix.shiftAxis[i].toFixed(prec)];
+      for (let s = 0; s < this.matrix.spectra.length; s++) {
+        row.push(this.matrix.spectra[s][i].toFixed(4));
+      }
+      lines.push(row.join(','));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${spec.kind}_processed_matrix_${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    this.showToast('已导出处理后完整光谱矩阵 CSV');
   }
 
   exportMultiCsv() {

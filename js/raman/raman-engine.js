@@ -597,6 +597,139 @@ class RamanEngine {
     };
   }
 
+  /**
+   * Non-destructively subtract background/baseline across every spectrum in a spectral matrix.
+   * Supported methods: 'none' | 'min_const' | 'percentile_const' | 'linear_ends' | 'poly2_iter'
+   */
+  static subtractMatrixBaseline(matrix, method = 'none', options = {}) {
+    if (!matrix || !method || method === 'none') {
+      return { matrix, method: 'none', applied: false, meanSubtracted: 0, baselineMean: null };
+    }
+    const { shiftAxis, spectra } = matrix;
+    const nRows = shiftAxis.length;
+    const nSpec = spectra.length;
+    const clampZero = Boolean(options.clampZero);
+    const rayEnabled = Boolean(options.rayleighEnabled);
+    const rayMin = Number.isFinite(options.rayleighMin) ? options.rayleighMin : -50;
+    const rayMax = Number.isFinite(options.rayleighMax) ? options.rayleighMax : 50;
+
+    const activeIdx = [];
+    for (let i = 0; i < nRows; i++) {
+      const x = shiftAxis[i];
+      if (!rayEnabled || x < rayMin || x > rayMax) activeIdx.push(i);
+    }
+    if (activeIdx.length < 3) {
+      return { matrix, method, applied: false, meanSubtracted: 0, baselineMean: null };
+    }
+
+    const x0 = shiftAxis[activeIdx[0]];
+    const x1 = shiftAxis[activeIdx[activeIdx.length - 1]];
+    const xSpan = Math.max(1e-9, x1 - x0);
+    const uAll = new Float64Array(nRows);
+    for (let i = 0; i < nRows; i++) uAll[i] = (shiftAxis[i] - x0) / xSpan;
+
+    const solve3x3 = (A, b) => {
+      const M = A.map((r, i) => [...r, b[i]]);
+      for (let col = 0; col < 3; col++) {
+        let piv = col;
+        for (let r = col + 1; r < 3; r++) {
+          if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        }
+        if (Math.abs(M[piv][col]) < 1e-12) return [b[0] / Math.max(1, A[0][0]), 0, 0];
+        [M[col], M[piv]] = [M[piv], M[col]];
+        const div = M[col][col];
+        for (let j = col; j < 4; j++) M[col][j] /= div;
+        for (let r = 0; r < 3; r++) {
+          if (r === col) continue;
+          const f = M[r][col];
+          for (let j = col; j < 4; j++) M[r][j] -= f * M[col][j];
+        }
+      }
+      return [M[0][3], M[1][3], M[2][3]];
+    };
+
+    const baselineMean = new Float64Array(nRows);
+    const outSpectra = new Array(nSpec);
+    let totalSub = 0;
+    let totalCount = 0;
+
+    for (let s = 0; s < nSpec; s++) {
+      const src = spectra[s];
+      const base = new Float64Array(nRows);
+
+      if (method === 'min_const') {
+        let minV = Infinity;
+        for (const i of activeIdx) if (src[i] < minV) minV = src[i];
+        base.fill(Number.isFinite(minV) ? minV : 0);
+      } else if (method === 'percentile_const') {
+        const vals = activeIdx.map(i => src[i]).sort((a, b) => a - b);
+        const pIdx = Math.min(vals.length - 1, Math.max(0, Math.floor(vals.length * 0.05)));
+        base.fill(vals[pIdx] || 0);
+      } else if (method === 'linear_ends') {
+        const edgeN = Math.max(1, Math.floor(activeIdx.length * 0.05));
+        const leftVals = activeIdx.slice(0, edgeN).map(i => src[i]).sort((a, b) => a - b);
+        const rightVals = activeIdx.slice(-edgeN).map(i => src[i]).sort((a, b) => a - b);
+        const yL = leftVals[Math.floor(leftVals.length / 2)];
+        const yR = rightVals[Math.floor(rightVals.length / 2)];
+        for (let i = 0; i < nRows; i++) {
+          base[i] = yL + (yR - yL) * uAll[i];
+        }
+      } else if (method === 'poly2_iter') {
+        // Iterative asymmetric 2nd-order polynomial (ModPoly) for smooth fluorescence background
+        const work = activeIdx.map(i => src[i]);
+        let coeffs = [0, 0, 0];
+        for (let iter = 0; iter < 12; iter++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+          let t0 = 0, t1 = 0, t2 = 0;
+          for (let k = 0; k < activeIdx.length; k++) {
+            const u = uAll[activeIdx[k]];
+            const u2 = u * u;
+            const y = work[k];
+            s0 += 1; s1 += u; s2 += u2; s3 += u2 * u; s4 += u2 * u2;
+            t0 += y; t1 += u * y; t2 += u2 * y;
+          }
+          coeffs = solve3x3([[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]], [t0, t1, t2]);
+          for (let k = 0; k < activeIdx.length; k++) {
+            const u = uAll[activeIdx[k]];
+            const fit = coeffs[0] + coeffs[1] * u + coeffs[2] * u * u;
+            if (work[k] > fit) work[k] = fit;
+          }
+        }
+        for (let i = 0; i < nRows; i++) {
+          const u = uAll[i];
+          base[i] = coeffs[0] + coeffs[1] * u + coeffs[2] * u * u;
+        }
+      }
+
+      const dst = new Float64Array(nRows);
+      for (let i = 0; i < nRows; i++) {
+        const diff = src[i] - base[i];
+        dst[i] = clampZero ? Math.max(0, diff) : diff;
+        baselineMean[i] += base[i] / nSpec;
+      }
+      for (const i of activeIdx) {
+        totalSub += base[i];
+        totalCount++;
+      }
+      outSpectra[s] = dst;
+    }
+
+    return {
+      matrix: {
+        ...matrix,
+        spectra: outSpectra,
+        baselineMethod: method,
+        baselineClampZero: clampZero,
+        baselineMean
+      },
+      method,
+      clampZero,
+      applied: true,
+      meanSubtracted: totalCount > 0 ? Number((totalSub / totalCount).toFixed(2)) : 0,
+      baselineMean
+    };
+  }
+
   static evalHarmonicFit(coeffs, deg) {
     if (!coeffs) return null;
     const rad = (deg * Math.PI) / 180;
