@@ -418,6 +418,54 @@
   background: #991b1b;
 }
 
+/* 偏振零位角矫正快捷栏 */
+.raman-angle-cal-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  padding: 0.36rem 0.55rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+}
+.raman-angle-cal-label {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+.raman-angle-cal-bar input[type="range"] {
+  flex: 1 1 130px;
+  min-width: 110px;
+  max-width: 240px;
+  accent-color: var(--primary-600);
+}
+.raman-angle-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  color: var(--text-muted);
+}
+.raman-angle-num-wrap input {
+  width: 4.1rem;
+  padding: 0.16rem 0.32rem;
+  font-size: 0.72rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.raman-angle-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  flex-wrap: wrap;
+}
+.raman-angle-presets .btn.active {
+  background: var(--primary-600);
+  color: #ffffff;
+  border-color: var(--primary-600);
+}
+
 @media (max-width: 1100px) {
   #appBody[data-workspace-mode="raman"] #appSidebar .sidebar-content {
     flex: 0 1 auto;

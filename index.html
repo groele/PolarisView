@@ -151,6 +151,24 @@
                 </label>
                 <input type="number" id="angleMultiplier" class="input-text" value="10" step="1">
               </div>
+
+              <div class="form-group" style="margin-top: 0.5rem;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:0.35rem;margin-bottom:0.25rem;">
+                  <label class="form-label" for="singleAngleOffset" style="margin:0;" title="补偿仪器零位与真实晶轴/偏振方向之间的固定偏转角">偏振零位矫正 Δθ (°)</label>
+                  <button id="btnSingleZeroToFit" class="btn btn-secondary btn-xs" type="button" title="以当前马吕斯拟合主轴 θ₀ 一键归零">以拟合 θ₀ 归零</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:0.4rem;">
+                  <input type="range" id="singleRangeAngleOffset" min="-180" max="180" step="0.5" value="0" style="flex:1;">
+                  <input type="number" id="singleAngleOffset" class="input-text" value="0" min="-180" max="180" step="0.5" style="width:4.4rem;text-align:right;">
+                </div>
+                <div style="display:flex;gap:0.25rem;flex-wrap:wrap;margin-top:0.3rem;">
+                  <button class="btn btn-secondary btn-xs" type="button" data-single-angle-preset="-90">-90°</button>
+                  <button class="btn btn-secondary btn-xs" type="button" data-single-angle-preset="-45">-45°</button>
+                  <button class="btn btn-secondary btn-xs" type="button" data-single-angle-preset="0">0° 复位</button>
+                  <button class="btn btn-secondary btn-xs" type="button" data-single-angle-preset="45">+45°</button>
+                  <button class="btn btn-secondary btn-xs" type="button" data-single-angle-preset="90">+90°</button>
+                </div>
+              </div>
             </div>
 
             <!-- 样品光学显微照片联动 (微区偏振叠加) -->
@@ -1342,6 +1360,26 @@
                   <span>标示 θmax 方向线</span>
                 </label>
               </div>
+            </div>
+
+            <!-- 偏振零位角矫正快捷栏（实时旋转全部极化图与拟合主轴） -->
+            <div class="raman-angle-cal-bar" role="group" aria-label="偏振零位角矫正">
+              <span class="raman-angle-cal-label" title="补偿仪器光路零位与样品真实偏振方向之间的固定偏转角">偏振角矫正 Δθ</span>
+              <button id="ramanBtnAngleMinus" class="btn btn-secondary btn-xs" type="button" title="偏转角 -1°">-1°</button>
+              <input type="range" id="ramanRangeAngleOffset" min="-180" max="180" step="0.5" value="0" aria-label="偏振零位矫正滑块">
+              <button id="ramanBtnAnglePlus" class="btn btn-secondary btn-xs" type="button" title="偏转角 +1°">+1°</button>
+              <div class="raman-angle-num-wrap">
+                <input type="number" id="ramanQuickAngleOffset" class="input-text" value="0" min="-180" max="180" step="0.5" aria-label="偏振零位矫正角度">
+                <span>°</span>
+              </div>
+              <div class="raman-angle-presets">
+                <button class="btn btn-secondary btn-xs" type="button" data-raman-angle-preset="-90">-90°</button>
+                <button class="btn btn-secondary btn-xs" type="button" data-raman-angle-preset="-45">-45°</button>
+                <button class="btn btn-secondary btn-xs" type="button" data-raman-angle-preset="0">0° 复位</button>
+                <button class="btn btn-secondary btn-xs" type="button" data-raman-angle-preset="45">+45°</button>
+                <button class="btn btn-secondary btn-xs" type="button" data-raman-angle-preset="90">+90°</button>
+              </div>
+              <button id="ramanBtnZeroToPeak" class="btn btn-primary btn-xs" type="button" title="将当前选中峰的极大值角 θmax 设为 0° 基准">以当前峰 θmax 归零</button>
             </div>
 
             <div id="ramanPreviewContainer" class="raman-preview-grid single-overlay">

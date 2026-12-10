@@ -141,6 +141,24 @@ class PolarizationApp {
       });
     }
 
+    // 单通道偏振零位角矫正 Δθ
+    const singleAngleOffset = document.getElementById('singleAngleOffset');
+    const singleRangeAngleOffset = document.getElementById('singleRangeAngleOffset');
+    singleRangeAngleOffset?.addEventListener('input', (e) => this.setSingleAngleOffset(parseFloat(e.target.value)));
+    singleAngleOffset?.addEventListener('change', (e) => this.setSingleAngleOffset(parseFloat(e.target.value)));
+    document.querySelectorAll('[data-single-angle-preset]').forEach(btn => {
+      btn.addEventListener('click', () => this.setSingleAngleOffset(parseFloat(btn.dataset.singleAnglePreset)));
+    });
+    document.getElementById('btnSingleZeroToFit')?.addEventListener('click', () => {
+      const theta0 = parseFloat(this.parsedState?.fitResult?.params?.theta0);
+      if (!Number.isFinite(theta0)) return;
+      const cur = this.getSingleAngleOffset();
+      let next = cur - theta0;
+      next = ((((next + 180) % 360) + 360) % 360) - 180;
+      if (next <= -180) next += 360;
+      this.setSingleAngleOffset(Number(next.toFixed(1)));
+    });
+
     // 快捷粘贴与清空按钮
     document.getElementById('btnSinglePasteText')?.addEventListener('click', async () => {
       const requestId = ++this.dataImportId;
@@ -2043,6 +2061,16 @@ class PolarizationApp {
       const groups = analysisMode === 'independent_cycles'
         ? DataParser.extractIndependentCycles(processedPoints, 360, 3)
         : DataParser.extractGroups(processedPoints, groupConfigs, multiplier, autoPhaseLock);
+      const angleOffset = this.getSingleAngleOffset();
+      if (Math.abs(angleOffset) > 1e-9) {
+        groups.forEach(g => {
+          g.points = g.points.map(p => ({
+            ...p,
+            originalAngle: Number.isFinite(p.originalAngle) ? p.originalAngle + angleOffset : p.originalAngle,
+            relAngle: Number((((p.relAngle + angleOffset) % 360) + 360) % 360)
+          })).sort((a, b) => a.relAngle - b.relAngle);
+        });
+      }
       const activeGroups = groups.filter(g => this.analysisGroupVisibility[g.id] !== false);
       const pointsForFit = activeGroups.flatMap(g => g.points.map(p => ({
         angle: p.relAngle,
@@ -2090,6 +2118,7 @@ class PolarizationApp {
           parserDiagnostics: this.parserDiagnostics,
           experiment: this.getExperimentMetadata(),
           angleMultiplier: multiplier,
+          angleOffsetDeg: angleOffset,
           analysisMode,
           baseline: { algorithm: bgAlgo, options: bgOptions, clampZero },
           phaseAlignment: autoPhaseLock ? 'automatic peak alignment (visualization only)' : 'off',
@@ -2211,6 +2240,27 @@ class PolarizationApp {
     this.analysisGroupVisibility = { group1: true, group2: true, group3: true };
     this.chartManager.setGroupVisibility(this.analysisGroupVisibility);
     this.processAndRender();
+  }
+
+  getSingleAngleOffset() {
+    const val = parseFloat(document.getElementById('singleAngleOffset')?.value);
+    return Number.isFinite(val) ? val : 0;
+  }
+
+  setSingleAngleOffset(rawDeg) {
+    let val = Number.isFinite(rawDeg) ? rawDeg : 0;
+    if (val > 180) val = ((val + 180) % 360) - 180;
+    if (val < -180) val = ((((val + 180) % 360) + 360) % 360) - 180;
+    val = Number(val.toFixed(1));
+    const inp = document.getElementById('singleAngleOffset');
+    const range = document.getElementById('singleRangeAngleOffset');
+    if (inp) inp.value = String(val);
+    if (range) range.value = String(val);
+    document.querySelectorAll('[data-single-angle-preset]').forEach(btn => {
+      const p = parseFloat(btn.dataset.singleAnglePreset);
+      btn.classList.toggle('active', Math.abs(p - val) < 0.05);
+    });
+    if (this.currentRawPoints.length) this.processAndRender();
   }
 
   applyTheme(theme) {

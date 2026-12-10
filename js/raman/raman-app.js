@@ -74,6 +74,7 @@ class RamanStudioApp {
       if (saved.angleOffset !== undefined) {
         const el = document.getElementById('ramanInputAngleOffset');
         if (el) el.value = String(saved.angleOffset);
+        this.syncAngleOffsetControls(Number(saved.angleOffset) || 0);
       }
       if (saved.shiftOffset !== undefined) {
         const el = document.getElementById('ramanInputShiftOffset');
@@ -367,6 +368,31 @@ class RamanStudioApp {
     this.chartTheme = theme;
     this.renderSpectrumChart();
     this.previewChartOptions.forEach((buildOption, chart) => chart.setOption(buildOption()));
+  }
+
+  syncAngleOffsetControls(deg) {
+    const val = Number.isFinite(deg) ? Number(Math.max(-180, Math.min(180, deg)).toFixed(1)) : 0;
+    const inp = document.getElementById('ramanInputAngleOffset');
+    const quick = document.getElementById('ramanQuickAngleOffset');
+    const range = document.getElementById('ramanRangeAngleOffset');
+    if (inp) inp.value = String(val);
+    if (quick) quick.value = String(val);
+    if (range) range.value = String(val);
+    document.querySelectorAll('[data-raman-angle-preset]').forEach(btn => {
+      const p = Number(btn.dataset.ramanAnglePreset);
+      btn.classList.toggle('active', Math.abs(p - val) < 0.05);
+    });
+    return val;
+  }
+
+  setAngleOffset(rawDeg, { recompute = true } = {}) {
+    let val = Number.isFinite(rawDeg) ? rawDeg : 0;
+    if (val > 180) val = ((val + 180) % 360) - 180;
+    if (val < -180) val = ((((val + 180) % 360) + 360) % 360) - 180;
+    this.syncAngleOffsetControls(val);
+    this.updateParamSummaryBadge();
+    this.savePreferences();
+    if (recompute) this.recomputeAndRender();
   }
 
   snapToLocalPeak(clickedShift, searchRadius = null) {
@@ -840,11 +866,51 @@ class RamanStudioApp {
         if (['ramanInputStartAngle', 'ramanInputStepAngle', 'ramanSelectOpticalFactor'].includes(id)) {
           this.syncScanPresetSelection();
         }
+        if (id === 'ramanInputAngleOffset') {
+          this.syncAngleOffsetControls(Number(document.getElementById(id).value) || 0);
+        }
         this.updateParamSummaryBadge();
         this.savePreferences();
         this.recomputeAndRender();
       });
     }
+
+    // 偏振零位角矫正快捷栏联动
+    document.getElementById('ramanRangeAngleOffset')?.addEventListener('input', (e) => {
+      this.setAngleOffset(Number(e.target.value));
+    });
+    document.getElementById('ramanQuickAngleOffset')?.addEventListener('change', (e) => {
+      this.setAngleOffset(Number(e.target.value));
+    });
+    document.getElementById('ramanBtnAngleMinus')?.addEventListener('click', () => {
+      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
+      this.setAngleOffset(cur - 1);
+    });
+    document.getElementById('ramanBtnAnglePlus')?.addEventListener('click', () => {
+      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
+      this.setAngleOffset(cur + 1);
+    });
+    document.querySelectorAll('[data-raman-angle-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.setAngleOffset(Number(btn.dataset.ramanAnglePreset));
+      });
+    });
+    document.getElementById('ramanBtnZeroToPeak')?.addEventListener('click', () => {
+      const active = this.getActiveWindow();
+      const target = this.extractedList?.find(e => e.win.id === active?.id) || this.extractedList?.[0];
+      const thetaMax = target?.result?.stats?.thetaMax;
+      if (!Number.isFinite(thetaMax)) {
+        this.showToast('请先载入光谱并完成拟合后再执行主轴归零。', true);
+        return;
+      }
+      const cur = Number(document.getElementById('ramanInputAngleOffset')?.value) || 0;
+      let next = cur - thetaMax;
+      next = ((((next + 180) % 360) + 360) % 360) - 180;
+      if (next <= -180) next += 360;
+      next = Number(next.toFixed(1));
+      this.setAngleOffset(next);
+      this.showToast(`已将 ${target.win.name} 主轴归零（Δθ = ${next >= 0 ? '+' : ''}${next.toFixed(1)}°）`);
+    });
 
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
       const idx = Number(e.target.value);
