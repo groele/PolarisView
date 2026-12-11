@@ -1360,6 +1360,10 @@
                   <input type="checkbox" id="ramanChkSnapPeak" checked>
                   <span>自动吸附峰顶</span>
                 </label>
+                <label style="display:flex;align-items:center;gap:0.25rem;font-size:0.72rem;cursor:pointer;" title="开启后框选、拖动边缘或移动窗口时自动锁定区间内最高峰顶为中心，并保持左右对称缝宽">
+                  <input type="checkbox" id="ramanChkSymPeakLock" checked>
+                  <span>中心锁峰(左右对称)</span>
+                </label>
                 <select id="ramanSelectClickAction" class="select-input" style="width:auto;padding:0.2rem 0.4rem;font-size:0.72rem;">
                   <option value="move" selected>点击: 移动当前窗口</option>
                   <option value="create">点击: 新建峰位窗口</option>
@@ -1376,18 +1380,21 @@
                 <span id="ramanQuickName">当前窗口</span>
               </div>
               <div class="raman-quick-ctrl">
-                <label id="ramanLblQuickCenterTitle">中心峰位 ω₀</label>
+                <label id="ramanLblQuickCenterTitle" for="ramanInputQuickCenter">中心峰位 ω₀</label>
                 <button id="ramanBtnCenterMinus" class="btn btn-secondary btn-xs" type="button">-1</button>
                 <input type="range" id="ramanRangeQuickCenter" min="50" max="600" step="0.5" value="151.4">
                 <button id="ramanBtnCenterPlus" class="btn btn-secondary btn-xs" type="button">+1</button>
-                <span id="ramanLblQuickCenter" class="raman-mono">151.4 cm⁻¹</span>
+                <input type="number" id="ramanInputQuickCenter" class="num-input raman-mono" step="0.1" value="151.4" aria-label="中心峰位数值" style="width:76px;padding:0.16rem 0.35rem;font-size:0.74rem;text-align:right;">
+                <span id="ramanLblQuickCenter" class="raman-mono" style="font-size:0.72rem;color:var(--text-muted);">cm⁻¹</span>
               </div>
               <div class="raman-quick-ctrl">
-                <label id="ramanLblQuickHwTitle">半缝宽 ±Δω</label>
+                <label id="ramanLblQuickHwTitle" for="ramanInputQuickHw">半缝宽 ±Δω</label>
                 <button id="ramanBtnHwMinus" class="btn btn-secondary btn-xs" type="button">-0.5</button>
                 <input type="range" id="ramanRangeQuickHw" min="0.5" max="30" step="0.5" value="5">
                 <button id="ramanBtnHwPlus" class="btn btn-secondary btn-xs" type="button">+0.5</button>
-                <span id="ramanLblQuickHw" class="raman-mono">±5.0 cm⁻¹</span>
+                <span style="font-size:0.72rem;color:var(--text-muted);">±</span>
+                <input type="number" id="ramanInputQuickHw" class="num-input raman-mono" step="0.5" min="0.001" value="5.0" aria-label="半缝宽数值" style="width:62px;padding:0.16rem 0.35rem;font-size:0.74rem;text-align:right;">
+                <span id="ramanLblQuickHw" class="raman-mono" style="font-size:0.72rem;color:var(--text-muted);">cm⁻¹</span>
                 <button id="ramanBtnSyncHwAll" class="btn btn-secondary btn-xs" type="button" title="将当前半缝宽一键同步到全部峰位窗口">同步全部</button>
               </div>
             </div>

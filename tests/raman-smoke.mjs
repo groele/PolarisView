@@ -334,4 +334,47 @@ assert.ok(Math.abs(calib.offset - (si165 - truePeak)) < 0.05, `Unexpected offset
 assert.ok(calib.fwhm > 1.8 && calib.fwhm < 2.6, `Expected FWHM ~2.2, got ${calib.fwhm}`);
 assert.ok(calib.snr > 20, `Expected high SNR, got ${calib.snr}`);
 
-console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 4-sheet 0-360 XLSX round-trip, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K)${localTested ? ', and local Raman LP.xlsx' : ''}`);
+// 8. Test neighboring orthogonal peak shoulder overshoot protection & area_min_bg mode
+const closeAxis = [];
+for (let x = 125; x <= 160; x += 0.5) closeAxis.push(Number(x.toFixed(2)));
+const closeSpectra = [];
+for (let sIdx = 0; sIdx < 37; sIdx++) {
+  const optDeg = sIdx * 10; // 0..360 deg
+  const rad = (optDeg * Math.PI) / 180;
+  // Strong neighbor at 137.2 cm^-1 peaking at 110 deg (orthogonal to 144.5 cm^-1 peaking at 20 deg)
+  const amp137 = 1000 * Math.pow(Math.cos(rad - (110 * Math.PI) / 180), 2);
+  const amp144 = 400 * Math.pow(Math.cos(rad - (20 * Math.PI) / 180), 2);
+  const col = closeAxis.map(x => {
+    const l137 = amp137 * 4 / ((x - 137.2) ** 2 + 4);
+    const l144 = amp144 * 2.25 / ((x - 144.5) ** 2 + 2.25);
+    return 100 + l137 + l144;
+  });
+  closeSpectra.push(col);
+}
+const closeMat = {
+  shiftAxis: closeAxis,
+  spectra: closeSpectra,
+  rowCount: closeAxis.length,
+  spectrumCount: closeSpectra.length,
+  shiftMin: closeAxis[0],
+  shiftMax: closeAxis[closeAxis.length - 1],
+  isSingleSpectrum: false
+};
+const localBgRes = RamanEngine.extractPeakWindow(
+  closeMat,
+  { id: 'w144', name: '144.5 cm⁻¹', center: 144.5, halfWidth: 3.5, method: 'area_local_bg', enabled: true },
+  { startAngle: 0, stepAngle: 5, opticalFactor: 2, normalize: true },
+  MalusFitter
+);
+assert.ok(localBgRes.stats.yMin >= 0, `area_local_bg must not produce negative intensities, got ${localBgRes.stats.yMin}`);
+assert.ok(localBgRes.stats.negativeOvershootCount > 0, 'Expected negativeOvershootCount > 0 on orthogonal neighbor shoulder');
+const minBgRes = RamanEngine.extractPeakWindow(
+  closeMat,
+  { id: 'w144m', name: '144.5 cm⁻¹', center: 144.5, halfWidth: 3.5, method: 'area_min_bg', enabled: true },
+  { startAngle: 0, stepAngle: 5, opticalFactor: 2, normalize: true },
+  MalusFitter
+);
+assert.ok(minBgRes.stats.yMin >= 0, `area_min_bg must stay non-negative, got ${minBgRes.stats.yMin}`);
+assert.ok((minBgRes.stats.rSquaredPercent || 0) > 95, `Expected high R² in area_min_bg, got ${minBgRes.stats.rSquaredPercent}`);
+
+console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 4-sheet 0-360 XLSX round-trip, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard${localTested ? ', and local Raman LP.xlsx' : ''}`);

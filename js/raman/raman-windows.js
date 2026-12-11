@@ -158,16 +158,33 @@ class RamanWindowManager {
     centerSlider.step = String(spec.centerFineStep);
     centerSlider.value = String(active.center);
     const companion = RamanEngine.formatCompanionUnit(active.center, spec.id);
+    const centerInput = document.getElementById('ramanInputQuickCenter');
+    if (centerInput) {
+      centerInput.step = String(spec.centerFineStep);
+      centerInput.min = String(Number(s.matrix.shiftMin.toFixed(spec.decimals + 1)));
+      centerInput.max = String(Number(s.matrix.shiftMax.toFixed(spec.decimals + 1)));
+      if (document.activeElement !== centerInput) {
+        centerInput.value = s.formatAxisNum(active.center);
+      }
+    }
     document.getElementById('ramanLblQuickCenter').textContent = companion
-      ? `${s.formatAxisNum(active.center)} ${spec.unit} (${companion})`
-      : `${s.formatAxisNum(active.center)} ${spec.unit}`;
+      ? `${spec.unit} (${companion})`
+      : spec.unit;
 
     const hwSlider = document.getElementById('ramanRangeQuickHw');
     hwSlider.min = String(spec.minHalfWidth);
     hwSlider.max = String(spec.maxSliderHw);
     hwSlider.step = String(spec.hwStep);
     hwSlider.value = String(Math.min(spec.maxSliderHw, active.halfWidth));
-    document.getElementById('ramanLblQuickHw').textContent = `±${s.formatAxisNum(active.halfWidth, true)} ${spec.unit}`;
+    const hwInput = document.getElementById('ramanInputQuickHw');
+    if (hwInput) {
+      hwInput.min = String(spec.minHalfWidth);
+      hwInput.step = String(spec.hwStep);
+      if (document.activeElement !== hwInput) {
+        hwInput.value = s.formatAxisNum(active.halfWidth, true);
+      }
+    }
+    document.getElementById('ramanLblQuickHw').textContent = spec.unit;
   }
 
   renderWindowList() {
@@ -215,6 +232,7 @@ class RamanWindowManager {
         <div class="raman-peak-foot">
           <select class="select-input win-method" aria-label="提取方式">
             <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>积分面积(扣基线)</option>
+            <option value="area_min_bg" ${win.method === 'area_min_bg' ? 'selected' : ''}>底线积分(抗邻峰)</option>
             <option value="peak_local_bg" ${win.method === 'peak_local_bg' ? 'selected' : ''}>局部峰值(扣基线)</option>
             <option value="area_raw" ${win.method === 'area_raw' ? 'selected' : ''}>原始积分面积</option>
           </select>

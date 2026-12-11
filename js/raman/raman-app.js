@@ -735,6 +735,20 @@ class RamanStudioApp {
       this.applyCropRangeToZoom(this.spectrumZoomRange.min, this.spectrumZoomRange.max);
     });
 
+    document.getElementById('ramanChkSymPeakLock')?.addEventListener('change', (e) => {
+      if (!e.target.checked || !this.matrix) return;
+      const target = this.getActiveWindow();
+      if (!target || !this.charts) return;
+      const locked = this.charts.findPeakInRange(target.center - target.halfWidth, target.center + target.halfWidth);
+      if (locked !== null) {
+        const spec = this.getAxisSpec();
+        target.center = Number(locked.toFixed(spec.decimals + 1));
+        this.syncAutoWindowName(target);
+        this.recomputeAndRender();
+        this.showToast(`已锁定中心最高点 ${this.formatAxisNum(target.center)} ± ${this.formatAxisNum(target.halfWidth, true)} ${spec.unit}`);
+      }
+    });
+
     const scheduleSpectrumRender = window.PerfUtils
       ? window.PerfUtils.rafThrottle(() => this.renderSpectrumChart())
       : () => this.renderSpectrumChart();
@@ -781,6 +795,37 @@ class RamanStudioApp {
     document.getElementById('ramanBtnHwPlus').addEventListener('click', () => {
       const spec = this.getAxisSpec();
       updateActive(w => { w.halfWidth = Number((w.halfWidth + spec.hwStep).toFixed(spec.decimals + 1)); }, false);
+    });
+    const commitQuickCenter = () => {
+      const inp = document.getElementById('ramanInputQuickCenter');
+      if (!inp || !this.matrix) return;
+      const val = Number(inp.value);
+      if (!Number.isFinite(val)) {
+        this.updateQuickBar();
+        return;
+      }
+      const spec = this.getAxisSpec();
+      const clamped = Math.max(this.matrix.shiftMin, Math.min(this.matrix.shiftMax, val));
+      updateActive(w => { w.center = Number(clamped.toFixed(spec.decimals + 1)); }, true);
+    };
+    const commitQuickHw = () => {
+      const inp = document.getElementById('ramanInputQuickHw');
+      if (!inp || !this.matrix) return;
+      const val = Number(inp.value);
+      if (!Number.isFinite(val) || val <= 0) {
+        this.updateQuickBar();
+        return;
+      }
+      const spec = this.getAxisSpec();
+      updateActive(w => { w.halfWidth = Number(Math.max(spec.minHalfWidth, val).toFixed(spec.decimals + 1)); }, false);
+    };
+    document.getElementById('ramanInputQuickCenter')?.addEventListener('change', commitQuickCenter);
+    document.getElementById('ramanInputQuickCenter')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { commitQuickCenter(); e.target.blur(); }
+    });
+    document.getElementById('ramanInputQuickHw')?.addEventListener('change', commitQuickHw);
+    document.getElementById('ramanInputQuickHw')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { commitQuickHw(); e.target.blur(); }
     });
     document.getElementById('ramanBtnSyncHwAll')?.addEventListener('click', () => {
       const active = this.getActiveWindow();

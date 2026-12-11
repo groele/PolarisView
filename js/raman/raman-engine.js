@@ -778,6 +778,7 @@ class RamanEngine {
     const selectedGroup = String(polarCfg.selectedGroup || 'mean');
 
     const rawSeries = [];
+    let negativeOvershootCount = 0;
     for (let s = 0; s < spectra.length; s++) {
       const spec = spectra[s];
       let val = 0;
@@ -793,8 +794,17 @@ class RamanEngine {
         const yRight = iN < spec.length - 1 ? 0.5 * (spec[iN] + spec[iN + 1]) : spec[iN];
         const dxSpan = Math.max(1e-9, xN - x0);
 
+        let minWindowY = Infinity;
+        if (method === 'area_min_bg') {
+          minWindowY = Math.min(yLeft, yRight);
+          for (const idx of indices) {
+            if (spec[idx] < minWindowY) minWindowY = spec[idx];
+          }
+        }
+
         const bgAt = (x) => {
           if (method === 'area_raw') return 0;
+          if (method === 'area_min_bg') return minWindowY;
           const t = (x - x0) / dxSpan;
           return yLeft + t * (yRight - yLeft);
         };
@@ -805,7 +815,30 @@ class RamanEngine {
             const net = spec[idx] - bgAt(shiftAxis[idx]);
             if (net > maxNet) maxNet = net;
           }
-          val = maxNet;
+          if (maxNet < 0) {
+            negativeOvershootCount++;
+            val = 0;
+          } else {
+            val = maxNet;
+          }
+        } else if (method === 'area_local_bg') {
+          let signedArea = 0;
+          let posArea = 0;
+          for (let k = 0; k < indices.length - 1; k++) {
+            const idxA = indices[k];
+            const idxB = indices[k + 1];
+            const w = shiftAxis[idxB] - shiftAxis[idxA];
+            const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
+            const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
+            signedArea += 0.5 * (netA + netB) * w;
+            posArea += 0.5 * (Math.max(0, netA) + Math.max(0, netB)) * w;
+          }
+          if (signedArea < 0) {
+            negativeOvershootCount++;
+            val = posArea;
+          } else {
+            val = signedArea;
+          }
         } else {
           let area = 0;
           for (let k = 0; k < indices.length - 1; k++) {
@@ -1062,7 +1095,8 @@ class RamanEngine {
         dolpPercent: dolpPct !== null && Number.isFinite(dolpPct) ? dolpPct : null,
         cycleCoherence: cycleCoherence !== null ? Number(cycleCoherence.toFixed(4)) : null,
         decayRatioPercent: decayRatioPercent !== null ? Number(decayRatioPercent.toFixed(2)) : null,
-        symmetryLabel: fit ? fit.symmetryLabel : '未拟合'
+        symmetryLabel: fit ? fit.symmetryLabel : '未拟合',
+        negativeOvershootCount
       }
     };
   }

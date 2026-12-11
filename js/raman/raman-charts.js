@@ -24,6 +24,29 @@ class RamanChartRenderer {
     };
   }
 
+  isSymPeakLockEnabled() {
+    return Boolean(document.getElementById('ramanChkSymPeakLock')?.checked);
+  }
+
+  findPeakInRange(xLow, xHigh) {
+    const s = this.studio;
+    if (!s.matrix || !s.summary) return null;
+    const lo = Math.min(xLow, xHigh);
+    const hi = Math.max(xLow, xHigh);
+    const { shiftAxis } = s.matrix;
+    const { mean, activeIndices } = s.summary;
+    let bestShift = null;
+    let bestVal = -Infinity;
+    for (const idx of activeIndices) {
+      const sh = shiftAxis[idx];
+      if (sh >= lo && sh <= hi && mean[idx] > bestVal) {
+        bestVal = mean[idx];
+        bestShift = sh;
+      }
+    }
+    return bestShift;
+  }
+
   snapToLocalPeak(clickedShift, searchRadius = null) {
     const s = this.studio;
     if (!s.matrix || !s.summary) return clickedShift;
@@ -109,13 +132,23 @@ class RamanChartRenderer {
         if (mode === 'move') {
           win.center = Number(Math.max(s.matrix.shiftMin, Math.min(s.matrix.shiftMax, clampedX - offsetShift)).toFixed(prec));
         } else if (mode === 'resize-left') {
-          const newLeft = Math.min(origRight - minHw * 2, clampedX);
-          win.center = Number(((newLeft + origRight) / 2).toFixed(prec));
-          win.halfWidth = Number(Math.max(minHw, (origRight - newLeft) / 2).toFixed(prec));
+          if (this.isSymPeakLockEnabled()) {
+            const symHw = Math.max(minHw, Math.abs(win.center - clampedX));
+            win.halfWidth = Number(symHw.toFixed(prec));
+          } else {
+            const newLeft = Math.min(origRight - minHw * 2, clampedX);
+            win.center = Number(((newLeft + origRight) / 2).toFixed(prec));
+            win.halfWidth = Number(Math.max(minHw, (origRight - newLeft) / 2).toFixed(prec));
+          }
         } else if (mode === 'resize-right') {
-          const newRight = Math.max(origLeft + minHw * 2, clampedX);
-          win.center = Number(((origLeft + newRight) / 2).toFixed(prec));
-          win.halfWidth = Number(Math.max(minHw, (newRight - origLeft) / 2).toFixed(prec));
+          if (this.isSymPeakLockEnabled()) {
+            const symHw = Math.max(minHw, Math.abs(clampedX - win.center));
+            win.halfWidth = Number(symHw.toFixed(prec));
+          } else {
+            const newRight = Math.max(origLeft + minHw * 2, clampedX);
+            win.center = Number(((origLeft + newRight) / 2).toFixed(prec));
+            win.halfWidth = Number(Math.max(minHw, (newRight - origLeft) / 2).toFixed(prec));
+          }
         }
         s.syncAutoWindowName(win);
 
@@ -134,11 +167,18 @@ class RamanChartRenderer {
 
     window.addEventListener('mouseup', () => {
       if (!s.dragState) return;
-      const win = s.dragState.win;
+      const { win, mode } = s.dragState;
       s.dragState = null;
       el.style.cursor = 'crosshair';
       if (s.justDragged) {
         const spec = s.getAxisSpec();
+        if (this.isSymPeakLockEnabled() && mode === 'move') {
+          const locked = this.findPeakInRange(win.center - win.halfWidth, win.center + win.halfWidth);
+          if (locked !== null) {
+            win.center = Number(locked.toFixed(spec.decimals + 1));
+            s.syncAutoWindowName(win);
+          }
+        }
         s.recomputeAndRender();
         s.showToast(`已调整窗口 ${s.formatAxisNum(win.center)} ± ${s.formatAxisNum(win.halfWidth, true)} ${spec.unit}`);
         setTimeout(() => { s.justDragged = false; }, 50);
@@ -190,7 +230,8 @@ class RamanChartRenderer {
       if (span < spec.minHalfWidth) return;
 
       const prec = spec.decimals + 1;
-      const center = Number(((x1 + x2) / 2).toFixed(prec));
+      const lockedPeak = this.isSymPeakLockEnabled() ? this.findPeakInRange(x1, x2) : null;
+      const center = Number((lockedPeak !== null ? lockedPeak : ((x1 + x2) / 2)).toFixed(prec));
       const halfWidth = Number(Math.max(spec.minHalfWidth, span / 2).toFixed(prec));
       const target = s.getActiveWindow();
       if (target) {
@@ -201,7 +242,7 @@ class RamanChartRenderer {
         s.addWindow(center, halfWidth);
       }
       s.spectrumChart.dispatchAction({ type: 'brush', areas: [] });
-      s.showToast(`已框选区间 ${s.formatAxisNum(center)} ± ${s.formatAxisNum(halfWidth, true)} ${spec.unit}`);
+      s.showToast(`${lockedPeak !== null ? '已锁峰对称框选' : '已框选区间'} ${s.formatAxisNum(center)} ± ${s.formatAxisNum(halfWidth, true)} ${spec.unit}`);
       s.recomputeAndRender();
     });
 
@@ -414,6 +455,7 @@ class RamanChartRenderer {
           type: 'line',
           showSymbol: false,
           data: activeIndices.map(i => [shiftAxis[i], preSpec[i]]),
+          itemStyle: { color: '#94a3b8' },
           lineStyle: { width: 1.3, type: 'dashed', color: '#94a3b8' }
         });
         series.push({
@@ -421,16 +463,27 @@ class RamanChartRenderer {
           type: 'line',
           showSymbol: false,
           data: activeIndices.map(i => [shiftAxis[i], preSpec[i] - spectra[idx][i]]),
+          itemStyle: { color: '#d97706' },
           lineStyle: { width: 1.6, type: 'dotted', color: '#d97706' }
         });
       }
+      const activeWin = s.getActiveWindow();
+      const centerMarkLine = activeWin && activeWin.enabled ? {
+        silent: true,
+        symbol: ['none', 'none'],
+        label: { show: false },
+        lineStyle: { width: 1, type: 'dashed', color: activeWin.color, opacity: 0.75 },
+        data: [{ xAxis: activeWin.center }]
+      } : undefined;
       series.push({
         name: showBaseCmp ? `扣背底净谱 #${idx + 1}` : `光谱 #${idx + 1}`,
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
+        itemStyle: { color: accent },
         lineStyle: { width: 1.8, color: accent },
-        markArea: { silent: true, data: markAreaData }
+        markArea: { silent: true, data: markAreaData },
+        markLine: centerMarkLine
       });
     } else if (displayMode === 'modulation') {
       const mod = s.summary.modulation || mean;
@@ -468,6 +521,7 @@ class RamanChartRenderer {
           type: 'line',
           showSymbol: false,
           data: activeIndices.map(i => [shiftAxis[i], preSummary.mean[i]]),
+          itemStyle: { color: '#64748b' },
           lineStyle: { width: 1.35, type: 'dashed', color: '#64748b' }
         });
         series.push({
@@ -475,16 +529,27 @@ class RamanChartRenderer {
           type: 'line',
           showSymbol: false,
           data: activeIndices.map(i => [shiftAxis[i], baseMean ? baseMean[i] : (preSummary.mean[i] - mean[i])]),
+          itemStyle: { color: '#d97706' },
           lineStyle: { width: 1.7, type: 'dotted', color: '#d97706' }
         });
       }
+      const activeWin = s.getActiveWindow();
+      const centerMarkLine = activeWin && activeWin.enabled ? {
+        silent: true,
+        symbol: ['none', 'none'],
+        label: { show: false },
+        lineStyle: { width: 1, type: 'dashed', color: activeWin.color, opacity: 0.75 },
+        data: [{ xAxis: activeWin.center }]
+      } : undefined;
       series.push({
         name: showBaseCmp ? '扣背底净平均谱' : '平均光谱',
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
+        itemStyle: { color: accent },
         lineStyle: { width: 1.8, color: accent },
-        markArea: { silent: true, data: markAreaData }
+        markArea: { silent: true, data: markAreaData },
+        markLine: centerMarkLine
       });
     }
 
@@ -517,7 +582,7 @@ class RamanChartRenderer {
       legend: {
         show: series.length > 1,
         top: 2,
-        right: 14,
+        right: 46,
         itemWidth: 16,
         itemHeight: 8,
         textStyle: { color: textColor, fontSize: 10.5 }
@@ -710,6 +775,7 @@ class RamanChartRenderer {
           <span>${erStr} / ${dolpStr}</span>
         </div>
       </div>
+      ${(result.stats.negativeOvershootCount || 0) > 0 ? `<div style="margin-top:0.35rem;padding:0.28rem 0.5rem;border-radius:6px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.35);color:#b45309;font-size:0.68rem;line-height:1.45;">⚠ 检测到 ${result.stats.negativeOvershootCount} 个角度受邻峰拖尾/背底过扣影响，负积分已安全归零；建议切至「底线积分(抗邻峰)」或收窄半缝宽。</div>` : ''}
       <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
     `;
     container.appendChild(card);
