@@ -1,5 +1,21 @@
 # Changelog
 
+## v7.3.0 - 2026-12-11
+
+### Added
+- **偏振光谱 Y 轴交互缩放**：按住 Shift 并滚动鼠标滚轮调整光强显示范围，保留原有 X 轴滚轮缩放。
+- **逐列采集角度读取**：导入含 `Angle_deg` 行的光谱矩阵时保留角度并按采集顺序设置扫描参数，识别等步进正扫和反扫。对不等步进或主对照角度不匹配的数据停止处理并提示核对。
+
+### Changed
+- **PL 横轴识别与安全换算**：区分波长、光子能量、相对波数位移和绝对波数。含糊单位或绝对波数不会静默套用相对位移换算。归档恢复验证换算坐标。
+- **WITec 拆分轴文件校验**：X/Y 文件须具有匹配的导出前缀，且逐行数据有效；混合或不完整横轴单位的批量导入会被拒绝。
+- **周期统计与 Excel 导出精度**：统一峰窗及矩阵周期边界的样本归属，独立周期等权计算均值。闭合绘图的 360° 列标明为 0° 副本。拟合与导出保留计算精度，恒定强度不报告拟合优度。
+- **校准与预处理坐标一致**：去尖峰屏蔽区按校准偏移映射回原始光谱坐标。
+
+### Verification
+- `npm run check`, `npm run test:browser`, `npm run test:modules`, `npm run test:overlay` passed.
+- WITec PL source round trip verified in Chrome. The project archive retained its source SHA-256 and acquisition settings. XLSX and CSV intensity values matched all 146,000 source values.
+
 ## v7.2.0 - 2026-12-11
 
 ### Added

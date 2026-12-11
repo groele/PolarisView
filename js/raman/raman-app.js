@@ -60,6 +60,10 @@ class RamanStudioApp {
     try {
       const saved = await window.WorkspacePreferences?.read('raman');
       if (!saved || this.rawMatrix || revision !== this.preferenceRevision) return;
+      document.getElementById('ramanAutoPlShift').checked = saved.autoPlShift === true;
+      if (Number.isFinite(saved.plExcitationNm) && saved.plExcitationNm > 0) {
+        document.getElementById('ramanPlExcitationNm').value = String(saved.plExcitationNm);
+      }
       if (saved.viewMode === 'grid' || saved.viewMode === 'overlay') this.viewMode = saved.viewMode;
       if (['polar', 'line', 'both'].includes(saved.plotType)) this.plotType = saved.plotType;
       if (saved.opticalFactor) {
@@ -129,6 +133,8 @@ class RamanStudioApp {
     try {
       const polarCfg = this.getPolarConfig();
       await window.WorkspacePreferences?.write('raman', {
+        autoPlShift: document.getElementById('ramanAutoPlShift').checked,
+        plExcitationNm: document.getElementById('ramanPlExcitationNm').valueAsNumber || null,
         viewMode: this.viewMode,
         plotType: this.plotType,
         opticalFactor: polarCfg.opticalFactor,
@@ -246,6 +252,11 @@ class RamanStudioApp {
     const nextSpec = RamanEngine.getSpectralMode(nextModeId);
     const prevSpec = RamanEngine.getSpectralMode(prevModeId);
     const reinterpreting = this.rawMatrix && prevSpec.kind !== nextSpec.kind;
+    if (reinterpreting && this.nativeSpectralMode === RamanEngine.PL_RELATIVE_MODE) {
+      this.applySpectralModeUI();
+      this.showToast('这份 PL 数据已按激发波长换算，可切换 nm 或 eV。', true);
+      return;
+    }
     if (reinterpreting) {
       if (nextSpec.kind === 'pl' && this.rawMatrix.shiftMin <= 0) {
         this.applySpectralModeUI();
@@ -565,6 +576,9 @@ class RamanStudioApp {
     });
 
     // Spectral mode selector (Raman cm^-1 / PL nm / PL eV) & 1-click nm <-> eV conversion
+    for (const id of ['ramanAutoPlShift', 'ramanPlExcitationNm']) {
+      document.getElementById(id)?.addEventListener('change', () => this.savePreferences());
+    }
     document.getElementById('ramanSelectSpectralMode')?.addEventListener('change', (e) => {
       const next = e.target.value;
       const prevKind = this.getAxisSpec().kind;
@@ -914,9 +928,17 @@ class RamanStudioApp {
       });
     });
 
-    document.getElementById('ramanBtnResetZoom')?.addEventListener('click', () => {
-      this.spectrumChart?.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
-    });
+    document.getElementById('ramanBtnResetZoom')?.addEventListener('click', () => this.charts?.resetSpectrumZoom());
+    document.getElementById('ramanResetIntensityRange')?.addEventListener('click', () => this.charts?.resetSpectrumZoom(true));
+    const intensityMin = document.getElementById('ramanIntensityMin');
+    const intensityMax = document.getElementById('ramanIntensityMax');
+    const applyIntensity = () => this.charts?.applyIntensityRange(intensityMin.valueAsNumber, intensityMax.valueAsNumber);
+    document.getElementById('ramanApplyIntensityRange')?.addEventListener('click', applyIntensity);
+    for (const input of [intensityMin, intensityMax]) {
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') applyIntensity();
+      });
+    }
 
     document.getElementById('ramanBtnAddWindow').addEventListener('click', () => {
       if (!this.matrix) return;
@@ -966,25 +988,69 @@ class RamanStudioApp {
     document.getElementById('ramanBtnClearRef').style.display = 'none';
   }
 
+  prepareImportAxis(matrix) {
+    if (matrix.isDemo || matrix.nativeSpectralMode) return matrix;
+    const axisUnit = XlsxReader.axisUnitFromHeader(matrix.xAxisHeader);
+    if (!RamanEngine.isPlRelativeExport(matrix, axisUnit)) {
+      const explicitPlUnit = axisUnit === 'pl_ev' || axisUnit === 'pl_nm';
+      const mode = explicitPlUnit ? axisUnit : (axisUnit ? 'raman_cm' : RamanEngine.detectSpectralMode(matrix));
+      if (axisUnit === 'absolute_wavenumber_cm' || (RamanEngine.isPlSource(matrix) && !explicitPlUnit &&
+        (axisUnit || (mode === 'pl_nm' && (matrix.shiftMin < 350 || matrix.shiftMax > 2200))))) {
+        throw new Error('无法确认 PL 横轴。请给出明确的相对位移（Raman shift cm⁻¹）、波长（nm）或光子能量（eV）表头。绝对波数请先转换为 eV 或 nm。');
+      }
+      if (mode === 'pl_ev' || mode === 'pl_nm') {
+        const target = mode === 'pl_ev' ? 'pl_nm' : 'pl_ev';
+        RamanEngine.convertSpectralAxis({ ...matrix, spectra: [] }, mode, target);
+        return { ...matrix, nativeSpectralMode: mode, importDiagnostics: { ...matrix.importDiagnostics,
+          spectralAxisRecognition: explicitPlUnit ? 'declared' : 'inferred' } };
+      }
+      return axisUnit ? { ...matrix, nativeSpectralMode: mode } : matrix;
+    }
+    if (!document.getElementById('ramanAutoPlShift').checked) {
+      throw new Error('检测到 PL 相对波数文件。请开启「相对波数自动换算为 eV」，填写激发波长后重新导入。');
+    }
+    const excitationNm = document.getElementById('ramanPlExcitationNm').valueAsNumber;
+    RamanEngine.convertPlShiftAxis(matrix.shiftAxis, excitationNm);
+    RamanEngine.convertPlShiftAxis(matrix.shiftAxis, excitationNm, 'pl_nm');
+    return {
+      ...matrix,
+      nativeSpectralMode: RamanEngine.PL_RELATIVE_MODE,
+      importDiagnostics: { ...matrix.importDiagnostics,
+        spectralAxisRecognition: axisUnit === 'raman_shift_cm' ? 'declared' : 'inferred' },
+      plShiftConversion: { excitationNm, sourceUnit: 'cm-1', method: 'excitation_wavenumber_minus_shift' }
+    };
+  }
+
   validateReference(matrix, main = this.rawMatrix) {
     if (!main || main.isSingleSpectrum || matrix.isSingleSpectrum) {
       throw new Error('叠加对照需要两份偏振光谱矩阵，每份至少包含两条光谱。');
     }
     const mainMode = RamanEngine.detectSpectralMode(main);
     const refMode = RamanEngine.detectSpectralMode(matrix);
-    if (RamanEngine.getSpectralMode(mainMode).kind !== RamanEngine.getSpectralMode(refMode).kind) {
+    if (RamanEngine.getNativeSpectralKind(mainMode) !== RamanEngine.getNativeSpectralKind(refMode)) {
       throw new Error('主谱与对照谱的原始横轴属于不同光谱类型，请核对单位。');
     }
   }
 
   applyRefMatrix(matrix, { render = true } = {}) {
+    if (render) matrix = this.prepareImportAxis(matrix);
     this.validateReference(matrix);
+    const angles = matrix.importDiagnostics?.columnOpticalAnglesDeg;
+    if (render && angles) {
+      const cfg = this.getPolarConfig();
+      if (angles.some((angle, i) => Math.abs(angle -
+        (cfg.rotationDir * (cfg.startAngle + i * cfg.stepAngle) * cfg.opticalFactor + cfg.angleOffset)) > 1e-7)) {
+        throw new Error('对照谱 Angle_deg 与当前主谱角度配置不同。请先核对两份光谱的逐列角度。');
+      }
+    }
     this.refRawMatrix = matrix;
     const st = document.getElementById('ramanRefStatus');
     const clr = document.getElementById('ramanBtnClearRef');
     if (st) {
       st.style.display = 'block';
-      st.textContent = `对照构型: ${matrix.fileName} (${matrix.spectrumCount} 谱)`;
+      const conversion = matrix.plShiftConversion;
+      st.textContent = `对照构型: ${matrix.fileName} (${matrix.spectrumCount} 谱)` +
+        (conversion ? ' · PL 相对波数已换算（激发 ' + conversion.excitationNm + ' nm）' : '');
     }
     if (clr) clr.style.display = 'inline-flex';
     if (render) this.recomputeAndRender();
@@ -1010,13 +1076,15 @@ class RamanStudioApp {
     if (srcMode !== this.spectralMode) {
       working = RamanEngine.convertSpectralAxis(working, srcMode, this.spectralMode);
     }
+    const shiftOffset = Number(document.getElementById('ramanInputShiftOffset')?.value) || 0;
+    const appliedShift = Math.abs(shiftOffset) > 1e-6 ? shiftOffset : 0;
     const despikeOn = Boolean(document.getElementById('ramanChkDespike')?.checked);
     if (despikeOn && working.spectra.length >= 3) {
       const rayCfg = this.getRayleighConfig();
       const res = RamanEngine.removeCosmicRays(working, {
         rayleighEnabled: Boolean(rayCfg.enabled),
-        rayleighMin: rayCfg.min,
-        rayleighMax: rayCfg.max
+        rayleighMin: rayCfg.min - appliedShift,
+        rayleighMax: rayCfg.max - appliedShift
       });
       working = res.matrix;
       if (updateBadge) {
@@ -1031,9 +1099,8 @@ class RamanStudioApp {
       const badge = document.getElementById('ramanDespikeBadge');
       if (badge) badge.textContent = '关闭';
     }
-    const shiftOffset = Number(document.getElementById('ramanInputShiftOffset')?.value) || 0;
-    if (Math.abs(shiftOffset) > 1e-6) {
-      working = RamanEngine.applyShiftOffset(working, shiftOffset);
+    if (appliedShift) {
+      working = RamanEngine.applyShiftOffset(working, appliedShift);
     }
     const baseMethod = document.getElementById('ramanSelectBaseline')?.value || 'none';
     const baseClamp = Boolean(document.getElementById('ramanChkBaselineClamp')?.checked);
@@ -1071,9 +1138,19 @@ class RamanStudioApp {
   }
 
   applyMatrix(matrix, workbook = null, { displayMode, deferRender = false } = {}) {
+    if (!deferRender) matrix = this.prepareImportAxis(matrix);
     const detectedMode = RamanEngine.detectSpectralMode(matrix);
     if (RamanEngine.getSpectralMode(detectedMode).kind === 'pl' && matrix.shiftMin <= 0) {
       throw new Error('识别为 PL 的横轴含非正值，请核对原始横轴单位。');
+    }
+    const sourceAngles = matrix.importDiagnostics?.columnOpticalAnglesDeg;
+    let sourceStep = null;
+    if (!deferRender && sourceAngles?.length > 1) {
+      sourceStep = sourceAngles[1] - sourceAngles[0];
+      if (!Number.isFinite(sourceStep) || sourceStep === 0 || sourceAngles.some((angle, i) =>
+        Math.abs(angle - (sourceAngles[0] + i * sourceStep)) > Math.min(1e-7, Math.abs(sourceStep) / 1000))) {
+        throw new Error('Angle_deg 需要按采集顺序等步进排列。当前角度含重复、折返或不等步进，已停止导入以保留原始对应关系。');
+      }
     }
     const hadReference = Boolean(this.refRawMatrix);
     this.primaryImportId++;
@@ -1092,7 +1169,7 @@ class RamanStudioApp {
     this.spectrumZoomRange = null;
     this.nativeSpectralMode = detectedMode;
     // PL 数据默认统一以光子能量 eV 显示与拟合（原始 nm 无损换算，仍可一键切回 nm）
-    const targetMode = displayMode || (detectedMode === 'pl_nm' ? 'pl_ev' : detectedMode);
+    const targetMode = displayMode || (RamanEngine.getNativeSpectralKind(detectedMode) === 'pl' ? 'pl_ev' : detectedMode);
     const prevMode = this.spectralMode;
     const targetSpec = RamanEngine.getSpectralMode(targetMode);
 
@@ -1118,8 +1195,16 @@ class RamanStudioApp {
     if (this.mode === 'raman') this.ensureSpectrumChart();
 
     // Auto-match WITec scan preset for common point counts (19/37/73/145)
-    const suggested = RamanEngine.suggestScanPreset(matrix.spectrumCount);
-    if (suggested) {
+    const suggested = !deferRender && !sourceAngles && RamanEngine.suggestScanPreset(matrix.spectrumCount);
+    if (!deferRender && sourceAngles) {
+      const direction = sourceStep < 0 ? -1 : 1;
+      document.getElementById('ramanInputStartAngle').value = sourceAngles[0] * direction;
+      if (sourceStep !== null) document.getElementById('ramanInputStepAngle').value = Math.abs(sourceStep);
+      document.getElementById('ramanSelectOpticalFactor').value = '1';
+      document.getElementById('ramanSelectRotationDir').value = String(direction);
+      document.getElementById('ramanInputAngleOffset').value = '0';
+      this.syncScanPresetSelection();
+    } else if (suggested) {
       const curStep = Number(document.getElementById('ramanInputStepAngle')?.value) || 5;
       const curSpan = (matrix.spectrumCount - 1) * curStep * (Number(document.getElementById('ramanSelectOpticalFactor')?.value) || 2);
       if (curSpan < 350 || curSpan > 1090) {
@@ -1165,6 +1250,10 @@ class RamanStudioApp {
 
     const formulaCount = matrix.provenance?.workbook?.formulaCells || 0;
     const importNotes = [
+      matrix.plShiftConversion ? '相对波数已换算（激发 ' + matrix.plShiftConversion.excitationNm + ' nm）' : '',
+      matrix.importDiagnostics?.spectralAxisRecognition === 'inferred' ? '横轴单位由文件特征推断，请对照仪器导出设置' : '',
+      sourceAngles ? '文件含 Angle_deg 逐列光学角度' :
+        (!matrix.isDemo && matrix.spectrumCount > 1 ? '文件无逐列角度，请核对步进与光学倍率' : ''),
       formulaCount > 0 ? '公式以工作表缓存值读取（' + formulaCount + ' 个公式单元格）' : '',
       matrix.importDiagnostics?.axisReordered ? '横轴已按升序重排' : '',
       matrix.interpolatedFiles?.length ? '重采样 ' + matrix.interpolatedFiles.length + ' 个文件' : ''
@@ -1304,7 +1393,8 @@ class RamanStudioApp {
         if (result.window.valid && refResult.window.valid && result.fit && refResult.fit) {
           const mainMaxRaw = result.stats.fitMax * result.stats.normFactor;
           const refMaxRaw = refResult.stats.fitMax * refResult.stats.normFactor;
-          if (mainMaxRaw > 1e-6 && refMaxRaw >= 0) depolRatio = refMaxRaw / mainMaxRaw;
+          const ratio = refMaxRaw / mainMaxRaw;
+          if (mainMaxRaw > 0 && refMaxRaw >= 0 && Number.isFinite(ratio)) depolRatio = ratio;
         }
       }
       return { win, result, refResult, depolRatio };

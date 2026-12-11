@@ -783,6 +783,19 @@
                 </select>
                 <button id="ramanBtnConvertPlAxis" class="btn btn-secondary btn-xs" type="button" style="display:none;white-space:nowrap;" title="在波长 (nm) 与光子能量 (eV) 之间一键无损换算 (E = 1239.84 / λ)">nm ↔ eV</button>
               </div>
+              <fieldset class="raman-pl-import">
+                <legend>PL 导入横轴</legend>
+                <label class="raman-pl-import-toggle">
+                  <input id="ramanAutoPlShift" type="checkbox" aria-describedby="ramanPlShiftHelp">
+                  相对波数自动换算为 eV
+                </label>
+                <label class="raman-pl-import-wavelength" for="ramanPlExcitationNm">
+                  激发波长 (nm)
+                  <input id="ramanPlExcitationNm" class="input-text" type="number" step="any" min="0.000001"
+                    placeholder="实测或标定值" aria-describedby="ramanPlShiftHelp">
+                </label>
+                <p id="ramanPlShiftHelp">适用于 PL 标识明确、横轴为相对波数的文件。设置在下次导入时生效。</p>
+              </fieldset>
               <div style="display:flex;gap:0.4rem;margin-top:0.45rem;">
                 <button id="ramanBtnPaste" class="btn btn-secondary btn-sm" type="button" style="flex:1;">粘贴矩阵</button>
                 <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" disabled title="导出多峰偏振拟合结果、原始角度与校准审计 (XLSX)">导出偏振 Excel</button>
@@ -1378,6 +1391,14 @@
                 <button id="ramanBtnResetZoom" class="btn btn-secondary btn-xs" type="button" disabled title="重置光谱缩放范围">重置缩放</button>
                 <span id="ramanSpectrumHint" class="badge badge-secondary">请导入、粘贴或载入演示光谱</span>
               </div>
+            </div>
+
+            <div id="ramanIntensityControls" class="raman-intensity-controls" role="group" aria-label="Y 轴强度范围" hidden>
+              <label>Y 下限 <input id="ramanIntensityMin" class="input-text" type="number" step="any" aria-label="Y 轴强度下限"></label>
+              <label>Y 上限 <input id="ramanIntensityMax" class="input-text" type="number" step="any" aria-label="Y 轴强度上限"></label>
+              <button id="ramanApplyIntensityRange" class="btn btn-secondary btn-xs" type="button">应用 Y 范围</button>
+              <button id="ramanResetIntensityRange" class="btn btn-secondary btn-xs" type="button">重置 Y 轴</button>
+              <span class="raman-intensity-hint">图内 Shift + 滚轮，或拖动右侧滑条</span>
             </div>
 
             <div id="ramanQuickBar" class="raman-quick-bar" style="display:none;">

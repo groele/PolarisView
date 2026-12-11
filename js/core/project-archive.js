@@ -86,13 +86,30 @@
     const axis = matrix.shiftAxis;
     requireValid(axis.every((x, index) => Number.isFinite(x) && (!index || x > axis[index - 1])),
       label + '的原始横轴必须是严格升序的有限数值。');
-    requireValid(!mode || mode === 'raman_cm' || axis[0] > 0, label + '的 PL 横轴必须为正。');
+    if (mode === RamanEngine.PL_RELATIVE_MODE) {
+      const conversion = matrix.plShiftConversion;
+      requireValid(isObject(conversion) && conversion.sourceUnit === 'cm-1' &&
+        conversion.method === 'excitation_wavenumber_minus_shift' &&
+        Number.isFinite(conversion.excitationNm) && conversion.excitationNm > 0,
+      label + '的 PL 波数转换记录无效。');
+      RamanEngine.convertPlShiftAxis(axis, conversion.excitationNm);
+      RamanEngine.convertPlShiftAxis(axis, conversion.excitationNm, 'pl_nm');
+    } else {
+      requireValid(matrix.plShiftConversion == null, label + '的转换记录与原始横轴单位不一致。');
+      requireValid(!mode || mode === 'raman_cm' || axis[0] > 0, label + '的 PL 横轴必须为正。');
+      if (mode === 'pl_ev' || mode === 'pl_nm') {
+        RamanEngine.convertSpectralAxis({ shiftAxis: axis, spectra: [] }, mode, mode === 'pl_ev' ? 'pl_nm' : 'pl_ev');
+      }
+    }
     requireValid(matrix.spectra.every(column => Array.isArray(column) && column.length === axis.length &&
       column.every(Number.isFinite)), label + '存在长度不一致、空值或非有限强度。');
     requireValid(matrix.columnLabels == null || (Array.isArray(matrix.columnLabels) &&
       matrix.columnLabels.length === matrix.spectra.length && matrix.columnLabels.every(x => typeof x === 'string')),
       label + '的光谱列标签无效。');
     requireValid(matrix.fileName === undefined || typeof matrix.fileName === 'string', label + '的来源文件名无效。');
+    const sourceAngles = matrix.importDiagnostics?.columnOpticalAnglesDeg;
+    requireValid(sourceAngles == null || (Array.isArray(sourceAngles) &&
+      sourceAngles.length === matrix.spectra.length && sourceAngles.every(Number.isFinite)), label + '的逐列光学角度无效。');
   }
 
   function validateSnapshot(snap) {
@@ -100,11 +117,14 @@
     const raman = snap.type === 'polarisview_raman_snapshot';
     requireValid(raman || snap.type === 'polarisview_single_snapshot', '不支持的 PolarisView 工程类型。');
     const version = snap.schemaVersion ?? 1;
-    requireValid(Number.isInteger(version) && version >= 1 && version <= (raman ? 3 : 2), '此工程格式版本不受支持。');
+    requireValid(Number.isInteger(version) && version >= 1 && version <= (raman ? 4 : 2), '此工程格式版本不受支持。');
     validateSettings(snap.settings ?? {});
     if (raman) {
-      for (const mode of [snap.spectralMode, snap.nativeSpectralMode, snap.refNativeSpectralMode]) {
-        requireValid(mode === undefined || SPECTRAL_MODES.has(mode), '工程的光谱横轴单位无效。');
+      requireValid(snap.spectralMode === undefined || SPECTRAL_MODES.has(snap.spectralMode), '工程的显示横轴单位无效。');
+      for (const mode of [snap.nativeSpectralMode, snap.refNativeSpectralMode]) {
+        requireValid(mode === undefined || SPECTRAL_MODES.has(mode) ||
+          (version === 4 && mode === RamanEngine.PL_RELATIVE_MODE && ['pl_nm', 'pl_ev'].includes(snap.spectralMode)),
+        '工程的原始光谱横轴单位无效。');
       }
       validateMatrix(snap.rawMatrix, '主光谱', snap.nativeSpectralMode);
       if (snap.nativeSpectralMode && snap.spectralMode) {
@@ -294,7 +314,7 @@
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
         schemaVersion: 2,
-        version: global.POLARISVIEW_VERSION || '7.1.0',
+        version: global.POLARISVIEW_VERSION || '7.3.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -959,7 +979,7 @@
       }
       const data = {
         app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1,
-        version: global.POLARISVIEW_VERSION || '7.1.0', exportedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION || '7.3.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';

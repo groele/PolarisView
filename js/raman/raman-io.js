@@ -105,6 +105,7 @@ class RamanIoController {
   }
 
   readWorkbookMatrix(book, fileName, selectedSheet) {
+    if (!selectedSheet && book.sheetNames.includes('Processed_Spectrum_Matrix')) selectedSheet = 'Processed_Spectrum_Matrix';
     for (const sheetName of selectedSheet ? [selectedSheet] : book.sheetNames) {
       try {
         const matrix = XlsxReader.buildSpectralMatrix(book.sheets[sheetName], `${fileName} [${sheetName}]`);
@@ -245,6 +246,7 @@ class RamanIoController {
       sourceKind: m.sourceKind || 'snapshot',
       xAxisHeader: m.xAxisHeader || '',
       axisUnitOverride: m.axisUnitOverride || null,
+      ...(m.plShiftConversion ? { plShiftConversion: { ...m.plShiftConversion } } : {}),
       provenance: m.provenance ? structuredClone(m.provenance) : null,
       importDiagnostics: m.importDiagnostics || null,
       mergeMethod: m.mergeMethod || null,
@@ -260,8 +262,8 @@ class RamanIoController {
     return {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
-      schemaVersion: 3,
-      version: window.POLARISVIEW_VERSION || '7.1.0',
+      schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
+      version: window.POLARISVIEW_VERSION || '7.3.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -330,6 +332,7 @@ class RamanIoController {
         xAxisHeader: raw.xAxisHeader || '',
         axisUnitOverride: raw.axisUnitOverride || null,
         nativeSpectralMode: nativeMode,
+        plShiftConversion: raw.plShiftConversion ? { ...raw.plShiftConversion } : null,
         provenance: raw.provenance ? structuredClone(raw.provenance) : null,
         importDiagnostics: raw.importDiagnostics || null,
         mergeMethod: raw.mergeMethod || null,
@@ -536,6 +539,7 @@ class RamanIoController {
           angle: { startAngle, stepAngle, opticalFactor, angleOffset, rotationDir, polarConfig },
           spectralAxis: {
             importedMode: s.nativeSpectralMode,
+            plShiftConversion: s.rawMatrix.plShiftConversion || null,
             analysisMode: s.spectralMode,
             offset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0
           },
@@ -632,7 +636,9 @@ class RamanIoController {
     const s = this.studio;
     const describe = matrix => matrix ? {
       fileName: matrix.fileName, isDemo: Boolean(matrix.isDemo), sourceKind: matrix.sourceKind,
+      rowCount: matrix.rowCount, spectrumCount: matrix.spectrumCount,
       axisUnitOverride: matrix.axisUnitOverride || null,
+      plShiftConversion: matrix.plShiftConversion || null,
       nativeSpectralMode: RamanEngine.detectSpectralMode(matrix), source: matrix.provenance || null,
       importDiagnostics: matrix.importDiagnostics || null, sourceFiles: matrix.sourceFiles || null,
       mergeMethod: matrix.mergeMethod || null, interpolatedFiles: matrix.interpolatedFiles || [],
@@ -656,15 +662,18 @@ class RamanIoController {
         spectralMask: s.getRayleighConfig()
       },
       interpretation: {
-        angles: 'mapped_from_scan_settings',
+        angles: s.rawMatrix?.importDiagnostics?.columnOpticalAnglesDeg
+          ? 'mapped_from_scan_settings_initialized_from_column_Optical_Angle_deg' : 'mapped_from_scan_settings',
         modulation: 'intensity_modulation_proxy',
         referenceRatio: 'ratio_of_fitted_maxima_requires_matched_acquisition',
-        plAxisConversion: 'coordinate_transform_intensity_per_pixel_no_jacobian'
+        plAxisConversion: 'coordinate_transform_intensity_per_pixel_no_jacobian',
+        hcEvNm: RamanEngine.HC_EV_NM
       },
       windows: s.windows.map(({ id, name, center, halfWidth, method, enabled }) => ({ id, name, center, halfWidth, method, enabled })),
       windowResults: s.extractedList?.map(({ win, result }) => ({
         id: win.id, pointCount: result.window.pointCount, valid: result.window.valid ?? true,
-        reason: result.window.reason || '', negativeOvershootCount: result.stats.negativeOvershootCount
+        reason: result.window.reason || '', fitFailureReason: result.fitFailureReason || '',
+        negativeOvershootCount: result.stats.negativeOvershootCount
       }))
     };
   }

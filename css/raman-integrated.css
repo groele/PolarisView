@@ -490,3 +490,35 @@
   overflow-wrap: anywhere;
   font-size: .72rem;
 }
+
+.raman-pl-import {
+  display: grid;
+  gap: .35rem;
+  min-inline-size: 0;
+  margin: .45rem 0 0;
+  padding: .45rem .55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: .73rem;
+}
+.raman-pl-import legend { padding-inline: .2rem; font-weight: 600; }
+.raman-pl-import-toggle, .raman-pl-import-wavelength { display: flex; gap: .35rem; align-items: center; }
+.raman-pl-import-wavelength { justify-content: space-between; flex-wrap: wrap; }
+.raman-pl-import-wavelength input { inline-size: min(100%, 8.5rem); }
+.raman-pl-import p { margin: 0; color: var(--text-muted); }
+
+.raman-intensity-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .55rem;
+  font-size: .72rem;
+}
+.raman-intensity-controls[hidden] { display: none; }
+.raman-intensity-controls label { display: inline-flex; align-items: center; gap: .25rem; }
+.raman-intensity-controls input {
+  inline-size: 6.6rem;
+  padding: .25rem .35rem;
+  font-variant-numeric: tabular-nums;
+}
+.raman-intensity-hint { color: var(--text-muted); }

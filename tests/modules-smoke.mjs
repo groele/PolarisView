@@ -129,6 +129,43 @@ function waitLoad(fr, expectedPath) {
     baseSel.value = 'none';
     baseSel.dispatchEvent(new w.Event('change', { bubbles: true }));
   }
+  const zoomStudio = w.ramanStudio;
+  const zoomMin = d.getElementById('ramanIntensityMin');
+  const zoomMax = d.getElementById('ramanIntensityMax');
+  const fullY = [Number(zoomMin.value), Number(zoomMax.value)];
+  const axisRange = index => zoomStudio.spectrumChart.getModel().getComponent(index === 0 ? 'xAxis' : 'yAxis').axis.scale.getExtent();
+  zoomStudio.applyCropRangeToZoom(100, 300);
+  const croppedX = axisRange(0);
+  const widthBeforeZoom = zoomStudio.windows[0]?.halfWidth;
+  const targetY = [.1, .27].map(fraction => Number((fullY[0] + (fullY[1] - fullY[0]) * fraction).toFixed(2)));
+  zoomMin.value = String(targetY[0]);
+  zoomMax.value = String(targetY[1]);
+  d.getElementById('ramanApplyIntensityRange').click();
+  const fittedY = axisRange(1);
+  const numericZoom = fittedY.every((val, index) => Math.abs(val - targetY[index]) < 1e-6);
+  const cropUnchanged = JSON.stringify(axisRange(0)) === JSON.stringify(croppedX) &&
+    zoomStudio.windows[0]?.halfWidth === widthBeforeZoom;
+  zoomStudio.renderSpectrumChart();
+  const yAfterDraw = axisRange(1);
+  const redrawPreserved = JSON.stringify(yAfterDraw) === JSON.stringify(fittedY);
+  d.getElementById('ramanResetIntensityRange').click();
+  const resetYOnly = JSON.stringify(axisRange(0)) === JSON.stringify(croppedX) &&
+    (axisRange(1)[1] - axisRange(1)[0]) > fittedY[1] - fittedY[0];
+  d.getElementById('ramanBtnResetZoom').click();
+  const resetBoth = axisRange(0)[1] - axisRange(0)[0] > croppedX[1] - croppedX[0];
+  const chartElement = d.getElementById('ramanSpectrumChart');
+  const plot = chartElement.getBoundingClientRect();
+  const wheel = new w.WheelEvent('wheel', {
+    shiftKey: true, deltaY: -120, cancelable: true, bubbles: true,
+    clientX: plot.left + plot.width * .48, clientY: plot.top + plot.height * .42
+  });
+  const preWheelX = axisRange(0);
+  chartElement.querySelector('canvas').dispatchEvent(wheel);
+  const shiftWheel = wheel.defaultPrevented && (axisRange(1)[1] - axisRange(1)[0]) < fullY[1] - fullY[0] &&
+    JSON.stringify(axisRange(0)) === JSON.stringify(preWheelX);
+  d.getElementById('ramanResetIntensityRange').click();
+  const intensityZoomChecks = { numericZoom, cropUnchanged, redrawPreserved, resetYOnly, resetBoth, shiftWheel };
+
   const dispSel = d.getElementById('ramanSelectSpectrumDisplay');
   let ramanHeatmapOk = false;
   if (dispSel) {
@@ -136,7 +173,8 @@ function waitLoad(fr, expectedPath) {
     dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
     await new Promise(r => setTimeout(r, 80));
     const hmSeries = w.ramanStudio.spectrumChart?.getOption?.()?.series || [];
-    ramanHeatmapOk = hmSeries.some(s => s.type === 'heatmap') && (hmSeries[0]?.data?.length || 0) > 100;
+    ramanHeatmapOk = hmSeries.some(s => s.type === 'heatmap') && (hmSeries[0]?.data?.length || 0) > 100 &&
+      d.getElementById('ramanIntensityControls').hidden;
     dispSel.value = 'mean';
     dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
   }
@@ -330,7 +368,7 @@ function waitLoad(fr, expectedPath) {
   catch (error) {
     allOrNothing = error.message.includes('SHA-256') && (await archive.store.list()).length === initialRows.length && studio.rawMatrix === main;
   }
-  const refWrongUnit = { ...main, fileName: 'Raman ref', xAxisHeader: 'Raman shift (cm-1)' };
+  const refWrongUnit = { ...main, nativeSpectralMode: 'raman_cm', fileName: 'Raman ref', xAxisHeader: 'Raman shift (cm-1)' };
   let incompatibleRef = false;
   try { studio.applyRefMatrix(refWrongUnit); } catch { incompatibleRef = !studio.refRawMatrix; }
   const malformed = structuredClone(savedPl.payload);
@@ -544,6 +582,44 @@ function waitLoad(fr, expectedPath) {
     repeatedSave, externalPreserved, copied, concurrentEditPreserved, cancelPicker, cancelSaveAs, fallbackOpened,
     noHistoryWrites, archiveOnly };
 
+  w.workspaceRouter.setMode('raman');
+  const shiftFile = new w.File([
+    '-2008.26\t486\t483\n-1994.30\t488\t489\n0\t1200\t1520\n6000\t525\t530\n9813.99\t491\t497'
+  ], 'PL_LP_2L_ReS2_Center  90 Deg.txt');
+  const autoShift = d.getElementById('ramanAutoPlShift');
+  const excitation = d.getElementById('ramanPlExcitationNm');
+  const previousRaw = studio.rawMatrix;
+  const blockedOff = !await studio.loadFiles([shiftFile]) && studio.rawMatrix === previousRaw &&
+    d.getElementById('ramanToast').textContent.includes('自动换算');
+  autoShift.checked = true;
+  excitation.value = '1100';
+  const blockedInvalid = !await studio.loadFiles([shiftFile]) && studio.rawMatrix === previousRaw;
+  excitation.value = '532.047607421875';
+  const axisOpened = await studio.loadFiles([shiftFile]);
+  const stored = studio.io.buildSnapshotPayload();
+  const importCorrect = axisOpened && studio.nativeSpectralMode === 'pl_shift_cm' && studio.spectralMode === 'pl_ev' &&
+    studio.rawMatrix.shiftAxis[0] === -2008.26 && studio.rawMatrix.spectra[0][0] === 486 &&
+    studio.matrix.spectra[0][0] === 491 && Math.abs(studio.matrix.shiftAxis.at(-1) - 2.579314) < 1e-6 &&
+    stored.schemaVersion === 4 && stored.rawMatrix.plShiftConversion.excitationNm === 532.047607421875 &&
+    studio.io.buildExportProvenance().main.plShiftConversion.sourceUnit === 'cm-1';
+  const refOpened = await studio.loadFiles([shiftFile], true);
+  const refRoundTrip = refOpened && studio.refMatrix.spectra[0][0] === 491 &&
+    studio.io.buildSnapshotPayload().refNativeSpectralMode === 'pl_shift_cm';
+  const savedFromShift = await archive.saveCurrentProject('PL relative axis');
+  autoShift.checked = false;
+  excitation.value = '633';
+  d.getElementById('ramanBtnLoadDemo').click();
+  const openedShiftArchive = await archive.openRecord(savedFromShift, 'full');
+  const archiveIndependent = openedShiftArchive && studio.rawMatrix.plShiftConversion.excitationNm === 532.047607421875 &&
+    studio.refMatrix.spectra[0][0] === 491 && studio.matrix.spectra[0].at(-1) === 486;
+  d.getElementById('ramanBtnConvertPlAxis').click();
+  const switchNm = studio.spectralMode === 'pl_nm' && studio.matrix.shiftAxis[0] > 480 &&
+    studio.matrix.spectra[0][0] === 486 && studio.refMatrix.spectra[0][0] === 486;
+  autoShift.checked = true;
+  const waveOpened = await studio.loadFiles([highPrecision]);
+  const nativeWavelength = waveOpened && studio.nativeSpectralMode === 'pl_nm' && !studio.rawMatrix.plShiftConversion;
+  const plShiftChecks = { blockedOff, blockedInvalid, importCorrect, refRoundTrip, archiveIndependent, switchNm, nativeWavelength };
+
   document.getElementById('result').textContent = JSON.stringify({
     errors,
     hwpVisible,
@@ -563,11 +639,14 @@ function waitLoad(fr, expectedPath) {
     singleSidebarVisible,
     ramanVisible,
     ramanBaselineCompareOk,
+    intensityZoomChecks,
+    intensityDiagnostics: { fullY, targetY, fittedY, yAfterDraw },
     ramanHeatmapOk,
     projectArchiveOk,
     projectSafety,
     singleRoundTrip,
     portableFileFlow,
+    plShiftChecks,
     confirmationOffered,
     cancelledWithoutReplacement,
     ramanSentToOverlay,
@@ -675,11 +754,13 @@ assert.equal(res.darkThemeApplied, true);
 assert.equal(res.singleSidebarVisible, true);
 assert.equal(res.ramanVisible, true);
 assert.equal(res.ramanBaselineCompareOk, true);
+assert.ok(Object.values(res.intensityZoomChecks).every(Boolean), JSON.stringify(res.intensityDiagnostics));
 assert.equal(res.ramanHeatmapOk, true);
 assert.equal(res.projectArchiveOk, true);
 assert.ok(Object.values(res.projectSafety).every(Boolean), JSON.stringify(res.projectSafety));
 assert.equal(res.singleRoundTrip, true);
 assert.ok(Object.values(res.portableFileFlow).every(Boolean), JSON.stringify(res.portableFileFlow));
+assert.ok(Object.values(res.plShiftChecks).every(Boolean), JSON.stringify(res.plShiftChecks));
 assert.equal(res.confirmationOffered, true);
 assert.equal(res.cancelledWithoutReplacement, true);
 assert.equal(res.ramanSentToOverlay, true);

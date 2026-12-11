@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 
-const loadBrowserClass = async (relPath, className) => {
+const loadBrowserClass = async (relPath, className, dependencies = {}) => {
   const code = await readFile(new URL(relPath, import.meta.url), 'utf8');
-  return new Function(`${code}\nreturn ${className};`)();
+  return new Function(...Object.keys(dependencies), `${code}\nreturn ${className};`)(...Object.values(dependencies));
 };
 
 const XlsxReader = await loadBrowserClass('../js/raman/xlsx-reader.js', 'XlsxReader');
 const RamanEngine = await loadBrowserClass('../js/raman/raman-engine.js', 'RamanEngine');
 const MalusFitter = await loadBrowserClass('../js/algorithms/malus-fitter.js', 'MalusFitter');
-const XlsxExporter = await loadBrowserClass('../js/core/xlsx-exporter.js', 'XlsxExporter');
+const XlsxExporter = await loadBrowserClass('../js/core/xlsx-exporter.js', 'XlsxExporter', { RamanEngine });
 
 // 1. Self-contained demo matrix (works in CI without external fixture files)
 const demo = RamanEngine.createDemoMatrix();
@@ -33,7 +33,7 @@ const demoExtracted = demoPeaks.map((dp, idx) => {
   return { win, result };
 });
 
-// 2. Test 4-sheet 0..360 closed-loop XLSX export round-trip
+// 2. Test 5-sheet XLSX export, including the 0..360 angle grid and group styling.
 const xlsxBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
   matrix: demo,
   extractedList: demoExtracted,
@@ -44,12 +44,51 @@ const xlsxBlob = XlsxExporter.buildRamanMultiPeakWorkbook({
 assert.ok(xlsxBlob && xlsxBlob.size > 1000, 'Exported XLSX blob too small');
 const exportedAb = await xlsxBlob.arrayBuffer();
 const parsedExport = await XlsxReader.parseXlsxBuffer(exportedAb);
-assert.deepEqual(parsedExport.sheetNames, ['Acquisition_Metadata', 'Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series']);
+assert.deepEqual(parsedExport.sheetNames, ['Acquisition_Metadata', 'Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series', 'Mean_Summary']);
 assert.equal(parsedExport.sheets.Fit_Summary.length, 4);
 assert.equal(parsedExport.sheets.Raw_Angle_Series.length, 74);
 const polarMeanRows = parsedExport.sheets.Polar_Mean_And_Fit;
 assert.equal(polarMeanRows[1][0], 0);
 assert.equal(polarMeanRows[polarMeanRows.length - 1][0], 360);
+
+const assertMeanProjection = sheets => {
+  const detail = sheets.Polar_Mean_And_Fit;
+  const columns = detail[0].flatMap((label, index) => index === 0 || label.endsWith('_Mean') ? [index] : []);
+  assert.deepEqual(sheets.Mean_Summary, detail.map(row => columns.map(index => row[index])));
+};
+assertMeanProjection(parsedExport.sheets);
+assert.equal(parsedExport.sheets.Mean_Summary[0].length, demoExtracted.length + 1);
+
+const xlsxXml = await XlsxReader.unzipEntries(new Uint8Array(exportedAb));
+const decodeEntry = name => new TextDecoder().decode(xlsxXml.get(name));
+const polarXml = decodeEntry('xl/worksheets/sheet3.xml');
+const cellStyle = ref => Number(polarXml.match(new RegExp('<c r="' + ref + '" s="(\\d+)"'))?.[1]);
+const firstGroupHeaders = ['B1', 'C1', 'D1'].map(cellStyle);
+const firstGroupBody = ['B2', 'C2', 'D2'].map(cellStyle);
+assert.ok([...firstGroupHeaders, ...firstGroupBody].every(Number.isInteger));
+assert.equal(new Set(firstGroupHeaders).size, 3);
+assert.equal(new Set(firstGroupBody).size, 3);
+assert.deepEqual(['H1', 'I1', 'J1'].map(cellStyle), firstGroupHeaders);
+assert.deepEqual(['H2', 'I2', 'J2'].map(cellStyle), firstGroupBody);
+assert.ok(!firstGroupHeaders.includes(cellStyle('E1')));
+assert.equal(cellStyle('F1'), cellStyle('G1'));
+assert.notEqual(cellStyle('E1'), cellStyle('F1'));
+assert.match(polarXml, /<pane xSplit="1" ySplit="1" topLeftCell="B2"/);
+assert.match(decodeEntry('xl/worksheets/sheet5.xml'), /<tabColor rgb="FF533476"/);
+assert.match(decodeEntry('xl/worksheets/sheet5.xml'), /<pane xSplit="1" ySplit="1" topLeftCell="B2"/);
+
+const subsetExport = await XlsxExporter.buildRamanMultiPeakWorkbook({
+  matrix: demo,
+  extractedList: demoExtracted.map(({ win, result }) => ({
+    win, result: { ...result, activePoints: result.meanCycle.slice(1, 3) }
+  }))
+}).arrayBuffer();
+const subsetSheets = (await XlsxReader.parseXlsxBuffer(subsetExport)).sheets;
+assertMeanProjection(subsetSheets);
+const firstSubsetAngle = demoExtracted[0].result.meanCycle[0];
+assert.deepEqual(subsetSheets.Mean_Summary[1].slice(0, 2), [
+  firstSubsetAngle.angle, firstSubsetAngle.yNorm
+]);
 
 // 3. Test delimited text paste + empty trailing column pruning + space-containing header
 const pasted = 'Raman Shift (cm-1)\t0 deg\t5 deg\t10 deg\t\n100\t10\t20\t30\t\n105\t50\t80\t40\t\n110\t12\t18\t25\t\n';
@@ -113,6 +152,14 @@ assert.equal(mergedXY.spectrumCount, 3);
 assert.equal(mergedXY.shiftAxis[1], 150);
 assert.equal(mergedXY.spectra[1][1], 80);
 assert.equal(mergedXY.witecMeta.Laser, '532 nm');
+assert.throws(() => XlsxReader.mergeTextFiles([
+  { name: 'Session1_X-Axis.txt', text: '100\n150\n200' },
+  { name: 'Session2_Y-Axis.txt', text: '10,20\n30,40\n50,60' }
+]), /同一次导出/);
+assert.throws(() => XlsxReader.mergeTextFiles([
+  { name: 'grid.txt', text: '100\n150\n200' },
+  { name: 'spectrum.txt', text: '100,20\n150,40\n200,60' }
+]), /相同文件名前缀/);
 
 const mergedMulti = XlsxReader.mergeTextFiles([
   { name: 'angle_10deg.txt', text: '100\t30\n150\t300\n200\t35\n' },
@@ -162,12 +209,30 @@ const maskedWindow = RamanEngine.extractPeakWindow(demo,
 assert.match(maskedWindow.window.reason, /屏蔽区间重叠/);
 const overlapMatrix = {
   shiftAxis: [100, 101, 102, 103, 104],
+  shiftMin: 100, shiftMax: 104, rowCount: 5, spectrumCount: 9,
   spectra: Array.from({ length: 9 }, (_, i) => [0, i === 4 ? 400 : 0, i === 4 ? 400 : 0, i === 4 ? 400 : 0, 0])
 };
 const period = RamanEngine.extractPeakWindow(overlapMatrix, { center: 102, halfWidth: 2, method: 'area_raw' },
   { opticalFactor: 1, stepAngle: 90 }, MalusFitter);
 assert.equal(period.cycles[0].points.at(-1).index, period.cycles[1].points[0].index);
 assert.equal(period.meanCycle.find(pt => pt.angle === 0).y, 300);
+assert.equal(period.rawSeries[4].cycleIndex, 2);
+const cycleWorkbook = XlsxExporter.buildProcessedMatrixWorkbook({ matrix: overlapMatrix, polarCfg: { opticalFactor: 1, stepAngle: 90 } });
+const cycleSheets = (await XlsxReader.parseXlsxBuffer(await cycleWorkbook.arrayBuffer())).sheets;
+assert.equal(cycleSheets.Groups_Mean_Matrix[3][1], 100, '0° mean gives equal weight to each independent cycle');
+assert.equal(cycleSheets.Groups_Mean_Matrix[3].at(-1), 100, '360° is the display closure of the mean');
+
+const weak = XlsxReader.buildSpectralMatrix(Array.from({ length: 3 }, (_, i) => [100 + i,
+  ...Array.from({ length: 36 }, (_, j) => 1e-8 * (1 + 0.5 * Math.cos(j * Math.PI / 9) + 0.2 * Math.cos(j * Math.PI / 3)))
+]), 'weak-signal');
+const weakWin = { center: 101, halfWidth: 1, method: 'area_raw', enabled: true, name: 'weak' };
+const weakResult = RamanEngine.extractPeakWindow(weak, weakWin, { opticalFactor: 1, stepAngle: 10 }, MalusFitter);
+assert.equal(MalusFitter.fitMalusLaw(weakResult.rawSeries.map(p => ({ angle: p.opticalAngle, y: 1e-8 }))), null);
+assert.ok(weakResult.stats.fitMin > 0 && weakResult.stats.fitMax > weakResult.stats.fitMin);
+assert.ok(weakResult.stats.rmse > 0 && weakResult.stats.rSquaredPercent > 80 && weakResult.stats.rSquaredPercent < 95);
+const weakWorkbook = XlsxExporter.buildRamanMultiPeakWorkbook({ matrix: weak, extractedList: [{ win: weakWin, result: weakResult }] });
+const weakSheets = (await XlsxReader.parseXlsxBuffer(await weakWorkbook.arrayBuffer())).sheets;
+assert.equal(weakSheets.Mean_Summary[1][1], weakResult.meanCycle[0].yNorm);
 
 // 3f. Test non-destructive cosmic ray removal + Si 520.7 calibration + CW rotation direction
 const spikedSpectra = demo.spectra.map(col => Float64Array.from(col));
@@ -253,15 +318,46 @@ for (const gName of ['Group_1', 'Group_2', 'Group_3', 'Groups_Mean_Matrix']) {
     assert.ok(angRow[i] > angRow[i - 1], `${gName} angles must be strictly ascending`);
   }
 }
+const matrixStyles = await XlsxReader.unzipEntries(new Uint8Array(await matBlob.arrayBuffer()));
+const groupTabs = [3, 4, 5].map(index =>
+  new TextDecoder().decode(matrixStyles.get('xl/worksheets/sheet' + index + '.xml')));
+assert.deepEqual(groupTabs.map(xml => xml.match(/<tabColor rgb="(FF[0-9A-F]{6})"/)?.[1]),
+  ['FF2156A1', 'FF9C4018', 'FF006B60']);
+assert.ok(groupTabs.every(xml => /<pane xSplit="1" ySplit="2" topLeftCell="B3"/.test(xml)));
 const matMeta = Object.fromEntries(matParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
 assert.ok(String(matMeta.Calibration_Notice || '').includes('经过校对'));
 assert.equal(matMeta.Matrix_Baseline_Method, 'poly2_iter');
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Mean'));
 assert.ok(dualParsed.sheets.Polar_Mean_And_Fit[0].includes('151.4 cm^-1_Ref_Fitted'));
+assertMeanProjection(dualParsed.sheets);
+assert.ok(dualParsed.sheets.Mean_Summary[0].includes('151.4 cm^-1_Ref_Mean'));
 const metaMap = Object.fromEntries(dualParsed.sheets.Acquisition_Metadata.slice(1).map(r => [r[0], r[1]]));
 assert.equal(metaMap.Rotation_Direction, 'CW (-1)');
 assert.ok(String(metaMap.Cosmic_Ray_Removal).startsWith('on'));
 assert.ok(String(metaMap.WITec_Header_Meta_JSON).includes('1800 g/mm'));
+
+const plRelative = XlsxReader.buildSpectralMatrix([
+  [-2008.26, 486, 483], [-1994.3, 488, 489], [9813.99, 491, 497]
+], 'PL_LP_2L_ReS2_Center  90 Deg.txt');
+assert.equal(RamanEngine.isPlRelativeExport(plRelative, null), true);
+assert.equal(RamanEngine.isPlRelativeExport({ ...plRelative, fileName: 'Raman_series.txt' }, 'raman_shift_cm'), false);
+assert.equal(RamanEngine.isPlRelativeExport({ ...plRelative, shiftMin: 400, shiftMax: 800 }, 'pl_nm'), false);
+assert.equal(RamanEngine.isPlRelativeExport({ ...plRelative, shiftMin: 3000 }, 'raman_shift_cm'), true);
+assert.equal(RamanEngine.isPlRelativeExport({ ...plRelative, shiftMin: 3000 }, 'cm_inverse'), false);
+assert.equal(XlsxReader.axisUnitFromHeader('Absolute wavenumber (cm⁻¹)'), 'absolute_wavenumber_cm');
+assert.equal(XlsxReader.axisUnitFromHeader('Raman Shift (cm-1)'), 'raman_shift_cm');
+assert.equal(XlsxReader.axisUnitFromHeader('cm^-1'), 'cm_inverse');
+assert.throws(() => RamanEngine.convertPlShiftAxis(plRelative.shiftAxis, 0), /激发波长/);
+assert.throws(() => RamanEngine.convertPlShiftAxis(plRelative.shiftAxis, 1100), /无效或重复/);
+const plRelativeMode = RamanEngine.PL_RELATIVE_MODE;
+const plConverted = { ...plRelative, nativeSpectralMode: plRelativeMode, plShiftConversion: { excitationNm: 532.047607421875 } };
+const calibratedEnergy = RamanEngine.convertSpectralAxis(plConverted, plRelativeMode, 'pl_ev');
+const calibratedWave = RamanEngine.convertSpectralAxis(plConverted, plRelativeMode, 'pl_nm');
+assert.deepEqual(Array.from(calibratedEnergy.spectra[0]), [491, 488, 486]);
+assert.deepEqual(Array.from(calibratedWave.spectra[0]), [486, 488, 491]);
+assert.equal(plRelative.shiftAxis[0], -2008.26);
+assert.ok(Math.abs(calibratedEnergy.shiftMax - 2.5793140189568593) < 1e-6);
+assert.ok(Math.abs(calibratedWave.shiftMin - 480.6867154939994) < 5e-5);
 
 // 3h. Test PL (Photoluminescence) wavelength (nm) & photon energy (eV) auto-detection, conversion, fitting & XLSX export
 const plDemo = RamanEngine.createDemoPlMatrix();
@@ -407,4 +503,4 @@ const minBgRes = RamanEngine.extractPeakWindow(
 assert.ok(minBgRes.stats.yMin >= 0, `area_min_bg must stay non-negative, got ${minBgRes.stats.yMin}`);
 assert.ok((minBgRes.stats.rSquaredPercent || 0) > 95, `Expected high R² in area_min_bg, got ${minBgRes.stats.rSquaredPercent}`);
 
-console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 4-sheet 0-360 XLSX round-trip, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard${localTested ? ', and local Raman LP.xlsx' : ''}`);
+console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 5-sheet XLSX round-trip, group styles and Mean_Summary, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard${localTested ? ', and local Raman LP.xlsx' : ''}`);

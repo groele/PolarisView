@@ -106,12 +106,16 @@ class MalusFitter {
         angle: p.angle,
         rawX: p.rawX,
         yRaw: p.y,
-        yFit: Number(yFit.toFixed(2)),
-        residual: Number(res.toFixed(2))
+        yFit,
+        residual: res
       });
     });
 
-    let rSquared = ssTot > (secondOnly ? 0 : 1e-6) ? 1 - (ssRes / ssTot) : 1;
+    if (!(ssTot > 0) || !Number.isFinite(ssTot) || !Number.isFinite(ssRes) || points.every(p => p.y === points[0].y)) {
+      this.lastFailureReason = '强度无可辨识变化或超出拟合数值范围，无法计算拟合优度。';
+      return null;
+    }
+    let rSquared = 1 - ssRes / ssTot;
     rSquared = Math.max(0, Math.min(1, rSquared));
     const degreesOfFreedom = n - parameterCount;
     const sigma2 = ssRes / degreesOfFreedom;
@@ -159,7 +163,7 @@ class MalusFitter {
 
     for (let deg = 0; deg <= 360; deg += 1) {
       const y = evaluate(deg);
-      const yVal = Math.max(0, Number(y.toFixed(2)));
+      const yVal = Math.max(0, y);
       denseFitCurve.push([deg, yVal]);
       if (deg < 360) {
         if (y > fitMaxY) {
@@ -205,13 +209,13 @@ class MalusFitter {
         thetaMaxDeg: Number(thetaMax.toFixed(2)),
         thetaMin: Number(thetaMin.toFixed(2)),
         thetaMinDeg: Number(thetaMin.toFixed(2)),
-        fitMaxIntensity: Number(Math.max(0, refinedMaxY).toFixed(2)),
-        fitMinIntensity: Number(Math.max(0, refinedMinY).toFixed(2)),
+        fitMaxIntensity: Math.max(0, refinedMaxY),
+        fitMinIntensity: Math.max(0, refinedMinY),
         theta0SE: thetaSE === null ? null : Number(thetaSE.toFixed(3)),
         theta0CI95: thetaCI95?.map(value => Number(value.toFixed(3))) ?? null,
-        rSquared: Number(rSquared.toFixed(5)),
+        rSquared,
         rSquaredPercent: (rSquared * 100).toFixed(3),
-        rmse: Number(rmse.toFixed(2)),
+        rmse,
         degreesOfFreedom,
         conditionProxy: Number(solved.conditionProxy.toPrecision(6)),
         amplitude: Number((2 * amplitude).toFixed(2)),

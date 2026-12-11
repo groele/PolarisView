@@ -98,6 +98,62 @@ class RamanEngine {
     return '';
   }
 
+  static get PL_RELATIVE_MODE() { return 'pl_shift_cm'; }
+
+  static getNativeSpectralKind(mode) {
+    return mode === this.PL_RELATIVE_MODE ? 'pl' : this.getSpectralMode(mode).kind;
+  }
+
+  static hasPlLabel(text) {
+    return /(^|[\s_\-.])pl([\s_\-.]|$)|photoluminescence|luminescence|荧光|发光/i.test(text);
+  }
+
+  static convertPlShiftAxis(shiftAxis, excitationNm, target = 'pl_ev') {
+    if (!Number.isFinite(excitationNm) || excitationNm <= 0) {
+      throw new Error('请在 PL 自动转换中填写准确的激发波长 (nm)。');
+    }
+    const laserWavenumber = 1e7 / excitationNm;
+    const toEnergy = target === 'pl_ev';
+    const axis = new Float64Array(shiftAxis.length);
+    for (let i = 0; i < axis.length; i++) {
+      const shift = shiftAxis[toEnergy ? axis.length - 1 - i : i];
+      const emissionWavenumber = laserWavenumber - shift;
+      const x = toEnergy ? (this.HC_EV_NM / 1e7) * emissionWavenumber : 1e7 / emissionWavenumber;
+      if (!(emissionWavenumber > 0) || !Number.isFinite(x) || x <= 0 || (i && x <= axis[i - 1])) {
+        throw new Error('PL 波数换算得到无效或重复的光谱坐标，请核对激发波长和原始横轴单位。');
+      }
+      axis[i] = x;
+    }
+    return axis;
+  }
+
+  static isPlSource(matrix) {
+    return this.hasPlLabel(matrix.xAxisHeader || '') || this.hasPlLabel(matrix.fileName || '') ||
+      Boolean(matrix.sourceFiles?.length && matrix.sourceFiles.every(name => this.hasPlLabel(name)));
+  }
+
+  static isPlRelativeExport(matrix, axisUnit) {
+    if (matrix.isDemo || matrix.nativeSpectralMode || !this.isPlSource(matrix)) return false;
+    if (axisUnit === 'raman_shift_cm') return true;
+    if (axisUnit && axisUnit !== 'cm_inverse') return false;
+    // An unlabeled positive-only file can also be a normal wavelength export.
+    return matrix.shiftMin < 0 && Math.max(Math.abs(matrix.shiftMin), matrix.shiftMax) >= 100;
+  }
+
+  static wrapOpticalAngle(angle) {
+    const wrapped = ((angle % 360) + 360) % 360;
+    return Number(wrapped.toFixed(8)) % 360;
+  }
+
+  static independentCycleCount(span) {
+    return Math.max(1, Math.floor((span + 1e-6) / 360));
+  }
+
+  static independentCycleIndex(relativeAngle, count) {
+    if (relativeAngle > count * 360 + 1e-6) return null;
+    return Math.min(count, Math.floor((relativeAngle + 1e-6) / 360) + 1);
+  }
+
   /**
    * Auto-detect whether a spectral matrix is Raman (cm^-1), PL wavelength (nm), or PL photon energy (eV).
    */
@@ -105,7 +161,8 @@ class RamanEngine {
     if (!matrix || !matrix.shiftAxis || matrix.shiftAxis.length === 0) return 'raman_cm';
     const xMin = matrix.shiftMin;
     const xMax = matrix.shiftMax;
-    if (Object.hasOwn(this.SPECTRAL_MODES, matrix.nativeSpectralMode)) return matrix.nativeSpectralMode;
+    if (matrix.nativeSpectralMode === this.PL_RELATIVE_MODE ||
+      Object.hasOwn(this.SPECTRAL_MODES, matrix.nativeSpectralMode)) return matrix.nativeSpectralMode;
     const xHeader = String(matrix.xAxisHeader || '').toLowerCase().replace(/_/g, ' ');
     const fileName = String(matrix.fileName || '').toLowerCase();
     const metaText = Object.entries(matrix.witecMeta || {})
@@ -126,7 +183,7 @@ class RamanEngine {
     }
 
     // 2. Explicit filename hints
-    const isPlName = /(^|[\s_\-.])pl([\s_\-.]|$)|photoluminescence|luminescence|荧光|发光/.test(fileName);
+    const isPlName = this.hasPlLabel(fileName);
     const isRamanName = /raman|拉曼/.test(fileName);
     if (isPlName && !isRamanName) {
       return (xMin >= 0.2 && xMax <= 10) ? 'pl_ev' : 'pl_nm';
@@ -151,34 +208,33 @@ class RamanEngine {
    */
   static convertSpectralAxis(matrix, fromMode, toMode) {
     if (!matrix || fromMode === toMode) return matrix;
+    if (fromMode === this.PL_RELATIVE_MODE && (toMode === 'pl_ev' || toMode === 'pl_nm')) {
+      const shiftAxis = this.convertPlShiftAxis(matrix.shiftAxis, matrix.plShiftConversion?.excitationNm, toMode);
+      const spectra = toMode === 'pl_ev'
+        ? matrix.spectra.map(column => Float64Array.from(column).reverse())
+        : matrix.spectra;
+      return { ...matrix, shiftAxis, spectra, shiftMin: shiftAxis[0], shiftMax: shiftAxis.at(-1),
+        convertedFrom: fromMode, convertedTo: toMode };
+    }
     const isPlPair = (fromMode === 'pl_nm' && toMode === 'pl_ev') || (fromMode === 'pl_ev' && toMode === 'pl_nm');
     if (!isPlPair) return matrix;
 
     const { shiftAxis, spectra } = matrix;
-    const validRows = [];
-    for (let i = 0; i < shiftAxis.length; i++) {
-      if (shiftAxis[i] > 1e-6) {
-        validRows.push({ origIdx: i, newX: this.HC_EV_NM / shiftAxis[i] });
-      }
-    }
-    if (validRows.length < 3) return matrix;
-    validRows.sort((a, b) => a.newX - b.newX);
-
-    const n = validRows.length;
+    const n = shiftAxis.length;
     const newShift = new Float64Array(n);
-    for (let i = 0; i < n; i++) newShift[i] = validRows[i].newX;
-
-    const newSpectra = spectra.map(col => {
-      const out = new Float64Array(n);
-      for (let i = 0; i < n; i++) out[i] = col[validRows[i].origIdx];
-      return out;
-    });
+    for (let i = 0; i < n; i++) {
+      const x = this.HC_EV_NM / shiftAxis[n - 1 - i];
+      if (!Number.isFinite(x) || x <= 0 || (i && x <= newShift[i - 1])) {
+        throw new Error('PL 波长与能量换算得到无效或重复坐标，请核对横轴。');
+      }
+      newShift[i] = x;
+    }
 
     return {
       ...matrix,
       rowCount: n,
       shiftAxis: newShift,
-      spectra: newSpectra,
+      spectra: spectra.map(column => Float64Array.from(column).reverse()),
       shiftMin: newShift[0],
       shiftMax: newShift[n - 1],
       convertedFrom: fromMode,
@@ -852,10 +908,9 @@ class RamanEngine {
       }
       const mechAngle = startAngle + s * stepAngle;
       const rawOpticalAngle = mechAngle * opticalFactor;
-      const rawRel = rawOpticalAngle - startAngle * opticalFactor;
+      const rawRel = s * stepAngle * opticalFactor;
       const opticalAngle = rotationDir * rawOpticalAngle + angleOffset;
-      const wrappedAngle = Number((((opticalAngle % 360) + 360) % 360).toFixed(4));
-      const cycleIndex = Math.floor(Math.max(0, rawRel - 1e-9) / 360) + 1;
+      const wrappedAngle = this.wrapOpticalAngle(opticalAngle);
       const cycleAngle = (rawRel > 1e-6 && Math.abs(rawRel % 360) < 1e-6 && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) ? 360 : wrappedAngle;
 
       rawSeries.push({
@@ -866,19 +921,19 @@ class RamanEngine {
         rawRel,
         wrappedAngle,
         cycleAngle,
-        cycleIndex,
         y: val
       });
     }
 
     // Build 360° groups: independent cycles (0~360, 360~720, ...) plus the 180~540° middle cross-group when span >= 540°
     const maxRel = rawSeries.length > 0 ? rawSeries[rawSeries.length - 1].rawRel : 0;
-    const indepCount = Math.max(1, Math.min(rawSeries.length, Math.floor((maxRel + 1e-6) / 360)));
+    const indepCount = Math.min(Math.max(1, rawSeries.length), this.independentCycleCount(maxRel));
+    for (const point of rawSeries) point.cycleIndex = this.independentCycleIndex(point.rawRel, indepCount);
     const sliceWindow = (cycleIndex, label, startRel, endRel, isOverlap = false) => {
       const pts = rawSeries
         .filter(pt => pt.rawRel >= startRel - 1e-6 && pt.rawRel <= endRel + 1e-6)
         .map(pt => {
-          const sliceProgress = Number((pt.rawRel - startRel).toFixed(4));
+          const sliceProgress = pt.rawRel - startRel;
           const cycAngle = (!isOverlap && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) ? sliceProgress : pt.wrappedAngle;
           return {
             ...pt,
@@ -891,7 +946,7 @@ class RamanEngine {
       const aggregateUniqueAngles = points => {
         const buckets = new Map();
         for (const pt of points) {
-          const key = pt.wrappedAngle.toFixed(3);
+          const key = pt.wrappedAngle;
           if (!buckets.has(key)) buckets.set(key, { angle: pt.wrappedAngle, count: 0, sum: 0 });
           const bucket = buckets.get(key);
           bucket.count++;
@@ -903,13 +958,12 @@ class RamanEngine {
       };
       const uniquePoints = aggregateUniqueAngles(pts);
       // The closing endpoint may be drawn in both groups, but only one independent group uses it.
-      const analysisPoints = !isOverlap && cycleIndex < indepCount
-        ? aggregateUniqueAngles(pts.filter(pt => pt.rawRel < endRel - 1e-6))
-        : uniquePoints;
+      const analysisPoints = isOverlap ? uniquePoints
+        : aggregateUniqueAngles(pts.filter(pt => pt.cycleIndex === cycleIndex));
 
       let closingRawY = null;
       if (!isOverlap && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) {
-        const endPt = pts.find(p => p.sliceProgress >= 359.99);
+        const endPt = pts.find(p => Math.abs(p.sliceProgress - 360) <= 1e-6);
         if (endPt) closingRawY = endPt.y;
       }
 
@@ -930,7 +984,7 @@ class RamanEngine {
       const buckets = new Map();
       for (const cyc of targetCycles) {
         for (const up of includeShared ? cyc.uniquePoints : cyc.analysisPoints) {
-          const key = up.angle.toFixed(3);
+          const key = up.angle;
           if (!buckets.has(key)) buckets.set(key, { angle: up.angle, values: [] });
           buckets.get(key).values.push(up.y);
         }
@@ -956,16 +1010,16 @@ class RamanEngine {
     let decayRatioPercent = null;
     if (indepCycles.length >= 2) {
       const c1 = indepCycles[0].analysisPoints;
-      const c2 = indepCycles[1].analysisPoints;
+      const c2 = new Map(indepCycles[1].analysisPoints.map(p => [p.angle, p]));
       const pairs = [];
       for (const p1 of c1) {
-        const p2 = c2.find(p => Math.abs(p.angle - p1.angle) < 1e-2);
+        const p2 = c2.get(p1.angle);
         if (p2) pairs.push([p1.y, p2.y]);
       }
       if (pairs.length >= 6) {
         const mx = pairs.reduce((s, v) => s + v[0], 0) / pairs.length;
         const my = pairs.reduce((s, v) => s + v[1], 0) / pairs.length;
-        if (Math.abs(mx) > 1e-6) {
+        if (mx > 0) {
           decayRatioPercent = (my / mx) * 100;
         }
         let num = 0, dx2 = 0, dy2 = 0;
@@ -974,12 +1028,12 @@ class RamanEngine {
           dx2 += (x - mx) * (x - mx);
           dy2 += (y - my) * (y - my);
         }
-        const denom = Math.sqrt(dx2 * dy2);
-        if (denom > 1e-9) cycleCoherence = Math.max(-1, Math.min(1, num / denom));
+        const denom = Math.sqrt(dx2) * Math.sqrt(dy2);
+        if (denom > 0) cycleCoherence = Math.max(-1, Math.min(1, num / denom));
       }
     }
 
-    const maxRawY = rawSeries.reduce((max, pt) => Math.max(max, pt.y), 1e-9);
+    const maxRawY = rawSeries.reduce((max, pt) => Math.max(max, pt.y), 0);
     const normFactor = normalize && maxRawY > 0 ? maxRawY : 1;
 
     const normalizedSeries = rawSeries.map(p => ({ ...p, yNorm: p.y / normFactor }));
@@ -1015,10 +1069,12 @@ class RamanEngine {
     }
 
     let fit = null;
+    let fitFailureReason = '';
     const fitInput = activePoints.map(p => ({ angle: p.angle, y: p.yNorm }));
     const Fitter = fitterClass || (typeof MalusFitter !== 'undefined' ? MalusFitter : null);
     if (Fitter && fitInput.length >= 6) {
       const fitRes = Fitter.fitMalusLaw(fitInput);
+      if (!fitRes) fitFailureReason = Fitter.lastFailureReason || '';
       if (fitRes && fitRes.params && fitRes.params.coeffs) {
         const { A0, A4, B4, A2, B2 } = fitRes.params.coeffs;
         const curve = [];
@@ -1029,9 +1085,9 @@ class RamanEngine {
         }
         const c2Amp = Math.hypot(A2, B2);
         const c4Amp = Math.hypot(A4, B4);
-        const totalHarm = Math.max(1e-9, c2Amp + c4Amp);
-        const c2Share = (c2Amp / totalHarm) * 100;
-        const c4Share = (c4Amp / totalHarm) * 100;
+        const totalHarm = c2Amp + c4Amp;
+        const c2Share = totalHarm > 0 ? (c2Amp / totalHarm) * 100 : 0;
+        const c4Share = totalHarm > 0 ? (c4Amp / totalHarm) * 100 : 0;
         const symmetryLabel = c2Share >= 55
           ? `2-lobe 主导 (${c2Share.toFixed(0)}%)`
           : c4Share >= 55
@@ -1082,6 +1138,7 @@ class RamanEngine {
       selectedGroup,
       activeGroupLabel,
       fit,
+      fitFailureReason,
       stats: {
         yMin,
         yMax,
@@ -1089,15 +1146,15 @@ class RamanEngine {
         fitMin,
         normFactor,
         extinctionRatio: er !== null && Number.isFinite(er) ? er : null,
-        rSquaredPercent: fit ? Number(fit.params.rSquaredPercent) : null,
+        rSquaredPercent: fit ? fit.params.rSquared * 100 : null,
         rmse: fit ? Number(fit.params.rmse) : null,
         thetaMax: fit ? Number(fit.params.thetaMax) : null,
         thetaMin: fit ? Number(fit.params.thetaMin) : null,
         measuredThetaMax,
         measuredThetaMin,
         dolpPercent: dolpPct !== null && Number.isFinite(dolpPct) ? dolpPct : null,
-        cycleCoherence: cycleCoherence !== null ? Number(cycleCoherence.toFixed(4)) : null,
-        decayRatioPercent: decayRatioPercent !== null ? Number(decayRatioPercent.toFixed(2)) : null,
+        cycleCoherence: Number.isFinite(cycleCoherence) ? cycleCoherence : null,
+        decayRatioPercent: Number.isFinite(decayRatioPercent) ? decayRatioPercent : null,
         symmetryLabel: fit ? fit.symmetryLabel : '未拟合',
         negativeOvershootCount
       }

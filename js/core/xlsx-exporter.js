@@ -99,7 +99,8 @@ class XlsxExporter {
 
     const blob = this.createWorkbook([
       { name: 'Processing_Notes', rows: notes },
-      { name: 'OriginPro_Data', rows: originRows },
+      { name: 'OriginPro_Data', rows: originRows, freezeAxis: true,
+        columnRoles: ['axis', 1, 2, 3, 'mean', 'support', 'support', 'support', 'support'] },
       { name: 'Raw_Preprocessing', rows: rawRows },
       { name: 'Analysis_Recipe', rows: recipeRows }
     ]);
@@ -127,103 +128,104 @@ class XlsxExporter {
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
       'Fit_Max_Intensity', 'Fit_Min_Intensity'
     ]];
+    const numeric = value => Number.isFinite(value) ? value : '';
     for (const { win, result, depolRatio } of enabled) {
       const s = result.stats || {};
       const c = result.fit?.params?.coeffs || {};
-      const erVal = s.extinctionRatio !== null && Number.isFinite(s.extinctionRatio)
-        ? Number(s.extinctionRatio.toFixed(3))
-        : (s.fitMax > 0 && s.fitMin <= 1e-4 ? '>100 (High ER)' : '');
       summaryRows.push([
         win.name,
-        Number((win.center - shiftOffNum).toFixed(axisPrec)),
+        win.center - shiftOffNum,
         win.center,
         win.halfWidth,
-        Number(result.window.xLow.toFixed(axisPrec)),
-        Number(result.window.xHigh.toFixed(axisPrec)),
+        result.window.xLow,
+        result.window.xHigh,
         win.method,
         s.thetaMax ?? '',
         s.measuredThetaMax ?? '',
         s.thetaMin ?? '',
         s.measuredThetaMin ?? '',
-        erVal,
-        s.dolpPercent !== null ? Number(s.dolpPercent.toFixed(2)) : '',
-        s.rSquaredPercent !== null ? Number(s.rSquaredPercent.toFixed(3)) : '',
+        numeric(s.extinctionRatio),
+        numeric(s.dolpPercent),
+        numeric(s.rSquaredPercent),
         s.cycleCoherence !== null && s.cycleCoherence !== undefined ? s.cycleCoherence : '',
-        s.decayRatioPercent !== null && s.decayRatioPercent !== undefined ? Number(s.decayRatioPercent.toFixed(2)) : '',
-        depolRatio !== null && depolRatio !== undefined ? Number(depolRatio.toFixed(4)) : '',
-        s.rmse !== null ? Number(s.rmse.toFixed(4)) : '',
+        numeric(s.decayRatioPercent),
+        numeric(depolRatio),
+        numeric(s.rmse),
         s.symmetryLabel || '',
-        Number.isFinite(c.A0) ? Number(c.A0.toFixed(4)) : '',
-        Number.isFinite(c.A2) ? Number(c.A2.toFixed(4)) : '',
-        Number.isFinite(c.B2) ? Number(c.B2.toFixed(4)) : '',
-        Number.isFinite(c.A4) ? Number(c.A4.toFixed(4)) : '',
-        Number.isFinite(c.B4) ? Number(c.B4.toFixed(4)) : '',
-        Number.isFinite(s.fitMax) ? Number(s.fitMax.toFixed(4)) : '',
-        Number.isFinite(s.fitMin) ? Number(s.fitMin.toFixed(4)) : ''
+        numeric(c.A0), numeric(c.A2), numeric(c.B2), numeric(c.A4), numeric(c.B4),
+        numeric(s.fitMax), numeric(s.fitMin)
       ]);
     }
 
     // Sheet 2: 0~360° Polar Groups, Mean, SD & Exact Fitted Curves (OriginPro ready, closed 0..360 loop)
     const maxCycles = Math.max(...enabled.map(e => (e.result.cycles || []).length), 1);
     const meanHeader = ['Angle_deg'];
+    const meanColumnIndices = [0];
+    const columnRoles = ['axis'];
+    const peakStarts = [];
     for (const { win, refResult } of enabled) {
+      peakStarts.push(meanHeader.length);
       for (let c = 1; c <= maxCycles; c++) {
+        columnRoles.push(c);
         meanHeader.push(`${win.name}_Group${c}`);
       }
+      meanColumnIndices.push(meanHeader.length);
+      columnRoles.push('mean', 'support', 'support');
       meanHeader.push(`${win.name}_Mean`, `${win.name}_SD`, `${win.name}_Fitted`);
       if (hasRef && refResult) {
+        meanColumnIndices.push(meanHeader.length);
+        columnRoles.push('reference', 'support');
         meanHeader.push(`${win.name}_Ref_Mean`, `${win.name}_Ref_Fitted`);
       }
     }
     const meanRows = [meanHeader];
-    const baseAngles = (enabled[0].result.activePoints || enabled[0].result.meanCycle || []).map(p => p.angle);
+    const seriesByPeak = enabled.map(({ result, refResult }) => ({
+      result,
+      refResult,
+      groups: new Map((result.cycles || []).map(cycle => [cycle.cycleIndex, {
+        closing: cycle.closingNormY,
+        values: new Map((cycle.uniquePoints || cycle.points || []).map(p => [p.angle ?? p.wrappedAngle, p.yNorm]))
+      }])),
+      mean: new Map((result.meanCycle || []).map(p => [p.angle, p])),
+      refMean: new Map((refResult?.meanCycle || []).map(p => [p.angle, p]))
+    }));
+    const angleSet = new Set();
+    for (const { groups, mean, refMean } of seriesByPeak) {
+      for (const angles of [mean, refMean, ...Array.from(groups.values(), group => group.values)]) {
+        for (const angle of angles.keys()) angleSet.add(angle);
+      }
+    }
+    const baseAngles = [...angleSet].sort((a, b) => a - b);
     const evalFitAt = (result, ang) => {
       const c = result.fit?.params?.coeffs;
       if (!c) return '';
       const rad = (ang * Math.PI) / 180;
       const y = c.A0 + c.A4 * Math.cos(4 * rad) + c.B4 * Math.sin(4 * rad) + c.A2 * Math.cos(2 * rad) + c.B2 * Math.sin(2 * rad);
-      return Number(Math.max(0, y).toFixed(4));
+      return Math.max(0, y);
     };
-    const findCycleVal = (cycle, ang, isClosing360) => {
-      if (!cycle) return '';
-      if (isClosing360 && cycle.closingNormY !== null && cycle.closingNormY !== undefined) {
-        return Number(cycle.closingNormY.toFixed(4));
-      }
-      const list = cycle.uniquePoints || cycle.points || [];
-      const targetMod = ((ang % 360) + 360) % 360;
-      const hit = list.find(p => Math.abs((p.angle ?? p.wrappedAngle) - targetMod) < 1e-2);
-      return hit ? Number(hit.yNorm.toFixed(4)) : '';
-    };
-    const buildMeanRow = (ang, idx, isClosing360 = false) => {
-      const row = [Number(ang.toFixed(2))];
-      for (const { result, refResult } of enabled) {
+    const buildMeanRow = (ang, isClosing360 = false) => {
+      const row = [ang];
+      const key = isClosing360 ? 0 : ang;
+      for (const { result, refResult, groups, mean, refMean } of seriesByPeak) {
         for (let c = 1; c <= maxCycles; c++) {
-          const cyc = (result.cycles || []).find(x => x.cycleIndex === c);
-          row.push(findCycleVal(cyc, ang, isClosing360));
+          const group = groups.get(c);
+          row.push((isClosing360 ? group?.closing : null) ?? group?.values.get(key) ?? '');
         }
-        const meanList = result.meanCycle || [];
-        const pt = isClosing360 ? meanList[0] : meanList[idx];
-        const meanVal = pt?.yNorm;
-        row.push(Number.isFinite(meanVal) ? Number(meanVal.toFixed(4)) : '');
-        row.push(pt && Number.isFinite(pt.sdNorm) ? Number(pt.sdNorm.toFixed(4)) : '');
+        const pt = mean.get(key);
+        row.push(pt?.yNorm ?? '', pt?.sdNorm ?? '');
         row.push(evalFitAt(result, ang));
         if (hasRef && refResult) {
-          const rList = refResult.meanCycle || [];
-          const rTarget = ((ang % 360) + 360) % 360;
-          const rPt = isClosing360
-            ? rList[0]
-            : rList.find(p => Math.abs(p.angle - rTarget) < 1e-2);
-          row.push(rPt && Number.isFinite(rPt.yNorm) ? Number(rPt.yNorm.toFixed(4)) : '');
+          row.push(refMean.get(key)?.yNorm ?? '');
           row.push(evalFitAt(refResult, ang));
         }
       }
       return row;
     };
-    for (let i = 0; i < baseAngles.length; i++) {
-      meanRows.push(buildMeanRow(baseAngles[i], i, false));
+    for (const angle of baseAngles) {
+      meanRows.push(buildMeanRow(angle));
     }
-    if (baseAngles.length > 1 && Math.abs(baseAngles[0]) < 1e-3 && baseAngles[baseAngles.length - 1] < 359.999) {
-      meanRows.push(buildMeanRow(360, 0, true));
+    if (baseAngles.length > 1 && baseAngles[0] === 0) {
+      meanRows.push(buildMeanRow(360, true));
     }
 
     // Sheet 3: Full Raw & Calibrated Angle Series (e.g. 0~720° all cycles)
@@ -239,7 +241,7 @@ class XlsxExporter {
     for (const i of baseRaw.keys()) {
       const b = baseRaw[i];
       const rawOpt = Number.isFinite(b.rawOpticalAngle) ? b.rawOpticalAngle : Number((b.opticalAngle - angleOffNum).toFixed(4));
-      const row = [b.index, b.mechAngle, rawOpt, angleOffNum, b.opticalAngle, Number(b.wrappedAngle.toFixed(2)), b.cycleIndex];
+      const row = [b.index, b.mechAngle, rawOpt, angleOffNum, b.opticalAngle, b.wrappedAngle, b.cycleIndex ?? ''];
       for (const { result } of enabled) {
         const pt = result.rawSeries[i];
         row.push(pt?.y ?? '', pt?.yNorm ?? '');
@@ -258,7 +260,7 @@ class XlsxExporter {
     if (hasAngleCalib) calibParts.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
     if (hasBaselineSub) calibParts.push(`光谱矩阵扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
     const calibNotice = isCalibrated
-      ? `【重要提示】数据 ${dataLabel} 经过校对（${calibParts.join('；')}）。本工作簿中 Fit_Summary 与 Polar_Mean_And_Fit 为校对后数据，原始未校对数据完整保留于 Raw_Angle_Series。`
+      ? `【重要提示】数据 ${dataLabel} 经过校对（${calibParts.join('；')}）。Raw_Angle_Series 记录每个采集列的角度及预处理后提取值。`
       : hasBaselineSub
         ? `【已预处理】数据 ${dataLabel} 已执行光谱矩阵扣背底（${baselineInfo.method}），未施加波数偏移或偏振零位角矫正（Δω = 0, Δθ = 0°）。`
         : `数据 ${dataLabel} 未施加波数偏移、扣背底或偏振零位角矫正（Δω = 0, Δθ = 0°）。`;
@@ -314,8 +316,10 @@ class XlsxExporter {
     return this.createWorkbook([
       { name: 'Acquisition_Metadata', rows: metaRows },
       { name: 'Fit_Summary', rows: summaryRows },
-      { name: 'Polar_Mean_And_Fit', rows: meanRows },
-      { name: 'Raw_Angle_Series', rows: rawRows }
+      { name: 'Polar_Mean_And_Fit', rows: meanRows, columnRoles, peakStarts, freezeAxis: true },
+      { name: 'Raw_Angle_Series', rows: rawRows },
+      { name: 'Mean_Summary', rows: meanRows.map(row => meanColumnIndices.map(index => row[index])),
+        columnRoles: meanColumnIndices.map(index => columnRoles[index]), tabRole: 'mean', freezeAxis: true }
     ]);
   }
 
@@ -352,6 +356,8 @@ class XlsxExporter {
     const isCalibrated = hasShiftCalib || hasAngleCalib;
     const dataLabel = matrix.fileName || '光谱矩阵';
     const opsSummary = [];
+    const axisTransformed = matrix.convertedFrom && matrix.convertedTo && matrix.convertedFrom !== matrix.convertedTo;
+    if (axisTransformed) opsSummary.push('PL 横轴已换算为 ' + unitTag);
     if (despikeEnabled) opsSummary.push(`去宇宙射线 (${despikeInfo?.repairedPixels || 0} 点)`);
     if (hasShiftCalib) opsSummary.push(`横轴校对 Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag}`);
     if (hasBaselineSub) opsSummary.push(`扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
@@ -365,7 +371,8 @@ class XlsxExporter {
         : `数据 ${dataLabel} 为未修改的原始光谱矩阵导出（Δω = 0, Δθ = 0°, 未扣背底）。`;
 
     const opLog = [
-      `[1] 原始导入 (${dataLabel}, ${matrix.spectrumCount} 谱 × ${matrix.rowCount} 像素)`,
+      `[1] 原始导入 (${dataLabel}, ${matrix.spectrumCount} 谱 × ${provenance?.main?.rowCount ?? matrix.rowCount} 像素)` +
+        (axisTransformed ? '，PL 横轴已换算为 ' + unitTag : ''),
       despikeEnabled ? `[2] 去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
       hasShiftCalib ? `[3] 横轴校对 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校对: 0',
       hasBaselineSub ? `[4] 矩阵扣背底 (${baselineInfo.method}, 均值扣除 ${baselineInfo.meanSubtracted ?? 0}, 负值归零=${baselineInfo.clampZero ? 'on' : 'off'})` : '[4] 矩阵扣背底: 关闭',
@@ -399,6 +406,7 @@ class XlsxExporter {
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Angle_Zero_Offset_deg', angleOffNum],
+      ['Groups_Mean_Method', 'Equal weight for independent cycles at each calibrated wrapped angle. Shared boundary belongs to the following cycle. Final endpoint is retained. The 360° mean column, if present, repeats 0° for plotting.'],
       ['Processing_Operations_Log', opLog.join(' | ')],
       ['WITec_Header_Meta_JSON', JSON.stringify(matrix.witecMeta || {})]
     ];
@@ -411,12 +419,11 @@ class XlsxExporter {
     for (let s = 0; s < nSpec; s++) {
       const rawOpt = rotDir * (startAngle + s * stepAngle) * optFactor;
       const optDeg = rawOpt + angleOffNum;
-      const relDeg = Math.abs(rawOpt - (rotDir * startAngle * optFactor));
-      const wrappedDeg = Number((((optDeg % 360) + 360) % 360).toFixed(2));
-      const cleanOpt = optDeg;
-      specMeta.push({ s, optDeg: cleanOpt, relDeg, wrappedDeg });
+      const relDeg = s * stepAngle * optFactor;
+      const wrappedDeg = RamanEngine.wrapOpticalAngle(optDeg);
+      specMeta.push({ s, relDeg, wrappedDeg });
       matrixHeader.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
-      matrixAngleRow.push(cleanOpt);
+      matrixAngleRow.push(optDeg);
     }
     const matrixRows = [matrixHeader, matrixAngleRow];
     const meanRows = [[axisLabel, 'Mean_Intensity', 'Max_Intensity', 'Baseline_Mean_Subtracted']];
@@ -443,7 +450,9 @@ class XlsxExporter {
     }
 
     // Build Group 1 (0~360°), Group 2 (360~720°), Group 3 (180~540° overlap) all normalized 0→360°
-    const eps = 1e-4;
+    const eps = 1e-6;
+    const span = specMeta.at(-1).relDeg;
+    const cycleCount = RamanEngine.independentCycleCount(span);
     const g1 = specMeta.filter(m => m.relDeg >= -eps && m.relDeg <= 360 + eps);
     const g2 = specMeta.filter(m => m.relDeg >= 360 - eps && m.relDeg <= 720 + eps);
     const g3 = specMeta.filter(m => m.relDeg >= 180 - eps && m.relDeg <= 540 + eps);
@@ -452,31 +461,16 @@ class XlsxExporter {
       if (groupList.length === 0) return [];
       const firstRel = groupList[0].relDeg;
       const mapped = groupList.map((m, idx) => {
-        const isClosingEndpoint = idx === groupList.length - 1 && Math.abs((m.relDeg - firstRel) - 360) < 1e-2;
-        let deg0_360 = m.wrappedDeg;
-        if (isClosingEndpoint && Math.abs(deg0_360) < 1e-2) deg0_360 = 360;
-        return { s: m.s, deg: Number(deg0_360.toFixed(2)), isClosingEndpoint };
+        const isClosingEndpoint = idx === groupList.length - 1 && Math.abs((m.relDeg - firstRel) - 360) <= eps;
+        return { s: m.s, deg: isClosingEndpoint && m.wrappedDeg === 0 ? 360 : m.wrappedDeg };
       });
-      // Sort ascending 0 → 360; deduplicate duplicate 0° only if we have an explicit 360° endpoint
-      mapped.sort((a, b) => a.deg - b.deg || (a.isClosingEndpoint ? 1 : -1));
-      const hasZero = mapped.some(x => Math.abs(x.deg) < 1e-2);
-      const has360 = mapped.some(x => Math.abs(x.deg - 360) < 1e-2);
-      // If a wrapped overlap group (e.g. Group 3: 180°~540°) has two 180° endpoints or misses 360°, ensure clean 0..360 closure
-      const deduped = [];
-      for (const item of mapped) {
-        if (deduped.length > 0 && Math.abs(deduped[deduped.length - 1].deg - item.deg) < 1e-2) continue;
-        deduped.push(item);
-      }
-      if (hasZero && !has360) {
-        const zeroItem = deduped.find(x => Math.abs(x.deg) < 1e-2);
-        if (zeroItem) deduped.push({ s: zeroItem.s, deg: 360, isClosingEndpoint: true });
-      }
-      return deduped;
+      mapped.sort((a, b) => a.deg - b.deg);
+      return mapped.filter((entry, i) => i === 0 || entry.deg !== mapped[i - 1].deg);
     };
 
     const buildGroupRows = (groupList) => {
       const cols = normalizeGroupTo0_360(groupList);
-      const hdr = [axisLabel, ...cols.map((c, idx) => `Spec_${idx + 1}_${Number(c.deg.toFixed(1))}deg`)];
+      const hdr = [axisLabel, ...cols.map(c => `Spec_${c.s + 1}_${c.deg}deg`)];
       const angRow = ['Angle_deg', ...cols.map(c => c.deg)];
       const rows = [hdr, angRow];
       for (let i = 0; i < nRows; i++) {
@@ -492,38 +486,46 @@ class XlsxExporter {
       { name: 'Processed_Spectrum_Matrix', rows: matrixRows, headerRows: 2 }
     ];
 
-    if (g1.length >= 2) sheets.push({ name: 'Group_1', rows: buildGroupRows(g1), headerRows: 2 });
-    if (g2.length >= 2) sheets.push({ name: 'Group_2', rows: buildGroupRows(g2), headerRows: 2 });
-    if (g3.length >= 2 && g2.length >= 2) sheets.push({ name: 'Group_3', rows: buildGroupRows(g3), headerRows: 2 });
+    for (const [groupId, group] of [[1, g1], [2, g2], [3, g3]]) {
+      if (group.length < 2 || (groupId === 2 && cycleCount < 2) || (groupId === 3 && span < 540 - eps)) continue;
+      const rows = buildGroupRows(group);
+      sheets.push({
+        name: 'Group_' + groupId,
+        rows, headerRows: 2, freezeAxis: true, tabRole: groupId,
+        columnRoles: rows[0].map((_, column) => column === 0 ? 'axis' : groupId)
+      });
+    }
 
     // Groups Mean Matrix: average spectra across groups at each unique wrapped angle (0°→360°)
     const angleBuckets = new Map();
-    const sourceForMean = g2.length >= 2 ? [...g1, ...g2] : specMeta;
-    for (const m of sourceForMean) {
-      const key = Number(m.wrappedDeg.toFixed(1));
-      if (!angleBuckets.has(key)) angleBuckets.set(key, []);
-      angleBuckets.get(key).push(m.s);
+    for (const m of specMeta) {
+      const cycle = RamanEngine.independentCycleIndex(m.relDeg, cycleCount);
+      if (cycle === null) continue;
+      if (!angleBuckets.has(m.wrappedDeg)) angleBuckets.set(m.wrappedDeg, new Map());
+      const byCycle = angleBuckets.get(m.wrappedDeg);
+      if (!byCycle.has(cycle)) byCycle.set(cycle, []);
+      byCycle.get(cycle).push(m.s);
     }
     const sortedAngles = [...angleBuckets.keys()].sort((a, b) => a - b);
     if (sortedAngles.length >= 2) {
-      const hasZero = Math.abs(sortedAngles[0]) < 1e-2;
-      const has360 = Math.abs(sortedAngles[sortedAngles.length - 1] - 360) < 1e-2;
-      const displayAngles = (hasZero && !has360) ? [...sortedAngles, 360] : sortedAngles;
+      const displayAngles = sortedAngles[0] === 0 ? [...sortedAngles, 360] : sortedAngles;
       const meanMatHeader = [axisLabel, ...displayAngles.map(a => `Mean_${a}deg`)];
       const meanAngleRow = ['Angle_deg', ...displayAngles.map(a => Number(a))];
       const meanMatRows = [meanMatHeader, meanAngleRow];
       for (let i = 0; i < nRows; i++) {
         const r = [matrix.shiftAxis[i]];
         for (const ang of displayAngles) {
-          const lookupKey = Math.abs(ang - 360) < 1e-2 && !angleBuckets.has(360) ? sortedAngles[0] : ang;
-          const idxs = angleBuckets.get(lookupKey);
+          const byCycle = angleBuckets.get(ang === 360 ? 0 : ang);
           let acc = 0;
-          for (const sIdx of idxs) acc += matrix.spectra[sIdx][i];
-          r.push(acc / idxs.length);
+          for (const indices of byCycle.values()) {
+            acc += indices.reduce((sum, index) => sum + matrix.spectra[index][i], 0) / indices.length;
+          }
+          r.push(acc / byCycle.size);
         }
         meanMatRows.push(r);
       }
-      sheets.push({ name: 'Groups_Mean_Matrix', rows: meanMatRows, headerRows: 2 });
+      sheets.push({ name: 'Groups_Mean_Matrix', rows: meanMatRows, headerRows: 2, freezeAxis: true, tabRole: 'mean',
+        columnRoles: meanMatHeader.map((_, column) => column === 0 ? 'axis' : 'mean') });
     }
 
     sheets.push({ name: 'Mean_Spectrum', rows: meanRows });
@@ -539,18 +541,22 @@ class XlsxExporter {
   }
 
   static createWorkbook(sheets) {
+    const roles = new Set(sheets.flatMap(sheet => sheet.columnRoles || []));
+    const styles = this.buildStyles(roles);
     const files = [
       ['[Content_Types].xml', this.contentTypes(sheets.length)],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
       ['xl/workbook.xml', this.workbookXml(sheets)],
       ['xl/_rels/workbook.xml.rels', this.workbookRelationships(sheets.length)],
-      ['xl/styles.xml', this.stylesXml()],
-      ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, this.sheetXml(sheet.rows, sheet.headerRows || 1)])
+      ['xl/styles.xml', styles.xml],
+      ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, this.sheetXml(sheet, styles.byRole)])
     ];
     return new Blob([this.zipStore(files)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
 
-  static sheetXml(rows, headerRows = 1) {
+  static sheetXml(sheet, stylesByRole) {
+    const { headerRows = 1, columnRoles, peakStarts = [], freezeAxis = false, tabRole } = sheet;
+    let { rows } = sheet;
     if (rows.length > 1048576 || rows.some(row => row.length > 16384)) {
       throw new Error('工作表超过 XLSX 行列限制，请导出 CSV 或缩小范围。');
     }
@@ -565,29 +571,49 @@ class XlsxExporter {
       }
       return chunks;
     });
-    const rowXml = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows)).join('')}</row>`).join('');
     const count = rows.reduce((max, row) => Math.max(max, row.length), 1);
-    const isKeyValSheet = rows[0]?.[0] === 'Field' && rows[0]?.[1] === 'Value';
-    const cols = Array.from({ length: count }, (_, i) => {
-      const width = isKeyValSheet ? (i === 0 ? 36 : 84) : (i === 0 ? 14 : 18);
-      return `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`;
+    const header = rows[0] || [];
+    const isKeyValSheet = header[0] === 'Field' && header[1] === 'Value';
+    const dividers = new Set(peakStarts);
+    const widths = Array.from({ length: count }, (_, i) => {
+      if (isKeyValSheet) return i === 0 ? 36 : 84;
+      const defaultWidth = i === 0 ? 15 : 18;
+      return columnRoles ? Math.max(defaultWidth, Math.min(38, String(header[i] ?? '').length + 6)) : defaultWidth;
+    });
+    const columnFormats = columnRoles?.map((role, index) => {
+      const style = stylesByRole.get(role);
+      return dividers.has(index) ? style?.divider : style?.regular;
+    });
+    const headerHeight = columnRoles ? Math.max(21, ...header.map((value, i) => {
+      const lines = Math.ceil(String(value ?? '').length / Math.max(1, widths[i] - 6));
+      return 6 + 15 * lines;
+    })) : 0;
+    const rowXml = rows.map((row, r) => {
+      const height = r === 0 && headerHeight ? ` ht="${headerHeight}" customHeight="1"` : '';
+      const cells = row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows, columnFormats?.[c]));
+      return `<row r="${r + 1}"${height}>${cells.join('')}</row>`;
     }).join('');
-    const freezeTop = headerRows >= 2 ? 'ySplit="2" topLeftCell="A3"' : 'ySplit="1" topLeftCell="A2"';
+    const cols = widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('');
+    const firstScrollableCell = (freezeAxis ? 'B' : 'A') + (headerRows + 1);
+    const activePane = freezeAxis ? 'bottomRight' : 'bottomLeft';
+    const pane = `<pane ${freezeAxis ? 'xSplit="1" ' : ''}ySplit="${headerRows}" topLeftCell="${firstScrollableCell}" activePane="${activePane}" state="frozen"/>`;
     const filter = rows.length > 1 ? `<autoFilter ref="A1:${this.columnName(count)}${rows.length}"/>` : '';
-    return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ${freezeTop} activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
+    const tabColor = stylesByRole.get(tabRole)?.headerColor;
+    const sheetProperties = tabColor ? `<sheetPr><tabColor rgb="FF${tabColor}"/></sheetPr>` : '';
+    return '<?xml version="1.0" encoding="UTF-8"?>' +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetProperties}` +
+      `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews>` +
+      `<cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
   }
 
-  static cellXml(value, col, row, headerRows = 1) {
+  static cellXml(value, col, row, headerRows = 1, columnFormat) {
     const ref = `${this.columnName(col)}${row}`;
     const isHeaderRow = row <= headerRows;
     const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【重要提示】'));
-    const style = isHeaderRow
-      ? ' s="1"'
-      : isHighlight
-        ? ' s="3"'
-        : typeof value === 'number' && Number.isFinite(value)
-          ? ' s="2"'
-          : '';
+    const numeric = typeof value === 'number' && Number.isFinite(value);
+    let styleId = isHeaderRow ? 1 : isHighlight ? 3 : numeric ? 2 : 0;
+    if (columnFormat) styleId = isHeaderRow ? columnFormat.header : columnFormat.body;
+    const style = styleId ? ' s="' + styleId + '"' : '';
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
     if (value === null || value === undefined || value === '') return `<c r="${ref}"${style} t="inlineStr"><is><t></t></is></c>`;
     return `<c r="${ref}"${style} t="inlineStr"><is><t>${this.escapeXml(String(value))}</t></is></c>`;
@@ -606,7 +632,62 @@ class XlsxExporter {
     return `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Array.from({ length: count }, (_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${count + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
   }
 
-  static stylesXml() { return '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><fonts count="3"><font><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right><top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'; }
+  static buildStyles(roles) {
+    const solidFill = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor indexed="64"/></patternFill></fill>`;
+    const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>',
+      solidFill('1F4E78'), solidFill('FEF3C7')];
+    const formats = [
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+      '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>'
+    ];
+    const primaryGroupColors = ['2156A1', '9C4018', '006B60', '594398', '8C345D', '465F16'];
+    const roleColors = {
+      axis: ['243A53', 'EEF3F8'],
+      mean: ['533476', 'F0E8F9'],
+      reference: ['365868', 'EAF2F6'],
+      support: ['56616E', 'F4F6F8']
+    };
+    const colorHex = channels => channels.map(value => value.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const byRole = new Map();
+    for (const role of roles) {
+      const phase = (role - 1) * Math.PI * (3 - Math.sqrt(5));
+      const groupColor = Number.isInteger(role) && (primaryGroupColors[role - 1] ||
+        colorHex([0, 2, 4].map(offset => Math.round(91 + 54 * Math.cos(phase + offset * Math.PI / 3)))));
+      const groupTint = groupColor && colorHex(groupColor.match(/../g)
+        .map(channel => Math.round(213 + 42 * parseInt(channel, 16) / 255)));
+      const [headerColor, bodyColor] = roleColors[role] || [groupColor, groupTint];
+      const headerFill = fills.length;
+      fills.push(solidFill(headerColor), solidFill(bodyColor));
+      const addFormats = borderId => {
+        const header = formats.length;
+        const numericFont = role === 'axis' || role === 'mean' || role === 'reference' ? 3 : 0;
+        formats.push(
+          `<xf numFmtId="0" fontId="1" fillId="${headerFill}" borderId="${borderId}" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>`,
+          `<xf numFmtId="0" fontId="${numericFont}" fillId="${headerFill + 1}" borderId="${borderId}" applyFont="1" applyFill="1" applyBorder="1"/>`
+        );
+        return { header, body: header + 1 };
+      };
+      byRole.set(role, { headerColor, regular: addFormats(1), divider: addFormats(2) });
+    }
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts>' +
+      '<fonts count="4"><font><sz val="10"/><name val="Aptos"/></font>' +
+      '<font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font>' +
+      '<font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FF243A53"/><sz val="10"/><name val="Aptos"/></font></fonts>' +
+      `<fills count="${fills.length}">${fills.join('')}</fills>` +
+      '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+      '<border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +
+      '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border>' +
+      '<border><left style="medium"><color rgb="FF8091A4"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +
+      '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      `<cellXfs count="${formats.length}">${formats.join('')}</cellXfs>` +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    return { xml, byRole };
+  }
 
   static zipStore(files) {
     const encoder = new TextEncoder(); const parts = []; const central = []; let offset = 0;

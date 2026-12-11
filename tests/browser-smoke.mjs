@@ -157,6 +157,35 @@ frame.addEventListener('load',async()=>{
   sheetPicker.dispatchEvent(new w.Event('change',{bubbles:true}));
   const sheetNameStable=studio.rawMatrix.fileName==='spectra.xlsx [Second spectrum]';
 
+  el('ramanAutoPlShift').checked=true;
+  el('ramanPlExcitationNm').value='532.047607421875';
+  const beforeInvalid=studio.rawMatrix;
+  const rejectedAbsolute=!(await studio.loadFiles([new w.File([
+    'Absolute wavenumber (cm-1),A,B\n12000,1,2\n13000,4,5\n14000,2,3'
+  ],'PL_absolute.csv')])) && studio.rawMatrix===beforeInvalid;
+  const rejectedIrregular=!(await studio.loadFiles([new w.File([
+    'Photon_Energy_eV,A,B,C\nAngle_deg,0,5,13\n1.4,1,2,3\n1.5,4,5,6\n1.6,2,3,4'
+  ],'PL_irregular.csv')])) && studio.rawMatrix===beforeInvalid;
+  const validAngleFile=new w.File([
+    'Photon_Energy_eV,A,B,C\nAngle_deg,23,18,13\n1.4,1,2,3\n1.5,4,5,6\n1.6,2,3,4'
+  ],'PL_angle.csv');
+  const importedAngles=await studio.loadFiles([validAngleFile]);
+  const cfg=studio.getPolarConfig();
+  const keptOpticalAngles=importedAngles && cfg.startAngle===-23 && cfg.stepAngle===5 && cfg.rotationDir===-1 &&
+    cfg.opticalFactor===1 && cfg.angleOffset===0 && studio.rawMatrix.importDiagnostics.columnOpticalAnglesDeg.join() === '23,18,13';
+
+  const spikedRows=Array.from({length:30},(_,i)=>[i,100,i===10 || i===20?5100:100,100]);
+  const maskMatrix=w.eval('XlsxReader').buildSpectralMatrix(spikedRows,'Raman_mask.txt');
+  studio.applyMatrix(maskMatrix);
+  el('ramanChkStokesOnly').checked=false;
+  el('ramanChkRayleigh').checked=true;
+  el('ramanInputRayleighMin').value='58';
+  el('ramanInputRayleighMax').value='62';
+  el('ramanInputShiftOffset').value='50';
+  el('ramanChkDespike').checked=true;
+  const masked=studio.prepareWorkingMatrix(studio.rawMatrix);
+  const calibratedMaskRespected=masked.shiftAxis[10]===60 && masked.spectra[1][10]===5100 && masked.spectra[1][20]===100;
+
   studio.setWorkspaceMode('single');
   let finishOldRead;
   const oldImport=w.app.readFiles([{name:'old.txt',arrayBuffer:()=>new Promise(resolve=>{finishOldRead=resolve;})}]);
@@ -166,7 +195,7 @@ frame.addEventListener('load',async()=>{
   const latestImportWins=w.app.sourceMetadata.fileName==='latest.csv';
   await w.app.readFiles([new w.File(['unreadable'],'bad.txt')]);
   const failedFilePreserved=w.app.sourceMetadata.fileName==='latest.csv' && el('ramanToast').dataset.error==='true';
-  const importCheck={pickerOpened,pasteFocused,invalidPastePreserved,pasteFocusRestored,singleScan,matrixPaste,mergedFromStage,failedSheetPreserved,sheetNameStable,latestImportWins,failedFilePreserved};
+  const importCheck={pickerOpened,pasteFocused,invalidPastePreserved,pasteFocusRestored,singleScan,matrixPaste,mergedFromStage,failedSheetPreserved,sheetNameStable,rejectedAbsolute,rejectedIrregular,keptOpticalAngles,calibratedMaskRespected,latestImportWins,failedFilePreserved};
 
   document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck,importCheck,errors}); await fetch('/__test_result', { method: 'POST', body: document.getElementById('result').textContent });
   } catch (err) {

@@ -365,12 +365,14 @@ class XlsxReader {
       return { name: item.name, rows, numericRows, typicalCols, meta };
     });
 
-    // Case A: 2-file X-Axis (1 col) + Y-Axis (M cols) pairing
+    const axisFilePattern = /^(.*?)([xy])[-_ ]?axis\.[^.]+$/i;
+    // Only pair files explicitly marked as the two axes of the same export.
     if (parsedList.length === 2) {
       const [a, b] = parsedList;
-      const xFile = a.typicalCols === 1 ? a : (b.typicalCols === 1 ? b : null);
-      const yFile = xFile === a ? b : (xFile === b ? a : null);
-      if (xFile && yFile && xFile.numericRows.length >= 3) {
+      const [aName, bName] = [a.name.match(axisFilePattern), b.name.match(axisFilePattern)];
+      if (aName && bName && aName[1].toLowerCase() === bName[1].toLowerCase() &&
+        aName[2].toLowerCase() !== bName[2].toLowerCase()) {
+        const [xFile, yFile] = aName[2].toLowerCase() === 'x' ? [a, b] : [b, a];
         const n = xFile.numericRows.length;
         if (n !== yFile.numericRows.length) {
           throw new Error(`X-Axis 与 Y-Axis 的数据行数不一致（${n} 与 ${yFile.numericRows.length}）。`);
@@ -387,17 +389,25 @@ class XlsxReader {
           combinedRows.push([xVal, ...yVals]);
         }
         const matrix = this.buildSpectralMatrix(combinedRows, `${xFile.name} + ${yFile.name}`);
+        const xHeader = xFile.rows[0]?.[0];
+        if (this.axisUnitFromHeader(xHeader)) matrix.xAxisHeader = String(xHeader);
         matrix.witecMeta = { ...xFile.meta, ...yFile.meta };
         matrix.sourceFiles = [xFile.name, yFile.name];
         matrix.mergeMethod = 'paired_axes';
         return matrix;
       }
     }
+    if (parsedList.some(file => axisFilePattern.test(file.name) || file.typicalCols < 2)) {
+      throw new Error('独立 X-Axis 和 Y-Axis 文件须来自同一次导出并保留相同文件名前缀。');
+    }
 
     // Case B: Multiple single-spectrum (2+ column) files -> take col0 as shift, col1 as intensity
     const matrices = parsedList.map(p => this.buildSpectralMatrix(p.rows, p.name, p.meta));
-    const knownUnits = new Set(matrices.map(m => this.axisUnitFromHeader(m.xAxisHeader)).filter(Boolean));
-    if (knownUnits.size > 1) throw new Error('批量文件的横轴单位不同，无法合并。');
+    if (matrices.some(m => m.importDiagnostics.columnOpticalAnglesDeg)) {
+      throw new Error('含 Angle_deg 的文件请单独导入，以保留各光谱的采集角度。');
+    }
+    const units = new Set(matrices.map(m => this.axisUnitFromHeader(m.xAxisHeader)));
+    if (units.size > 1) throw new Error('批量文件的横轴单位不同或只在部分文件中声明，无法合并。');
     const baseShift = matrices[0].shiftAxis;
     const nRows = baseShift.length;
     const interpY = (shiftArr, yArr, targetX) => {
@@ -462,10 +472,13 @@ class XlsxReader {
    * Convert a 2D table (rows x cols) into a structured spectral dataset (Raman / PL).
    */
   static axisUnitFromHeader(header) {
-    const label = String(header || '').replace(/_/g, ' ');
-    if (/cm[⁻−-]?[¹1]|cm\^-1|1\/cm|raman\s*shift|wavenumber|拉曼/i.test(label)) return 'raman_cm';
+    const label = String(header || '').replace(/_/g, ' ').trim();
     if (/\bev\b|photon\s*energy|能量/i.test(label)) return 'pl_ev';
     if (/\bnm\b|wavelength|波长/i.test(label)) return 'pl_nm';
+    if (/absolute|绝对/i.test(label) && /wave\s*number|波数|cm/i.test(label)) return 'absolute_wavenumber_cm';
+    if (/\bshift\b|\brelative\b|拉曼|位移|相对/i.test(label)) return 'raman_shift_cm';
+    if (/wave\s*number|波数/i.test(label)) return 'wavenumber_cm';
+    if (/cm\s*\^?\s*[⁻−-]\s*[¹1]|1\s*\/\s*cm/i.test(label)) return 'cm_inverse';
     return null;
   }
 
@@ -483,6 +496,7 @@ class XlsxReader {
     const xAxisHeader = hasHeader && firstRow[0] !== null && firstRow[0] !== undefined ? String(firstRow[0]).trim() : '';
     const dataStart = firstIndex + Number(hasHeader);
     const dataRows = rows.slice(dataStart);
+    const angleRow = hasHeader && /^Angle_deg$/i.test(String(dataRows[0]?.[0]).trim()) ? dataRows[0] : null;
     const numCols = dataRows.reduce((max, row) => Math.max(max, row.length), 0);
     if (dataRows.length * numCols > 3000000) throw new Error('光谱矩阵超过 300 万个单元格，请拆分后导入。');
     if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为光谱横轴，第 2 列起为光谱强度）');
@@ -495,7 +509,7 @@ class XlsxReader {
       const x = this.numericCell(row[0]);
       if (!Number.isFinite(x)) {
         if (!row.some(cell => String(cell ?? '').trim())) continue;
-        if (hasHeader && r === 0 && /^Angle_deg$/i.test(String(row[0]))) continue;
+        if (row === angleRow) continue;
         throw new Error('数据表第 ' + (dataStart + r + 1) + ' 行的横轴无效。');
       }
       const vals = [];
@@ -513,6 +527,11 @@ class XlsxReader {
     }
     if (pairs.length < 3 || validColIndices.length === 0) {
       throw new Error('未解析到足够的有效光谱横轴或强度数值行');
+    }
+    const columnOpticalAnglesDeg = angleRow ? validColIndices.map(c => this.numericCell(angleRow[c + 1])) : null;
+    if (angleRow && (columnOpticalAnglesDeg.some(value => !Number.isFinite(value)) ||
+      angleRow.slice(1).some((value, c) => String(value ?? '').trim() && !colHasNumeric[c]))) {
+      throw new Error('Angle_deg 行与光谱强度列不对应，请检查是否缺失角度或整列强度。');
     }
     for (const { vals, line } of pairs) {
       const missing = validColIndices.find(c => !Number.isFinite(vals[c]));
@@ -551,7 +570,8 @@ class XlsxReader {
       fileName,
       hasHeader,
       xAxisHeader,
-      importDiagnostics: { axisReordered: needsSort, retainedIntensityColumns: validColIndices.map(i => i + 2) },
+      importDiagnostics: { axisReordered: needsSort, retainedIntensityColumns: validColIndices.map(i => i + 2),
+        ...(columnOpticalAnglesDeg ? { columnOpticalAnglesDeg } : {}) },
       rowCount: shiftAxis.length,
       spectrumCount: spectra.length,
       isSingleSpectrum: spectra.length === 1,
