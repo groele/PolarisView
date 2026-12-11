@@ -56,6 +56,17 @@ class RamanWindowManager {
     return Number(fallback.toFixed(spec.decimals));
   }
 
+  sortWindowsByAxis() {
+    const s = this.studio;
+    if (!Array.isArray(s.windows) || s.windows.length < 2) return;
+    s.windows.sort((a, b) => {
+      const ca = Number(a.center);
+      const cb = Number(b.center);
+      if (Number.isFinite(ca) && Number.isFinite(cb) && ca !== cb) return ca - cb;
+      return String(a.id).localeCompare(String(b.id));
+    });
+  }
+
   addWindow(center, halfWidth = null, customName = null, method = 'area_local_bg', enabled = true, color = null) {
     const s = this.studio;
     const spec = s.getAxisSpec();
@@ -63,7 +74,7 @@ class RamanWindowManager {
     const id = `win_${s.nextWinId++}`;
     const resolvedColor = color || RamanEngine.DEFAULT_PALETTE[(s.windows.length) % RamanEngine.DEFAULT_PALETTE.length];
     const isCustom = Boolean(customName && String(customName).trim());
-    s.windows.push({
+    const winObj = {
       id,
       name: isCustom ? String(customName).trim() : `${Number(center).toFixed(spec.decimals)} ${spec.unit}`,
       customNamed: isCustom,
@@ -72,8 +83,11 @@ class RamanWindowManager {
       method,
       enabled,
       color: resolvedColor
-    });
+    };
+    s.windows.push(winObj);
+    this.sortWindowsByAxis();
     s.activeWindowId = id;
+    return winObj;
   }
 
   replaceWindows(windows, activeIndex = 0) {
@@ -81,13 +95,16 @@ class RamanWindowManager {
     s.windows = [];
     s.nextWinId = 1;
     s.activeWindowId = null;
+    const createdList = [];
     for (const item of windows) {
-      this.addWindow(item.center, item.halfWidth, item.customNamed ? item.name : null,
+      const created = this.addWindow(item.center, item.halfWidth, item.customNamed ? item.name : null,
         item.method, item.enabled !== false, item.color || null);
       // Unit conversion can create a valid width below the current interactive slider's minimum.
-      s.windows.at(-1).halfWidth = item.halfWidth;
+      created.halfWidth = item.halfWidth;
+      createdList.push(created);
     }
-    s.activeWindowId = s.windows[activeIndex]?.id || s.windows[0]?.id || null;
+    this.sortWindowsByAxis();
+    s.activeWindowId = createdList[activeIndex]?.id || s.windows[0]?.id || null;
   }
 
   syncAutoWindowName(win) {

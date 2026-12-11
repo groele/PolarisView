@@ -1382,6 +1382,7 @@ class RamanStudioApp {
       this._lastRawMatrixRef = this.rawMatrix;
       this._lastRefRawMatrixRef = this.refRawMatrix;
     }
+    if (!this.dragState) this.winMgr?.sortWindowsByAxis();
     const polarCfg = this.getPolarConfig();
     const extractionConfig = { ...polarCfg, spectralMask: rayleighCfg };
     this.extractedList = this.windows.map(win => {
