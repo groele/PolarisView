@@ -336,5 +336,33 @@ assert.equal(realRenderOverlay.isReportable(), false, 'Overlay must gate derived
 const extrema = realRenderOverlay.getDataExtrema();
 assert.equal(extrema.maxVal, 500, 'getDataExtrema must respect activeGroups and exclude hidden G2');
 
-console.log('PASS scientific integrity, parser diagnostics, independent repeats, stable fit, safe defaults, XLSX structure, sample optical overlay preset linkage, and high-contrast HUD enhancements');
+// 验证共享性能调度工具 PerfUtils (rafThrottle + memoizeLast)
+const perfCode = await readFile('js/core/perf-utils.js', 'utf8');
+new Function(perfCode)();
+assert.ok(globalThis.PerfUtils, 'PerfUtils must attach to globalThis');
+let rafQ = [];
+const origRafPerf = globalThis.requestAnimationFrame;
+globalThis.requestAnimationFrame = (cb) => { rafQ.push(cb); return rafQ.length; };
+let rafCalls = 0;
+let lastVal = null;
+const throttledFn = globalThis.PerfUtils.rafThrottle((v) => { rafCalls++; lastVal = v; });
+throttledFn(1);
+throttledFn(2);
+throttledFn(3);
+assert.equal(rafCalls, 0);
+assert.equal(rafQ.length, 1);
+rafQ.shift()();
+assert.equal(rafCalls, 1);
+assert.equal(lastVal, 3);
+globalThis.requestAnimationFrame = origRafPerf;
+
+let memoRuns = 0;
+const memoFn = globalThis.PerfUtils.memoizeLast((x) => { memoRuns++; return x * 2; }, (x) => String(x));
+assert.equal(memoFn(5), 10);
+assert.equal(memoFn(5), 10);
+assert.equal(memoRuns, 1);
+assert.equal(memoFn(6), 12);
+assert.equal(memoRuns, 2);
+
+console.log('PASS scientific integrity, parser diagnostics, independent repeats, stable fit, safe defaults, XLSX structure, sample optical overlay preset linkage, PerfUtils, and high-contrast HUD enhancements');
 

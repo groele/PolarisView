@@ -1668,12 +1668,19 @@
         });
       });
 
-      // Responsive Canvas Resize Observer
-      window.addEventListener('resize', () => {
-        if (window.workspaceRouter.mode !== 'hwpsim') return;
-        drawPolarChart();
-        drawSeriesChart();
-      });
+      // Responsive Canvas Resize Observer (RAF-coalesced)
+      const onResizeHwp = window.PerfUtils
+        ? window.PerfUtils.rafThrottle(() => {
+            if (window.workspaceRouter.mode !== 'hwpsim') return;
+            drawPolarChart();
+            drawSeriesChart();
+          })
+        : () => {
+            if (window.workspaceRouter.mode !== 'hwpsim') return;
+            drawPolarChart();
+            drawSeriesChart();
+          };
+      window.addEventListener('resize', onResizeHwp);
 
 
     api = {

@@ -735,24 +735,32 @@ class RamanStudioApp {
       this.applyCropRangeToZoom(this.spectrumZoomRange.min, this.spectrumZoomRange.max);
     });
 
+    const scheduleSpectrumRender = window.PerfUtils
+      ? window.PerfUtils.rafThrottle(() => this.renderSpectrumChart())
+      : () => this.renderSpectrumChart();
+    const scheduleRecompute = window.PerfUtils
+      ? window.PerfUtils.rafThrottle(() => this.recomputeAndRender())
+      : () => this.recomputeAndRender();
+
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
       const idx = Number(e.target.value);
       const polarCfg = this.getPolarConfig();
       const angle = (polarCfg.startAngle + idx * polarCfg.stepAngle) * polarCfg.opticalFactor;
       document.getElementById('ramanLblSingleAngle').textContent = `#${idx + 1} (${angle.toFixed(0)}°)`;
-      this.renderSpectrumChart();
+      scheduleSpectrumRender();
     });
 
-    const updateActive = (mutator, isCenterChange = false) => {
+    const updateActive = (mutator, isCenterChange = false, deferRaf = false) => {
       const target = this.getActiveWindow();
       if (!target) return;
       mutator(target);
       if (isCenterChange) this.syncAutoWindowName(target);
-      this.recomputeAndRender();
+      if (deferRaf) scheduleRecompute();
+      else this.recomputeAndRender();
     };
 
     document.getElementById('ramanRangeQuickCenter').addEventListener('input', (e) => {
-      updateActive(w => { w.center = Number(e.target.value); }, true);
+      updateActive(w => { w.center = Number(e.target.value); }, true, true);
     });
     document.getElementById('ramanBtnCenterMinus').addEventListener('click', () => {
       const spec = this.getAxisSpec();
@@ -764,7 +772,7 @@ class RamanStudioApp {
     });
     document.getElementById('ramanRangeQuickHw').addEventListener('input', (e) => {
       const spec = this.getAxisSpec();
-      updateActive(w => { w.halfWidth = Math.max(spec.minHalfWidth, Number(e.target.value)); }, false);
+      updateActive(w => { w.halfWidth = Math.max(spec.minHalfWidth, Number(e.target.value)); }, false, true);
     });
     document.getElementById('ramanBtnHwMinus').addEventListener('click', () => {
       const spec = this.getAxisSpec();
@@ -825,7 +833,10 @@ class RamanStudioApp {
     document.getElementById('ramanBtnExportExcel')?.addEventListener('click', () => this.exportMultiExcel());
     document.getElementById('ramanBtnExportExcelSidebar')?.addEventListener('click', () => this.exportMultiExcel());
 
-    window.addEventListener('resize', () => this.resizeCharts());
+    const throttledResize = window.PerfUtils
+      ? window.PerfUtils.rafThrottle(() => this.resizeCharts())
+      : () => this.resizeCharts();
+    window.addEventListener('resize', throttledResize);
   }
 
   getActiveWindow() { return this.winMgr?.getActiveWindow() || null; }
@@ -1097,13 +1108,49 @@ class RamanStudioApp {
   loadWindowPreset() { this.winMgr?.loadWindowPreset(); }
   formatEr(stats) { return this.winMgr ? this.winMgr.formatEr(stats) : '--'; }
 
+  getPreprocessSignature(rayleighCfg) {
+    const despike = Boolean(document.getElementById('ramanChkDespike')?.checked);
+    const shiftOffset = Number(document.getElementById('ramanInputShiftOffset')?.value) || 0;
+    const baseMethod = document.getElementById('ramanSelectBaseline')?.value || 'none';
+    const baseClamp = Boolean(document.getElementById('ramanChkBaselineClamp')?.checked);
+    const customVal = baseMethod === 'custom_const'
+      ? (document.getElementById('ramanInputBaselineCustom')?.value ?? '')
+      : '';
+    return [
+      this.spectralMode,
+      this.nativeSpectralMode,
+      despike ? 1 : 0,
+      shiftOffset,
+      baseMethod,
+      baseClamp ? 1 : 0,
+      customVal,
+      rayleighCfg.enabled ? 1 : 0,
+      rayleighCfg.min,
+      rayleighCfg.max,
+      rayleighCfg.stokesOnly ? 1 : 0
+    ].join('|');
+  }
+
   recomputeAndRender() {
     if (!this.rawMatrix) return;
-    this.matrix = this.prepareWorkingMatrix(this.rawMatrix, true);
-    this.refMatrix = this.prepareWorkingMatrix(this.refRawMatrix, false);
-
     const rayleighCfg = this.getRayleighConfig();
-    this.summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
+    const sig = this.getPreprocessSignature(rayleighCfg);
+    const needPreprocess = !this.matrix || !this.summary ||
+      this._lastPreprocessSig !== sig ||
+      this._lastRawMatrixRef !== this.rawMatrix ||
+      this._lastRefRawMatrixRef !== this.refRawMatrix;
+
+    if (needPreprocess) {
+      this.matrix = this.prepareWorkingMatrix(this.rawMatrix, true);
+      this.refMatrix = this.prepareWorkingMatrix(this.refRawMatrix, false);
+      this.summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
+      this.preBaselineSummary = this.preBaselineMatrix
+        ? RamanEngine.computeSummarySpectra(this.preBaselineMatrix, rayleighCfg)
+        : null;
+      this._lastPreprocessSig = sig;
+      this._lastRawMatrixRef = this.rawMatrix;
+      this._lastRefRawMatrixRef = this.refRawMatrix;
+    }
     const polarCfg = this.getPolarConfig();
     this.extractedList = this.windows.map(win => {
       const result = RamanEngine.extractPeakWindow(this.matrix, win, polarCfg, MalusFitter);

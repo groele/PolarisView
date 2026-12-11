@@ -35,7 +35,10 @@ class PolarChartManager {
       interval: 30
     };
 
-    window.addEventListener('resize', () => this.resize());
+    const onResize = window.PerfUtils
+      ? window.PerfUtils.rafThrottle(() => this.resize())
+      : () => this.resize();
+    window.addEventListener('resize', onResize);
   }
 
   getDom(domId) {

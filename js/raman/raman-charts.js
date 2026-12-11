@@ -461,7 +461,7 @@ class RamanChartRenderer {
         });
       }
       if (showBaseCmp) {
-        const preSummary = RamanEngine.computeSummarySpectra(s.preBaselineMatrix, s.getRayleighConfig());
+        const preSummary = s.preBaselineSummary || RamanEngine.computeSummarySpectra(s.preBaselineMatrix, s.getRayleighConfig());
         const baseMean = s.matrix.baselineMean;
         series.push({
           name: '扣背底前平均谱',

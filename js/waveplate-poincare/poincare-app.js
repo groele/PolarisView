@@ -703,22 +703,23 @@
         if (dot) dot.style.background = dotColor;
       }
     }
+    if (typeof schedulePoincareFrame === 'function') schedulePoincareFrame();
   }
 
-  $('thetaSlider').addEventListener('input', e => setTheta(+e.target.value, false));
-  $('poincareDockThetaSlider')?.addEventListener('input', e => setTheta(+e.target.value, true));
+  $('thetaSlider').addEventListener('input', e => { setTheta(+e.target.value, false); schedulePoincareFrame(); });
+  $('poincareDockThetaSlider')?.addEventListener('input', e => { setTheta(+e.target.value, true); schedulePoincareFrame(); });
   document.querySelectorAll('[data-poincare-quick-theta]').forEach(btn => {
-    btn.addEventListener('click', () => setTheta(parseFloat(btn.dataset.poincareQuickTheta), true));
+    btn.addEventListener('click', () => { setTheta(parseFloat(btn.dataset.poincareQuickTheta), true); schedulePoincareFrame(); });
   });
 
-  $('nInput').addEventListener('input', e => syncFromPoints(e.target.value));
+  $('nInput').addEventListener('input', e => { syncFromPoints(e.target.value); schedulePoincareFrame(); });
   $('stepInput').addEventListener('input', e => {
     const v = parseFloat(e.target.value);
-    if (!isNaN(v) && v > 0) syncFromStep(v);
+    if (!isNaN(v) && v > 0) { syncFromStep(v); schedulePoincareFrame(); }
   });
   $('stepChips').addEventListener('click', e => {
     const chip = e.target.closest('.chip');
-    if (chip) syncFromStep(parseFloat(chip.dataset.step));
+    if (chip) { syncFromStep(parseFloat(chip.dataset.step)); schedulePoincareFrame(); }
   });
 
   $('speedSlider').addEventListener('input', e => setSpeed(e.target.value));
@@ -738,6 +739,7 @@
     lastP = [e.clientX, e.clientY];
     poincAz += dx * 0.5;
     poincEl = Math.min(85, Math.max(-85, poincEl - dy * 0.5));
+    schedulePoincareFrame();
   });
   poinc.c.addEventListener('pointerup', e => { dragging = false; });
   poinc.c.addEventListener('pointercancel', () => { dragging = false; });
@@ -747,10 +749,11 @@
     event.preventDefault();
     poincAz += rotation[0];
     poincEl = Math.min(85, Math.max(-85, poincEl + rotation[1]));
+    schedulePoincareFrame();
   });
 
   /* =========================================================
-   *  动画循环
+   *  动画循环（按需调度 + 标签页可见性节能）
    * ========================================================= */
   let dirtyWheel = true;
   let lastMarker = -1;
@@ -759,8 +762,21 @@
   let active = false;
   let rafId = null;
 
+  function needsContinuousLoop() {
+    return active && !document.hidden && (state.playing || currentView === 'path');
+  }
+
+  function schedulePoincareFrame() {
+    if (!active || document.hidden) return;
+    if (rafId === null) {
+      lastT = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
   function frame(now) {
-    if (!active) return;
+    rafId = null;
+    if (!active || document.hidden) return;
     const dt = Math.min(0.1, (now - lastT) / 1000);
     lastT = now;
 
@@ -779,8 +795,22 @@
     }
     drawReadout();
 
-    rafId = requestAnimationFrame(frame);
+    if (needsContinuousLoop()) {
+      rafId = requestAnimationFrame(frame);
+    }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    } else if (active) {
+      dirtyWheel = true;
+      schedulePoincareFrame();
+    }
+  });
 
   let currentView = 'path';
   const viewButtons = [...root.querySelectorAll('[data-poincare-view]')];
@@ -794,6 +824,7 @@
     }
     for (const panel of viewPanels) panel.hidden = panel.dataset.poincarePanel !== view;
     dirtyWheel = true;
+    schedulePoincareFrame();
   }
   for (const button of viewButtons) {
     button.addEventListener('click', () => selectView(button.dataset.poincareView));
@@ -822,8 +853,7 @@
       if (active) return;
       active = true;
       dirtyWheel = true;
-      lastT = performance.now();
-      rafId = requestAnimationFrame(frame);
+      schedulePoincareFrame();
     },
     deactivate() {
       active = false;
@@ -835,6 +865,7 @@
     onThemeChange() {
       readPalette();
       dirtyWheel = true;
+      schedulePoincareFrame();
     }
   };
     };
