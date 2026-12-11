@@ -871,10 +871,17 @@
     });
   }
 
+  function getColormapCssGradient(name) {
+    const stops = COLORMAPS[name] || COLORMAPS.viridis;
+    const parts = stops.map((rgb, i) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]}) ${Math.round((i / Math.max(1, stops.length - 1)) * 100)}%`);
+    return `linear-gradient(90deg, ${parts.join(', ')})`;
+  }
+
   MF.renderer = {
     formatNumber,
     parseOptNum,
     getViewSelection,
+    getColormapCssGradient,
     renderHeatmaps,
     renderSliceChart,
     bindHeatmapHover,

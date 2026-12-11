@@ -353,7 +353,7 @@ class ReportEngine {
 
   static async generateAndOpenReport(appState) {
     if (!appState || !appState.stats) {
-      alert('暂无有效实验数据可生成报告！');
+      window.workspaceRouter?.announce?.('暂无有效实验数据可生成报告。', true);
       return;
     }
 
@@ -361,7 +361,7 @@ class ReportEngine {
     // it after the asynchronous chart paint wait.
     const reportWin = window.open('', '_blank');
     if (!reportWin) {
-      alert('报告窗口被浏览器拦截，请允许此扩展打开新标签页后重试。');
+      window.workspaceRouter?.announce?.('报告窗口被浏览器拦截，请允许此扩展打开新标签页后重试。', true);
       return;
     }
     reportWin.document.open();
@@ -786,7 +786,7 @@ class ReportEngine {
       </table>
       </div></body></html>`;
     const win = window.open('', '_blank', 'width=1040,height=780');
-    if (!win) { alert('浏览器阻止了报告弹窗，请允许弹窗后重试。'); return; }
+    if (!win) { window.workspaceRouter?.announce?.('浏览器阻止了报告弹窗，请允许弹窗后重试。', true); return; }
     win.document.open();
     win.document.write(reportHtml);
     win.document.close();

@@ -630,7 +630,7 @@ class PolarOverlayManager {
       /\.(png|jpe?g|webp|bmp|gif|svg|tif|tiff)$/i.test(file.name || '');
 
     if (!isImage) {
-      alert('请选择有效的图像文件 (支持 PNG, JPG, WebP, BMP 等格式)');
+      window.workspaceRouter?.announce?.('请选择有效的图像文件（支持 PNG、JPG、WebP、BMP 等格式）。', true);
       return false;
     }
 
@@ -638,7 +638,7 @@ class PolarOverlayManager {
     const reader = new FileReader();
     reader.onerror = () => {
       console.error('读取图像文件失败:', fileName);
-      alert('读取图像文件失败，请检查文件权限或重试。');
+      window.workspaceRouter?.announce?.('读取图像文件失败，请检查文件权限或重试。', true);
     };
     reader.onload = (e) => {
       const dataUrl = e.target.result;
@@ -659,7 +659,7 @@ class PolarOverlayManager {
       };
       img.onerror = () => {
         console.error('图像解码失败:', fileName);
-        alert(`无法解码图像文件 "${fileName}"。\n如果该文件为 TIFF 或专业显微镜专有格式，请先另存为 PNG 或 JPG 格式后导入。`);
+        window.workspaceRouter?.announce?.(`无法解码图像文件 "${fileName}"，请先另存为 PNG 或 JPG 格式后导入。`, true);
       };
       img.src = dataUrl;
     };

@@ -1213,7 +1213,7 @@ class PolarChartManager {
       this.triggerDownload(url, `polarization_${chartType}_plot.${format}`);
     } catch (e) {
       console.error('导出图像异常:', e);
-      alert('导出图像失败，请重试');
+      window.workspaceRouter?.announce?.('导出图像失败，请重试。', true);
     }
   }
 
@@ -1266,7 +1266,7 @@ class PolarChartManager {
       this.triggerDownload(stitchedUrl, `polarization_dual_comparison_plot.${format}`);
     } catch (e) {
       console.error('双联拼接导出异常:', e);
-      alert('双联图导出失败，请重试');
+      window.workspaceRouter?.announce?.('双联图导出失败，请重试。', true);
     }
   }
 

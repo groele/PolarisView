@@ -263,7 +263,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '7.8.0',
+      version: window.POLARISVIEW_VERSION || '7.8.1',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -693,7 +693,7 @@ class RamanIoController {
     const s = this.studio;
     if (!s.matrix || !s.extractedList || s.extractedList.length === 0) return;
     if (typeof XlsxExporter === 'undefined' || !XlsxExporter.exportRamanMultiPeak) {
-      alert('Excel 导出模块未加载');
+      s.showToast('Excel 导出模块未加载', true);
       return;
     }
     const ok = XlsxExporter.exportRamanMultiPeak({
@@ -704,7 +704,7 @@ class RamanIoController {
     if (ok) {
       s.showToast('已导出多峰偏振分析 Excel (.xlsx)');
     } else {
-      alert('请至少启用一个峰位窗口后再导出 Excel');
+      s.showToast('请至少启用一个峰位窗口后再导出 Excel', true);
     }
   }
 

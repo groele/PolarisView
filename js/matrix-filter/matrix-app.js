@@ -547,7 +547,7 @@
         ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
         ['Workbook_Sheet_Guide', 'Processing_Params [首表]: 处理方式、算法类型与参数溯源；Group_1 [蓝] / Group_2 [棕] / Group_3 [青] / Groups_Mean_Matrix [紫]: 各周期处理后矩阵 (首列灰蓝为 X 轴)；Outlier_Summary [灰]: 各列异常点统计。'],
         ['Exported_UTC', new Date().toISOString()],
-        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.0'],
+        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.1'],
         ['InputFile', state.fileName],
         ['SourceFile', state.sourceFileName],
         ['XUnitConversion', narrative.unitOutLabel],
@@ -869,7 +869,7 @@
       ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
       ['Workbook_Sheet_Guide', sheetGuide],
       ['Exported_UTC', new Date().toISOString()],
-      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.0'],
+      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.1'],
       ['InputFile', state.fileName],
       ['SourceFile', state.sourceFileName],
       ['SourceSheet', state.activeSheetName],
@@ -1047,6 +1047,12 @@
       if (window.confirm('载入示例将替换当前矩阵。继续吗？')) loadDemoData();
     });
 
+    const syncColormapPreview = () => {
+      const el = $('colormapPreview');
+      if (el && MF.renderer.getColormapCssGradient) {
+        el.style.background = MF.renderer.getColormapCssGradient($('colormapSelect').value);
+      }
+    };
     const VIEW_PREF_KEY = 'polarisview_matrix_filter_view_v1';
     try {
       const savedView = JSON.parse(localStorage.getItem(VIEW_PREF_KEY) || 'null');
@@ -1054,8 +1060,10 @@
         $('colormapSelect').value = savedView.colormap;
       }
     } catch (_) {}
+    syncColormapPreview();
     $('colormapSelect').addEventListener('change', () => {
       try { localStorage.setItem(VIEW_PREF_KEY, JSON.stringify({ colormap: $('colormapSelect').value })); } catch (_) {}
+      syncColormapPreview();
       MF.renderer.renderHeatmaps(state);
     });
     ['chkSharedScale', 'chkLogScale', 'chkShowOutliers'].forEach(id => {

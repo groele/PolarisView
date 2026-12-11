@@ -132,7 +132,7 @@ class SingleExportController {
 
   exportXlsx() {
     if (!this.app.parsedState || !XlsxExporter.exportPolarization(this.app.parsedState)) {
-      alert('暂无有效数据可导出为 Excel。');
+      window.workspaceRouter?.announce?.('暂无有效数据可导出为 Excel。', true);
     }
   }
 }
