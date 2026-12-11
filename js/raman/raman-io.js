@@ -263,7 +263,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '7.7.0',
+      version: window.POLARISVIEW_VERSION || '7.8.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,

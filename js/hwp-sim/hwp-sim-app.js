@@ -1234,8 +1234,10 @@
       // =========================================================================
       function stopPlayback() {
         state.isPlaying = false;
-        clearInterval(state.playTimer);
-        state.playTimer = null;
+        if (state.playTimer) {
+          cancelAnimationFrame(state.playTimer);
+          state.playTimer = null;
+        }
         els.iconPlay.classList.remove('hidden');
         els.iconPause.classList.add('hidden');
         els.playPauseText.textContent = '自动演示';
@@ -1251,14 +1253,21 @@
         els.iconPause.classList.remove('hidden');
         els.playPauseText.textContent = '暂停演示';
 
-        state.playTimer = setInterval(() => {
-          const maxIdx = Math.max(0, state.points.length - 1);
-          state.currentIndex = (state.currentIndex + 1) % (maxIdx + 1);
-          els.sliderIndex.value = state.currentIndex;
-          updateOpticalSvg();
-          drawPolarChart();
-          drawSeriesChart();
-        }, 160);
+        let lastTick = performance.now();
+        const stepFrame = (now) => {
+          if (!state.isPlaying) return;
+          if (!document.hidden && now - lastTick >= 160) {
+            lastTick = now;
+            const maxIdx = Math.max(0, state.points.length - 1);
+            state.currentIndex = (state.currentIndex + 1) % (maxIdx + 1);
+            els.sliderIndex.value = state.currentIndex;
+            updateOpticalSvg();
+            drawPolarChart();
+            drawSeriesChart();
+          }
+          state.playTimer = requestAnimationFrame(stepFrame);
+        };
+        state.playTimer = requestAnimationFrame(stepFrame);
       }
 
       // =========================================================================

@@ -547,7 +547,7 @@
         ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
         ['Workbook_Sheet_Guide', 'Processing_Params [首表]: 处理方式、算法类型与参数溯源；Group_1 [蓝] / Group_2 [棕] / Group_3 [青] / Groups_Mean_Matrix [紫]: 各周期处理后矩阵 (首列灰蓝为 X 轴)；Outlier_Summary [灰]: 各列异常点统计。'],
         ['Exported_UTC', new Date().toISOString()],
-        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.7.0'],
+        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.0'],
         ['InputFile', state.fileName],
         ['SourceFile', state.sourceFileName],
         ['XUnitConversion', narrative.unitOutLabel],
@@ -869,7 +869,7 @@
       ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
       ['Workbook_Sheet_Guide', sheetGuide],
       ['Exported_UTC', new Date().toISOString()],
-      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.7.0'],
+      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.0'],
       ['InputFile', state.fileName],
       ['SourceFile', state.sourceFileName],
       ['SourceSheet', state.activeSheetName],
@@ -928,10 +928,14 @@
 
   function exportPng() {
     if (!requireCurrentResult() || state.viewError) return;
-    const c1 = $('canvasRaw'), c2 = $('canvasFilt');
+    const c1 = $('canvasRaw'), c2 = $('canvasFilt'), cSlice = $('canvasSlice');
+    const hasSlice = Boolean(cSlice && cSlice.width > 0 && cSlice.height > 0);
+    const heatW = c1.width + c2.width + 24;
+    const heatH = Math.max(c1.height, c2.height);
+    const sliceH = hasSlice ? Math.round(cSlice.height * Math.min(1, (heatW - 16) / Math.max(1, cSlice.width))) : 0;
     const out = document.createElement('canvas');
-    out.width = c1.width + c2.width + 24;
-    out.height = Math.max(c1.height, c2.height) + 62;
+    out.width = heatW;
+    out.height = heatH + 62 + (hasSlice ? sliceH + 18 : 0);
     const ctx = out.getContext('2d');
     const theme = getComputedStyle(document.documentElement);
     ctx.fillStyle = theme.getPropertyValue('--plot-paper');
@@ -944,14 +948,47 @@
     ctx.fillText($('rawRangeLabel').textContent, 16, 44, c1.width - 12);
     ctx.fillText($('filtRangeLabel').textContent, c1.width + 28, 44, c2.width - 12);
     const hover = state.hover;
+    const sliceHover = state.sliceHover;
     state.hover = null;
+    state.sliceHover = null;
     MF.renderer.renderHeatmaps(state, true);
+    if (hasSlice) MF.renderer.renderSliceChart(state);
     ctx.drawImage(c1, 8, 54);
     ctx.drawImage(c2, c1.width + 16, 54);
+    if (hasSlice) ctx.drawImage(cSlice, 8, heatH + 68, heatW - 16, sliceH);
     state.hover = hover;
+    state.sliceHover = sliceHover;
     if (hover) MF.renderer.renderHeatmaps(state, true);
+    if (sliceHover) MF.renderer.renderSliceChart(state);
     const name = outputName('2d_compare', 'png');
     out.toBlob(blob => { if (blob) MF.io.downloadBlob(blob, name); }, 'image/png');
+  }
+
+  function exportArchiveSnapshot() {
+    if (!inputCtrl) return null;
+    return {
+      params: inputCtrl.readParams(),
+      colormap: $('colormapSelect')?.value || 'viridis',
+      autoRun: Boolean($('chkAutoRun')?.checked),
+      sharedScale: Boolean($('chkSharedScale')?.checked),
+      logScale: Boolean($('chkLogScale')?.checked),
+      showOutliers: Boolean($('chkShowOutliers')?.checked)
+    };
+  }
+
+  function restoreArchiveSnapshot(snap) {
+    if (!snap || typeof snap !== 'object' || !inputCtrl) return false;
+    if (snap.params && typeof snap.params === 'object') inputCtrl.writeParams(snap.params);
+    if (snap.colormap && $('colormapSelect')?.querySelector(`option[value="${snap.colormap}"]`)) {
+      $('colormapSelect').value = snap.colormap;
+    }
+    if (snap.autoRun !== undefined && $('chkAutoRun')) $('chkAutoRun').checked = Boolean(snap.autoRun);
+    if (snap.sharedScale !== undefined && $('chkSharedScale')) $('chkSharedScale').checked = Boolean(snap.sharedScale);
+    if (snap.logScale !== undefined && $('chkLogScale')) $('chkLogScale').checked = Boolean(snap.logScale);
+    if (snap.showOutliers !== undefined && $('chkShowOutliers')) $('chkShowOutliers').checked = Boolean(snap.showOutliers);
+    syncRunButtonVisibility();
+    if (state.rawRows.length) runProcessing();
+    return true;
   }
 
   function bootstrap() {
@@ -1156,8 +1193,14 @@
     };
     MF.renderer.bindHeatmapHover(state, $('canvasRaw'), 'raw', resetZoom);
     MF.renderer.bindHeatmapHover(state, $('canvasFilt'), 'filt', resetZoom);
+    MF.renderer.bindSliceHover(state, $('canvasSlice'));
     if (document.body.classList.contains('is-embedded')) {
       onParentActivate();
+      const pendingSnap = window.parent?.__pendingMatrixArchiveSnapshot;
+      if (pendingSnap) {
+        delete window.parent.__pendingMatrixArchiveSnapshot;
+        restoreArchiveSnapshot(pendingSnap);
+      }
     }
     MF.app.ready = true;
   }
@@ -1165,7 +1208,8 @@
   MF.app = {
     state, runProcessing, loadDemoData, acceptExternalMatrix,
     sendFilteredToRaman, sendPeakProfileToSingle, switchToSheet,
-    exportAllGroupsXlsx, pullFromRaman, onParentActivate, syncParentExports, bootstrap
+    exportAllGroupsXlsx, pullFromRaman, onParentActivate, syncParentExports,
+    exportArchiveSnapshot, restoreArchiveSnapshot, bootstrap
   };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrap);

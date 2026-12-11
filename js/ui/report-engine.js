@@ -725,6 +725,86 @@ class ReportEngine {
     }
   }
 
+  static generateRamanReport(payload) {
+    const { matrix, extractedList, polarCfg, spectralMode, shiftOffset, siCalibInfo, baselineInfo, despikeEnabled, despikeInfo, cropRange, version } = payload || {};
+    const enabled = (extractedList || []).filter(e => e.win?.enabled && e.result?.window?.valid !== false);
+    if (!matrix || !enabled.length) return;
+    const esc = this.escapeHtml;
+    const unit = spectralMode === 'pl_ev' ? 'eV' : (spectralMode === 'pl_nm' ? 'nm' : 'cm⁻¹');
+    const shiftNum = Number(shiftOffset) || 0;
+    const angleOff = Number(polarCfg?.angleOffset) || 0;
+    const rowsHtml = enabled.map(({ win, result }) => {
+      const p = result.fit?.params || {};
+      const st = result.stats || {};
+      return `<tr>
+        <td><strong>${esc(win.name)}</strong></td>
+        <td>${Number(win.center).toFixed(2)} ± ${Number(win.halfWidth).toFixed(2)} ${esc(unit)}</td>
+        <td>${Number.isFinite(p.dolpPercent) ? p.dolpPercent.toFixed(2) + '%' : '—'}</td>
+        <td>${Number.isFinite(st.extinctionRatio) ? st.extinctionRatio.toFixed(2) : '—'}</td>
+        <td>${Number.isFinite(p.thetaMax) ? p.thetaMax.toFixed(1) + '°' : '—'}</td>
+        <td>${Number.isFinite(p.thetaMin) ? p.thetaMin.toFixed(1) + '°' : '—'}</td>
+        <td>${Number.isFinite(p.rSquaredPercent) ? p.rSquaredPercent.toFixed(2) + '%' : '—'}</td>
+        <td>${Number.isFinite(result.cycleCoherence) ? result.cycleCoherence.toFixed(4) : '—'}</td>
+      </tr>`;
+    }).join('');
+    const calibNote = siCalibInfo?.detectedShift
+      ? `Si 亚像素校准：${siCalibInfo.detectedShift} → ${siCalibInfo.targetSi} cm⁻¹（Δω = ${shiftNum >= 0 ? '+' : ''}${shiftNum} cm⁻¹，温度模型 ${siCalibInfo.tempPreset || ''}）`
+      : `横轴偏移 Δω = ${shiftNum >= 0 ? '+' : ''}${shiftNum} ${unit}`;
+    const reportHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+      <title>PolarisView 多峰偏振实验报告 · ${esc(matrix.fileName || '')}</title>
+      <style>
+        body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#0f172a;background:#f8fafc;margin:0;padding:24px;}
+        .sheet{max-width:960px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px 32px;box-shadow:0 4px 16px rgba(15,23,42,.06);}
+        h1{margin:0 0 6px;font-size:20px;} .meta{color:#475569;font-size:12.5px;margin:0 0 18px;line-height:1.6;}
+        .badge{display:inline-block;padding:3px 9px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-weight:600;font-size:12px;margin-right:6px;}
+        table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:14px;}
+        th,td{border:1px solid #e2e8f0;padding:7px 9px;text-align:right;}
+        th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left;}
+        th{background:#1f4e78;color:#fff;font-weight:600;}
+        tr:nth-child(even) td{background:#f8fafc;}
+        .actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:14px;}
+        .actions button{padding:6px 14px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-weight:600;font-size:12.5px;}
+        .actions .primary{background:#2563eb;border-color:#2563eb;color:#fff;}
+        @media print{body{background:#fff;padding:0;}.sheet{border:0;box-shadow:none;padding:0;}.actions{display:none;}}
+      </style></head><body><div class="sheet">
+      <div class="actions">
+        <button id="btnPrintPdf" class="primary" type="button">打印 / 导出为 PDF</button>
+        <button id="btnExportHtml" type="button">导出 HTML</button>
+      </div>
+      <h1>PolarisView 多峰偏振光谱实验报告</h1>
+      <p class="meta">
+        <span class="badge">PolarisView v${esc(version || '7.7.0')}</span>
+        <span class="badge">${esc(matrix.fileName || '光谱矩阵')}</span>
+        <span class="badge">${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱</span><br>
+        生成时间 (UTC)：${esc(new Date().toISOString())}<br>
+        校准信息：${esc(calibNote)} · 偏振零位角矫正 Δθ = ${angleOff >= 0 ? '+' : ''}${angleOff}° · 构型 ${esc(polarCfg?.polarConfig || '未标注')}<br>
+        预处理：去尖峰=${despikeEnabled ? `开启 (${despikeInfo?.repairedPixels || 0} 点)` : '关闭'} · 扣背底=${esc(baselineInfo?.method || 'none')} · 裁剪=${cropRange ? `${cropRange.start} ~ ${cropRange.end} ${unit}` : '全范围'} · 归一化=${polarCfg?.normalize ? '最大值比例归一化 (I/Imax)' : '原始强度'}
+      </p>
+      <table>
+        <thead><tr><th>峰位名称</th><th>窗口中心 ± 半宽</th><th>调制度 DoLP</th><th>消光比 ER</th><th>极大值角 θmax</th><th>极小值角 θmin</th><th>拟合优度 R²</th><th>周期一致性 r</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      </div></body></html>`;
+    const win = window.open('', '_blank', 'width=1040,height=780');
+    if (!win) { alert('浏览器阻止了报告弹窗，请允许弹窗后重试。'); return; }
+    win.document.open();
+    win.document.write(reportHtml);
+    win.document.close();
+    win.document.getElementById('btnPrintPdf')?.addEventListener('click', () => { win.focus(); win.print(); });
+    win.document.getElementById('btnExportHtml')?.addEventListener('click', () => {
+      const clean = reportHtml.replace(/<div class="actions">[\s\S]*?<\/div>/, '');
+      const blob = new Blob([clean], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = win.document.createElement('a');
+      a.href = url;
+      a.download = ExportNames.file(ExportNames.matrixSource(matrix), 'raman_multipeak_report', 'html', { simulated: Boolean(matrix.isDemo) });
+      win.document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    });
+  }
+
   static escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'

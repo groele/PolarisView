@@ -476,6 +476,28 @@
         const label = state.angleLabels ? formatNumber(state.yValues[j]) + '°' : '#' + (j + 1);
         ctx.fillText(label, tx(ys[pos]), padT + pH + 5 * dpr);
       }
+      state.slicePlotRect = { mode: 'y', padL, padT, pW, pH, yIndices, ys, xi, yAxisMin, yAxisMax };
+      if (state.sliceHover?.mode === 'y') {
+        const k = state.sliceHover.k;
+        if (k >= 0 && k < yIndices.length) {
+          const hx = tx(ys[k]);
+          const j = yIndices[k];
+          const fv = state.Yfilt[j][xi];
+          ctx.save();
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+          ctx.lineWidth = Math.max(1, dpr);
+          ctx.setLineDash([4 * dpr, 3 * dpr]);
+          ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + pH); ctx.stroke();
+          ctx.setLineDash([]);
+          if (Number.isFinite(fv)) {
+            ctx.fillStyle = '#2563eb';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5 * dpr;
+            ctx.beginPath(); ctx.arc(hx, ty(fv), 4 * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillStyle = cs.getPropertyValue('--slice-title').trim() || '#0f172a';
       ctx.font = `bold ${Math.round(11 * dpr)}px -apple-system, sans-serif`;
@@ -594,6 +616,27 @@
     for (let k = 0; k <= 5; k++) {
       const val = xMin + (k / 5) * (xMax - xMin);
       ctx.fillText(formatCoordinate(val, xMax - xMin), padL + (k / 5) * pW, padT + pH + 5 * dpr);
+    }
+    state.slicePlotRect = { mode: 'x', padL, padT, pW, pH, xIndices, x, xMin, xMax, j, yR, yF, yBase };
+    if (state.sliceHover?.mode === 'x') {
+      const i = state.sliceHover.i;
+      if (Number.isFinite(x[i])) {
+        const hx = tx(x[i]);
+        const fv = yF[i];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + pH); ctx.stroke();
+        ctx.setLineDash([]);
+        if (Number.isFinite(fv)) {
+          ctx.fillStyle = '#2563eb';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5 * dpr;
+          ctx.beginPath(); ctx.arc(hx, ty(fv), 4 * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -766,12 +809,75 @@
     });
   }
 
+  function bindSliceHover(state, canvas) {
+    if (!canvas) return;
+    let rafId = 0;
+    const schedule = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        renderSliceChart(state);
+      });
+    };
+    canvas.addEventListener('pointermove', e => {
+      const info = state.slicePlotRect;
+      if (!info || !state.Ywork.length) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (e.clientX - rect.left) * canvas.width / rect.width;
+      const py = (e.clientY - rect.top) * canvas.height / rect.height;
+      const fx = (px - info.padL) / info.pW;
+      const fy = (py - info.padT) / info.pH;
+      const out = document.getElementById('sliceReadout');
+      if (fx < 0 || fx > 1 || fy < 0 || fy > 1) {
+        if (state.sliceHover) { state.sliceHover = null; schedule(); }
+        return;
+      }
+      if (info.mode === 'y') {
+        const target = info.yAxisMin + fx * (info.yAxisMax - info.yAxisMin);
+        let bestK = 0, bestD = Infinity;
+        for (let k = 0; k < info.ys.length; k++) {
+          const d = Math.abs(info.ys[k] - target);
+          if (d < bestD) { bestD = d; bestK = k; }
+        }
+        state.sliceHover = { mode: 'y', k: bestK };
+        const j = info.yIndices[bestK];
+        const rV = state.Ywork[j][info.xi];
+        const fV = state.Yfilt[j][info.xi];
+        const ang = state.angleLabels ? ` (${formatNumber(state.yValues[j])}°)` : '';
+        if (out) out.textContent = `峰位 X ${formatNumber(state.x[info.xi], 9)} · 列 #${j + 1}${ang} · 原始 ${formatNumber(rV)} · 处理后 ${formatNumber(fV)} · 残差 ${formatNumber(rV - fV)}`;
+      } else {
+        const target = info.xMin + fx * (info.xMax - info.xMin);
+        let bestI = info.xIndices[0], bestD = Infinity;
+        for (let k = 0; k < info.xIndices.length; k++) {
+          const idx = info.xIndices[k];
+          const d = Math.abs(info.x[idx] - target);
+          if (d < bestD) { bestD = d; bestI = idx; }
+        }
+        state.sliceHover = { mode: 'x', i: bestI };
+        const rV = info.yR[bestI];
+        const fV = info.yF[bestI];
+        const bV = info.yBase?.[bestI];
+        const baseStr = Number.isFinite(bV) ? ` · 基线 ${formatNumber(bV)}` : '';
+        if (out) out.textContent = `X ${formatNumber(state.x[bestI], 10)} · 列 #${info.j + 1} · 原始 ${formatNumber(rV)}${baseStr} · 处理后 ${formatNumber(fV)} · 残差 ${formatNumber(rV - fV)}`;
+      }
+      schedule();
+    });
+    canvas.addEventListener('pointerleave', () => {
+      if (state.sliceHover) {
+        state.sliceHover = null;
+        schedule();
+      }
+    });
+  }
+
   MF.renderer = {
     formatNumber,
     parseOptNum,
     getViewSelection,
     renderHeatmaps,
     renderSliceChart,
-    bindHeatmapHover
+    bindHeatmapHover,
+    bindSliceHover
   };
 })();

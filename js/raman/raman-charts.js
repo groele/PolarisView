@@ -1233,6 +1233,28 @@ class RamanChartRenderer {
       }
     }
 
+    if (s.viewMode === 'single') {
+      const idx = Math.max(0, Number(document.getElementById('ramanRangeSingleSpec')?.value) || 0);
+      const activePts = [];
+      for (const { result } of items) {
+        const pt = result.rawSeries?.[idx];
+        if (pt && Number.isFinite(pt.yNorm) && Number.isFinite(pt.wrappedAngle)) {
+          activePts.push([pt.yNorm, pt.wrappedAngle]);
+        }
+      }
+      if (activePts.length) {
+        series.push({
+          name: `当前单谱 (#${idx + 1})`,
+          type: 'scatter',
+          coordinateSystem: 'polar',
+          symbolSize: 11,
+          itemStyle: { color: '#f59e0b', borderColor: '#ffffff', borderWidth: 2 },
+          data: activePts,
+          z: 10
+        });
+      }
+    }
+
     const graphics = [];
     if (polarCfg.polarConfig) {
       const hasRef = items.length === 1 && Boolean(items[0].refResult);

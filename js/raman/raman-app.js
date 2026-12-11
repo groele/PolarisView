@@ -912,12 +912,16 @@ class RamanStudioApp {
       ? window.PerfUtils.rafThrottle(() => this.recomputeAndRender())
       : () => this.recomputeAndRender();
 
+    const scheduleSingleSync = window.PerfUtils
+      ? window.PerfUtils.rafThrottle(() => { this.renderSpectrumChart(); this.renderPolarCharts(); })
+      : () => { this.renderSpectrumChart(); this.renderPolarCharts(); };
+
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
       const idx = Number(e.target.value);
       const polarCfg = this.getPolarConfig();
       const angle = (polarCfg.startAngle + idx * polarCfg.stepAngle) * polarCfg.opticalFactor;
       document.getElementById('ramanLblSingleAngle').textContent = `#${idx + 1} (${angle.toFixed(0)}°)`;
-      scheduleSpectrumRender();
+      scheduleSingleSync();
     });
 
     const updateActive = (mutator, isCenterChange = false, deferRaf = false) => {
@@ -1060,10 +1064,12 @@ class RamanStudioApp {
     document.getElementById('ramanBtnSavePreset')?.addEventListener('click', () => this.saveWindowPreset());
     document.getElementById('ramanBtnLoadPreset')?.addEventListener('click', () => this.loadWindowPreset());
 
+    document.getElementById('ramanBtnGenerateReport')?.addEventListener('click', () => this.generateReport());
     document.getElementById('ramanBtnExportCsv').addEventListener('click', () => this.exportMultiCsv());
     document.getElementById('ramanBtnExportMontage')?.addEventListener('click', () => this.exportMontagePng());
     document.getElementById('ramanBtnExportExcel')?.addEventListener('click', () => this.exportMultiExcel());
     document.getElementById('ramanBtnExportExcelSidebar')?.addEventListener('click', () => this.exportMultiExcel());
+    document.getElementById('ramanBtnExportMatrixTop')?.addEventListener('click', () => document.getElementById('ramanBtnExportMatrixXlsx')?.click());
 
     const throttledResize = window.PerfUtils
       ? window.PerfUtils.rafThrottle(() => this.resizeCharts())
@@ -1337,6 +1343,8 @@ class RamanStudioApp {
     document.getElementById('ramanBtnExportCsv').disabled = matrix.isSingleSpectrum;
     const xlMain = document.getElementById('ramanBtnExportExcel');
     const xlSide = document.getElementById('ramanBtnExportExcelSidebar');
+    const matXlsxTop = document.getElementById('ramanBtnExportMatrixTop');
+    const rptBtn = document.getElementById('ramanBtnGenerateReport');
     const matXlsx = document.getElementById('ramanBtnExportMatrixXlsx');
     const matCsv = document.getElementById('ramanBtnExportMatrixCsv');
     const sendToMat = document.getElementById('ramanBtnSendToMatrix');
@@ -1346,6 +1354,8 @@ class RamanStudioApp {
     const montageBtn = document.getElementById('ramanBtnExportMontage');
     if (xlMain) xlMain.disabled = matrix.isSingleSpectrum;
     if (xlSide) xlSide.disabled = matrix.isSingleSpectrum;
+    if (matXlsxTop) matXlsxTop.disabled = false;
+    if (rptBtn) rptBtn.disabled = matrix.isSingleSpectrum;
     if (matXlsx) matXlsx.disabled = false;
     if (matCsv) matCsv.disabled = false;
     if (sendToMat) sendToMat.disabled = false;
@@ -1577,6 +1587,25 @@ class RamanStudioApp {
   renderSummaryTable() { this.winMgr?.renderSummaryTable(); }
   jumpToAngleSpectrum(val, result, isIndex = false) { this.charts?.jumpToAngleSpectrum(val, result, isIndex); }
   exportMontagePng() { return this.io?.exportMontagePng(); }
+  generateReport() {
+    if (!this.matrix || !this.extractedList?.length || !window.ReportEngine?.generateRamanReport) {
+      this.showToast('暂无可生成报告的多峰偏振拟合结果', true);
+      return;
+    }
+    window.ReportEngine.generateRamanReport({
+      matrix: this.matrix,
+      extractedList: this.extractedList,
+      polarCfg: this.getPolarConfig(),
+      spectralMode: this.spectralMode,
+      shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+      siCalibInfo: this.calibration?.getSiCalibSummary?.() || this.lastSiCalibInfo || null,
+      baselineInfo: this.lastBaselineInfo || null,
+      despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+      despikeInfo: this.lastDespikeInfo || null,
+      cropRange: this.getCropRange?.() || null,
+      version: window.POLARISVIEW_VERSION || '7.8.0'
+    });
+  }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }
   exportProcessedMatrixXlsx(crop = false) { return this.io?.exportProcessedMatrixXlsx(crop); }
   exportProcessedMatrixCsv(crop = false) { return this.io?.exportProcessedMatrixCsv(crop); }

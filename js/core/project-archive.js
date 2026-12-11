@@ -314,7 +314,7 @@
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
         schemaVersion: 2,
-        version: global.POLARISVIEW_VERSION || '7.7.0',
+        version: global.POLARISVIEW_VERSION || '7.8.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -471,6 +471,9 @@
       if (!ctx) return null;
       const payload = ctx === 'raman' ? global.ramanStudio?.io?.buildSnapshotPayload() : this.buildSingleSnapshot();
       if (!payload) return null;
+      const matrixFrame = document.querySelector('#matrixFilterStage iframe');
+      const matrixSnap = matrixFrame?.contentWindow?.MatrixFilter?.app?.exportArchiveSnapshot?.();
+      if (matrixSnap) payload.matrixFilterSnapshot = matrixSnap;
       const fallback = ctx === 'raman' ? 'Raman_Matrix' : payload.metadata?.metaSampleId || 'Single_Channel_Data';
       const { mode, summary } = this.describeSnapshot(payload, fallback);
       const current = this.getFileProject(ctx);
@@ -721,6 +724,12 @@
       } else {
         this.restoreSingleSnapshot(payload, scope);
         if (scope === 'full') global.ramanStudio.primaryImportId++;
+      }
+      if (payload.matrixFilterSnapshot && scope !== 'windows_only') {
+        const matrixFrame = document.querySelector('#matrixFilterStage iframe');
+        const restoreFn = matrixFrame?.contentWindow?.MatrixFilter?.app?.restoreArchiveSnapshot;
+        if (typeof restoreFn === 'function') restoreFn(payload.matrixFilterSnapshot);
+        else global.__pendingMatrixArchiveSnapshot = payload.matrixFilterSnapshot;
       }
       global.workspaceRouter?.setMode(mode);
     }
@@ -978,7 +987,7 @@
       }
       const data = {
         app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1,
-        version: global.POLARISVIEW_VERSION || '7.7.0', exportedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION || '7.8.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';
