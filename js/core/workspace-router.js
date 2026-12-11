@@ -290,6 +290,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '7.5.1';
+window.POLARISVIEW_VERSION = '7.5.2';
 window.workspaceRouter = new WorkspaceRouter();
 
