@@ -144,7 +144,8 @@
 
   function renderPreview() {
     const rows = state.rawRows || [];
-    if (!rows.length) { $('previewWrap').style.display = 'none'; return; }
+    $('previewWrap').hidden = !rows.length;
+    if (!rows.length) return;
     const h = headerCount();
     const nShow = Math.min(rows.length, h + 4);
     const nCols = Math.min(8, Math.max(...rows.slice(0, nShow).map(r => r.length)));
@@ -157,12 +158,11 @@
         const v = r[c] ?? '';
         const txt = typeof v === 'number' ? String(Number(v.toPrecision(6))) : String(v);
         const cls = c === 0 ? 'xcol' : ((c < cS || c > cE) ? 'excluded' : '');
-        html += `<td class="${cls}" title="${MF.io.xmlEsc(txt)}">${MF.io.xmlEsc(txt)}</td>`;
+        html += `<td class="${cls}" title="${MF.io.xmlEsc(String(v))}">${MF.io.xmlEsc(txt)}</td>`;
       }
       html += '</tr>';
     }
     $('previewTable').innerHTML = html;
-    $('previewWrap').style.display = '';
   }
 
   function renderQuality() {
@@ -1137,7 +1137,14 @@
     const dz = $('dropzone'), fi = $('fileInput');
     $('btnChooseMatrix').addEventListener('click', () => fi.click());
     $('btnOpenMatrix').addEventListener('click', () => fi.click());
-    $('btnMatrixParameters').addEventListener('click', () => $('matrixParameters').focus());
+    for (const id of ['btnMatrixParameters', 'btnMatrixPreview']) {
+      const button = $(id);
+      button.addEventListener('click', () => {
+        const pane = $(button.getAttribute('aria-controls'));
+        pane.scrollIntoView({ block: 'start' });
+        pane.focus({ preventScroll: true });
+      });
+    }
     for (const target of [dz, $('btnOpenMatrix')]) {
       target.addEventListener('dragover', event => { event.preventDefault(); target.classList.add('dragover'); });
       target.addEventListener('dragleave', () => target.classList.remove('dragover'));

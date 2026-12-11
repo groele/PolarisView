@@ -16,7 +16,8 @@
     </div>
     <div class="topbar-actions" id="workActions" hidden>
       <button id="btnOpenMatrix" class="btn" type="button">打开矩阵</button>
-      <button id="btnMatrixParameters" class="btn parameter-jump" type="button">处理参数</button>
+      <button id="btnMatrixParameters" class="btn pane-jump" type="button" aria-controls="matrixParameters">处理参数</button>
+      <button id="btnMatrixPreview" class="btn pane-jump" type="button" aria-controls="matrixPreview">查看预览</button>
       <button id="btnRun" class="btn btn-primary" type="button" disabled title="Ctrl 或 Command + Enter">运行处理</button>
       <details class="output-menu">
         <summary class="btn">导出与交接</summary>
@@ -34,7 +35,7 @@
   <input id="fileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" hidden>
 
   <main id="matrixWorkspace" class="layout" data-has-source="false">
-    <aside id="matrixParameters" class="sidebar" aria-label="处理参数" tabindex="-1">
+    <aside id="matrixParameters" class="sidebar" aria-label="处理参数" tabindex="0">
       <section id="matrixImport" class="card welcome-import">
       <h2 class="section-title">打开光谱矩阵</h2>
       <div id="dropzone" class="dropzone">
@@ -112,10 +113,6 @@
           </div>
         </div>
         <div id="dataQuality" class="quality-grid" style="display:none;"></div>
-        <div id="previewWrap" class="preview-wrap" style="display:none;">
-          <div class="preview-head">原始表格预览 <span>蓝底为题头行，其余为数据行</span></div>
-          <div class="preview-scroll"><table id="previewTable" class="preview-table"></table></div>
-        </div>
       </section>
 
       <details class="card settings-detail">
@@ -232,7 +229,7 @@
             <input id="bgParam2" type="number" step="any" value="0.01">
           </div>
           <label id="chkShowBaselineRow" class="check-row full" style="display:none;">
-            <input id="chkShowBaseline" type="checkbox" checked> 在下方 1D 切片图叠绘扣除基线 (橙虚线)
+            <input id="chkShowBaseline" type="checkbox" checked> 在光谱切片上叠绘扣除基线 (橙虚线)
           </label>
           <div id="bgHint" class="status-note hint-note full"></div>
         </div>
@@ -313,7 +310,7 @@
       </div>
     </aside>
 
-    <section class="main-stage">
+    <section id="matrixPreview" class="main-stage" aria-label="数据预览与处理结果" tabindex="0">
       <section id="matrixWelcome" class="card matrix-welcome" aria-labelledby="matrixWelcomeTitle">
         <header class="welcome-stage-header">
           <h2 id="matrixWelcomeTitle" class="plot-title">处理前后对比</h2>
@@ -338,6 +335,11 @@
         <span id="matrixPhase" class="phase-chip" data-phase="empty">尚未载入</span>
         <span id="dirtyNote" class="result-note" hidden></span>
       </div>
+      <details id="previewWrap" class="preview-wrap" hidden>
+        <summary>原始数据预览</summary>
+        <div class="preview-head" id="previewDescription">最多显示前 8 列与 4 行数据，蓝底为题头。</div>
+        <div class="preview-scroll"><table id="previewTable" class="preview-table" aria-describedby="previewDescription" aria-label="原始矩阵预览"></table></div>
+      </details>
       <div id="matrixResult" class="matrix-result" hidden>
       <div class="kpi-bar">
         <div class="kpi-item"><span>矩阵维度 (X 点 × 列数)</span><strong id="kpiDims">—</strong></div>

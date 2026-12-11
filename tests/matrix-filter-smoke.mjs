@@ -135,6 +135,46 @@ try {
     await sleep(300);
     const demoDims = doc.getElementById('kpiDims').textContent;
 
+    // Scrolling to the last processing control must keep the graph in view.
+    const parameters = doc.getElementById('matrixParameters');
+    const stage = doc.getElementById('matrixPreview');
+    const rawCanvas = doc.getElementById('canvasRaw');
+    const cropLimit = doc.getElementById('cropMax');
+    const rawTopBefore = rawCanvas.getBoundingClientRect().top;
+    cropLimit.scrollIntoView({ block: 'end' });
+    const rawRect = rawCanvas.getBoundingClientRect();
+    const cropRect = cropLimit.getBoundingClientRect();
+    const parametersKeepPreview = parameters.scrollTop > 0 && win.scrollY === 0 &&
+      rawRect.top === rawTopBefore && rawRect.bottom <= win.innerHeight &&
+      cropRect.top >= parameters.getBoundingClientRect().top && cropRect.bottom <= win.innerHeight;
+    const parametersPosition = parameters.scrollTop;
+    const slice = doc.getElementById('canvasSlice');
+    slice.scrollIntoView({ block: 'end' });
+    const sliceTopBefore = slice.getBoundingClientRect().top;
+    const parametersKeepSlice = stage.scrollTop > 0 && parameters.scrollTop === parametersPosition &&
+      sliceTopBefore >= stage.getBoundingClientRect().top && slice.getBoundingClientRect().bottom <= win.innerHeight;
+    parameters.scrollTop = 0;
+    const sliceStaysInView = slice.getBoundingClientRect().top === sliceTopBefore;
+    stage.scrollTop = 0;
+
+    const rawPreview = doc.getElementById('previewWrap');
+    rawPreview.querySelector('summary').click();
+    const rawTableInPreview = stage.contains(rawPreview) && rawPreview.open &&
+      doc.querySelector('#previewTable td.xcol')?.getBoundingClientRect().height > 0;
+    rawPreview.open = false;
+
+    const frameStyle = frame.style.cssText;
+    frame.style.width = '390px';
+    await sleep(100);
+    const layout = doc.getElementById('matrixWorkspace');
+    doc.getElementById('btnMatrixParameters').click();
+    const narrowParams = doc.activeElement === parameters && layout.scrollTop > 0;
+    doc.getElementById('btnMatrixPreview').click();
+    const narrowPreview = win.innerWidth === 390 && narrowParams && doc.activeElement === stage &&
+      layout.scrollTop === 0 && stage.getBoundingClientRect().top >= 0;
+    frame.style.cssText = frameStyle;
+    await sleep(100);
+
     // 1. Verify data-driven X axis stepper never goes to -1
     const xMaxEl = doc.getElementById('viewXMax');
     const dnBtn = xMaxEl.parentNode.querySelector('.axis-spin button:last-child');
@@ -369,7 +409,8 @@ try {
       pullBtnEnabled,
       pulledPlFile,
       pulledPlGroups,
-      checks: { emptyIsClear, noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision,
+      checks: { emptyIsClear, parametersKeepPreview, parametersKeepSlice, sliceStaysInView, rawTableInPreview, narrowPreview,
+        noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision,
         plottedPhysicalX, tinyLabels, rejectsSignedLog, residualCorrect, rejectsEmptyView, validViewRestored, pendingKeepsResult, readyAfterRun }
     };
   })()`);
