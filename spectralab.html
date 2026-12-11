@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html data-theme="light" lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>光谱标尺与红蓝移计算台 | PolarisView</title>
+  <link rel="stylesheet" href="css/design-tokens.css">
+  <link rel="stylesheet" href="css/manual.css">
+  <link rel="stylesheet" href="css/reference-workspace.css">
+  <link rel="stylesheet" href="css/spectralab-kb.css">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+</head>
+<body class="pv-spectralab-page">
+  <header class="pv-manual-topbar">
+    <div class="brand-title">PolarisView</div>
+    <nav class="pv-manual-nav" aria-label="工作台模式">
+      <a data-workspace-link href="index.html?mode=tools">设计与快算</a>
+      <a data-workspace-link href="index.html?mode=optics">偏振光学</a>
+      <a data-workspace-link href="index.html?mode=single">单通道偏振</a>
+      <a data-workspace-link href="index.html?mode=raman">Raman / PL</a>
+      <a data-workspace-link href="index.html?mode=knowledge">知识库</a>
+      <a data-workspace-link href="index.html?mode=spectralab" class="active" aria-current="page" title="四轴光谱标尺与红蓝移计算台">光谱标尺</a>
+    </nav>
+    <button class="reference-theme" id="themeBtn" type="button" data-manual-onclick="toggleTheme()">暗色模式</button>
+  </header>
+
+  <main id="mainContent" class="pv-spectralab-workspace pv-spectralab">
+    <section class="sl-workspace-hero" aria-label="工作台概览">
+      <div>
+        <div class="sl-hero-kicker">SPECTRALAB WORKBENCH · CODATA 2022</div>
+        <h1>四轴光谱标尺与红蓝移计算台</h1>
+        <p>能量 E (eV) · 绝对光学波数 ν̃ (cm⁻¹) · 光学频率 f (THz) · 真空波长 λ (nm) 四重严格垂直对齐标尺、双向多单位联算矩阵与跨谱学红蓝移定量分析工作台。</p>
+      </div>
+      <div class="sl-hero-links">
+        <a class="sl-btn sl-btn-primary" data-workspace-link href="index.html?mode=knowledge#spectral_coords">光谱理论与红蓝移判据 →</a>
+        <a class="sl-btn" data-workspace-link href="index.html?mode=raman">Raman / PL 矩阵工作台 →</a>
+        <a class="sl-btn" data-workspace-link href="index.html?mode=tools#panel-convert">设计与快算 · 光谱换算 →</a>
+      </div>
+    </section>
+
+    <div class="pv-spectralab" id="spectraLabApp">
+      <section class="sl-card">
+        <div class="sl-preset-head">
+          <span style="font-size:0.75rem;font-weight:700;color:var(--sl-muted);">常用激光谱线与 2D 材料特征跃迁速选（点击即刻定位）</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="sl-btn" id="sl_exportSvgBtn" type="button">导出矢量标尺 SVG</button>
+            <button class="sl-btn sl-btn-primary" id="sl_resetStdBtn" type="button">基准复位 (532 nm)</button>
+          </div>
+        </div>
+        <div class="sl-preset-scroll" id="sl_presetPillsTrack"></div>
+      </section>
+
+      <section class="sl-card">
+        <div class="sl-chart-toolbar">
+          <div class="sl-probe-hud">
+            <div class="sl-probe-dot" id="sl_probeGlowDot"></div>
+            <div>
+              <div class="sl-probe-label">探针当前位置 (Probe Wavelength)</div>
+              <div class="sl-probe-val sl-mono" id="sl_probeHudVal">532.00 nm</div>
+            </div>
+            <span class="sl-band-tag" id="sl_probeBandTag">可见光 · 绿</span>
+          </div>
+
+          <div class="sl-chart-actions">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;font-weight:600;">
+              <span>视窗区间:</span>
+              <select id="sl_domainSelect" class="sl-select">
+                <option value="visFocus">可见光聚焦 (350 – 850 nm)</option>
+                <option value="visStandard">标准可见光 (380 – 780 nm)</option>
+                <option value="uvVis">紫外–可见 (200 – 800 nm)</option>
+                <option value="visNir">可见–近红外 (350 – 1200 nm)</option>
+                <option value="wideOptical">宽谱紫外–近红外 (200 – 2500 nm)</option>
+                <option value="irBroad">红外广谱 (700 – 25000 nm)</option>
+                <option value="custom">自定义波长区间…</option>
+              </select>
+            </label>
+
+            <div class="sl-scale-group" role="group" aria-label="波长坐标刻度类型">
+              <button type="button" id="sl_btnScaleLinear" class="sl-btn sl-btn-active">线性 λ</button>
+              <button type="button" id="sl_btnScaleLog" class="sl-btn">对数 Log(λ)</button>
+            </div>
+
+            <button type="button" id="sl_toggleRailBtn" class="sl-btn sl-btn-active" aria-pressed="true">显示位移向量轨</button>
+          </div>
+        </div>
+
+        <div class="sl-custom-range" id="sl_customRangeDrawer">
+          <strong>自定义波长范围:</strong>
+          <label>起点 <input type="number" id="sl_inputCustomMin" value="350"> nm</label>
+          <label>终点 <input type="number" id="sl_inputCustomMax" value="850"> nm</label>
+          <button type="button" class="sl-btn sl-btn-primary" id="sl_btnApplyCustom">应用视窗</button>
+          <span id="sl_customRangeError" style="color:var(--danger);font-size:0.74rem;"></span>
+        </div>
+
+        <div class="sl-svg-wrap" tabindex="0" aria-label="交互式四轴对齐光谱标尺（可用左右方向键微调）">
+          <svg id="sl_chartSvg" viewBox="0 0 1100 450" role="img" aria-label="能量、波数、频率与波长四重垂直对齐光谱标尺">
+            <defs>
+              <filter id="sl_probeGlowFilter" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur in="SourceGraphic" stdDeviation="3.5" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+              <filter id="sl_pillShadow" x="-20%" y="-20%" width="140%" height="140%">
+                <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-opacity="0.32"/>
+              </filter>
+              <linearGradient id="sl_flowGradient" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#bfdbfe" stop-opacity="0.95"/>
+                <stop offset="35%" stop-color="#dbeafe" stop-opacity="0.9"/>
+                <stop offset="50%" stop-color="#f8fafc" stop-opacity="0.98"/>
+                <stop offset="65%" stop-color="#fee2e2" stop-opacity="0.9"/>
+                <stop offset="100%" stop-color="#fecaca" stop-opacity="0.95"/>
+              </linearGradient>
+              <linearGradient id="sl_visSpectrumGrad" x1="0" y1="0" x2="1" y2="0"></linearGradient>
+              <marker id="sl_markerArrowRed" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+                <path d="M1,1 L7,4 L1,7 Z" fill="#ef4444"/>
+              </marker>
+              <marker id="sl_markerArrowBlue" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+                <path d="M1,1 L7,4 L1,7 Z" fill="#3b82f6"/>
+              </marker>
+              <clipPath id="sl_visBandClip">
+                <rect x="80" y="240" width="940" height="50" rx="9"/>
+              </clipPath>
+              <pattern id="sl_patUV" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(168, 85, 247, 0.45)" stroke-width="1.8"/>
+              </pattern>
+              <pattern id="sl_patIR" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(239, 68, 68, 0.45)" stroke-width="1.8"/>
+              </pattern>
+            </defs>
+
+            <g id="sl_trackGrid"></g>
+
+            <g id="sl_trackFlowRibbon">
+              <rect x="80" y="14" width="940" height="22" rx="6" fill="url(#sl_flowGradient)"/>
+              <rect x="80" y="14" width="940" height="22" rx="6" fill="none" stroke="rgba(148, 163, 184, 0.25)" stroke-width="1"/>
+              <g transform="translate(92, 29)">
+                <text id="sl_flowBlueTxt" x="0" y="0" fill="#1d4ed8" font-size="11.5" font-weight="900" font-family="monospace">⟵ 蓝移 BLUESHIFT</text>
+                <text id="sl_flowBlueSub" x="145" y="0" fill="#334155" font-size="10.5" font-weight="700">│ λ 减小 · 能量 E↑ · 波数 ν̃↑ · 频率 f↑</text>
+              </g>
+              <line x1="550" y1="16" x2="550" y2="34" stroke="rgba(148, 163, 184, 0.45)" stroke-dasharray="2 2" stroke-width="1.2"/>
+              <circle cx="550" cy="25" r="2.5" fill="#64748b"/>
+              <g transform="translate(1008, 29)">
+                <text id="sl_flowRedTxt" x="0" y="0" text-anchor="end" fill="#b42318" font-size="11.5" font-weight="900" font-family="monospace">红移 REDSHIFT ⟶</text>
+                <text id="sl_flowRedSub" x="-145" y="0" text-anchor="end" fill="#334155" font-size="10.5" font-weight="700">λ 增大 · 能量 E↓ · 波数 ν̃↓ · 频率 f↓ │</text>
+              </g>
+            </g>
+
+            <g id="sl_trackEnergyAxis"></g>
+            <g id="sl_trackWnAxis"></g>
+            <g id="sl_trackFreqAxis"></g>
+
+            <g id="sl_trackPrismBand">
+              <g clip-path="url(#sl_visBandClip)">
+                <g id="sl_prismBandG"></g>
+              </g>
+              <rect x="80" y="240" width="940" height="50" rx="9" fill="none" stroke="rgba(148, 163, 184, 0.35)" stroke-width="1.4"/>
+              <g id="sl_boundaryCapsulesG"></g>
+            </g>
+
+            <g id="sl_trackVectorRail"></g>
+            <g id="sl_trackWlAxis"></g>
+
+            <g id="sl_trackProbe" style="pointer-events: none;">
+              <line id="sl_probeLaserGlow" y1="44" y2="415" stroke="#10b981" stroke-width="5" opacity="0.4" filter="url(#sl_probeGlowFilter)"/>
+              <line id="sl_probeLaserCore" y1="44" y2="415" stroke="#ffffff" stroke-width="1.8" stroke-dasharray="3 3"/>
+              <g id="sl_reticleGroup" transform="translate(550, 265)">
+                <circle r="11" fill="none" stroke="#ffffff" stroke-width="2" filter="url(#sl_probeGlowFilter)"/>
+                <circle r="5" fill="var(--sl-probe-color)" stroke="#ffffff" stroke-width="2" filter="url(#sl_pillShadow)"/>
+                <line x1="-15" x2="-7" y1="0" y2="0" stroke="#ffffff" stroke-width="1.8"/>
+                <line x1="7" x2="15" y1="0" y2="0" stroke="#ffffff" stroke-width="1.8"/>
+                <line x1="0" x2="0" y1="-15" y2="-7" stroke="#ffffff" stroke-width="1.8"/>
+                <line x1="0" x2="0" y1="7" y2="15" stroke="#ffffff" stroke-width="1.8"/>
+              </g>
+
+              <g id="sl_hudBadgeE" transform="translate(550, 72)">
+                <polygon points="-4,-4 0,0 4,-4" fill="#0f172a"/>
+                <rect x="-35" y="-18" width="70" height="15" rx="4" fill="#0f172a" stroke="#3b82f6" stroke-width="1.2" filter="url(#sl_pillShadow)"/>
+                <text id="sl_hudValE" x="0" y="-7" fill="#93c5fd" font-size="9.5" font-weight="900" font-family="monospace" text-anchor="middle">2.330 eV</text>
+              </g>
+              <g id="sl_hudBadgeWn" transform="translate(550, 128)">
+                <polygon points="-4,-4 0,0 4,-4" fill="#0f172a"/>
+                <rect x="-38" y="-18" width="76" height="15" rx="4" fill="#0f172a" stroke="#10b981" stroke-width="1.2" filter="url(#sl_pillShadow)"/>
+                <text id="sl_hudValWn" x="0" y="-7" fill="#34d399" font-size="9.5" font-weight="900" font-family="monospace" text-anchor="middle">18,797 cm⁻¹</text>
+              </g>
+              <g id="sl_hudBadgeFreq" transform="translate(550, 184)">
+                <polygon points="-4,-4 0,0 4,-4" fill="#0f172a"/>
+                <rect x="-36" y="-18" width="72" height="15" rx="4" fill="#0f172a" stroke="#8b5cf6" stroke-width="1.2" filter="url(#sl_pillShadow)"/>
+                <text id="sl_hudValFreq" x="0" y="-7" fill="#c4b5fd" font-size="9.5" font-weight="900" font-family="monospace" text-anchor="middle">563.5 THz</text>
+              </g>
+              <g id="sl_hudBadgeWl" transform="translate(550, 380)">
+                <polygon points="0,0 -4,5 4,5" fill="#0f172a"/>
+                <rect x="-38" y="5" width="76" height="19" rx="5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.2" filter="url(#sl_pillShadow)"/>
+                <text id="sl_hudValWl" x="0" y="18" fill="#fbbf24" font-size="10.5" font-weight="900" font-family="monospace" text-anchor="middle">532.0 nm</text>
+              </g>
+            </g>
+
+            <rect id="sl_interactionHitArea" x="80" y="44" width="940" height="380" fill="transparent" style="cursor:crosshair;"/>
+          </svg>
+        </div>
+
+        <div class="sl-slider-row">
+          <span class="sl-mono" style="font-size:0.75rem;font-weight:700;color:var(--sl-muted);white-space:nowrap;">λ 连续平滑微调:</span>
+          <input type="range" id="sl_sliderWl" min="350" max="850" step="0.01" value="532" aria-label="探针波长滑块">
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="sl-btn sl-mono" id="sl_btnStepSub">-1 nm</button>
+            <button type="button" class="sl-btn sl-mono" id="sl_btnStepAdd">+1 nm</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="sl-panels-grid">
+        <section class="sl-card">
+          <div>
+            <div class="sl-card-header">
+              <div class="sl-card-title">
+                <span>全物理量双向联动矩阵</span>
+                <span class="sl-badge">CODATA 2022</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="sl-btn" id="sl_btnCopyMd" type="button">复制 Markdown</button>
+                <button class="sl-btn sl-btn-primary" id="sl_btnCopyAll" type="button">复制全套参数</button>
+              </div>
+            </div>
+
+            <div class="sl-fields-grid">
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>波长 λ (nm)</span><span class="sl-mono">10⁻⁹ m</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_nm" step="any" value="532" aria-label="波长纳米"><span class="sl-field-unit sl-mono">nm</span></div>
+              </div>
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>微米 (μm) / 埃 (Å)</span><span class="sl-mono" id="sl_label_angstrom">5320.0 Å</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_um" step="any" aria-label="波长微米"><span class="sl-field-unit sl-mono">μm</span></div>
+              </div>
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>光子能量 E (eV)</span><span class="sl-mono" id="sl_label_mev">2330.5 meV</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_ev" step="any" aria-label="光子能量 eV"><span class="sl-field-unit sl-mono">eV</span></div>
+              </div>
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>绝对光学波数 ν̃ (cm⁻¹)</span><span class="sl-mono">10⁷ / λ</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_wn" step="any" aria-label="绝对光学波数"><span class="sl-field-unit sl-mono">cm⁻¹</span></div>
+              </div>
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>光学频率 f (THz)</span><span class="sl-mono">c / λ</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_thz" step="any" aria-label="光学频率 THz"><span class="sl-field-unit sl-mono">THz</span></div>
+              </div>
+              <div class="sl-field-box">
+                <div class="sl-field-head"><span>摩尔光化学能</span><span class="sl-mono" id="sl_label_kcal">53.7 kcal/mol</span></div>
+                <div class="sl-field-inner"><input type="number" id="sl_inp_kjmol" step="any" aria-label="摩尔能量 kJ/mol"><span class="sl-field-unit sl-mono">kJ/mol</span></div>
+              </div>
+              <div class="sl-field-box sl-field-wide">
+                <div class="sl-field-head">
+                  <span>相对拉曼频移 Δν̃（相对激发光）</span>
+                  <span class="sl-mono" id="sl_label_ramanType">Rayleigh 弹性线</span>
+                </div>
+                <div class="sl-field-inner" style="gap:10px;">
+                  <select id="sl_ramanLaser" class="sl-select" aria-label="拉曼激发波长" style="flex:none;">
+                    <option value="532" selected>λL = 532 nm</option>
+                    <option value="488">λL = 488 nm</option>
+                    <option value="632.816">λL = 632.8 nm</option>
+                    <option value="785">λL = 785 nm</option>
+                    <option value="405">λL = 405 nm</option>
+                    <option value="1064">λL = 1064 nm</option>
+                  </select>
+                  <input type="number" id="sl_inp_raman" step="any" value="0" aria-label="相对拉曼频移波数">
+                  <span class="sl-field-unit sl-mono">cm⁻¹</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="sl-derived-grid">
+              <div><span>振荡周期 τ</span><strong class="sl-mono" id="sl_outPeriod">1.77 fs</strong></div>
+              <div><span>局部色散 |dλ/dE|</span><strong class="sl-mono" id="sl_outJacobian">0.228 nm/meV</strong></div>
+              <div><span>维恩温度 &amp; 光子动量</span><strong class="sl-mono" id="sl_outWien">5,447 K</strong></div>
+            </div>
+          </div>
+
+          <div class="sl-card-foot">
+            <span class="sl-muted-note">将当前探针波长填入右侧比较器:</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="sl-btn" id="sl_btnSendA">设为起点 A</button>
+              <button type="button" class="sl-btn" id="sl_btnSendB">设为终点 B</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="sl-card">
+          <div>
+            <div class="sl-card-header">
+              <div class="sl-card-title">红蓝移差值与相对变化计算器</div>
+              <button type="button" class="sl-btn" id="sl_btnSwapShift" title="互换参考态 A 与测量态 B">⇄ 互换 A/B</button>
+            </div>
+
+            <div class="sl-shift-presets" aria-label="典型实验红蓝移示例">
+              <button type="button" class="sl-btn" data-sl-shift-preset="trion">1L-MoS₂ X⁰→X⁻ (-30 meV 红移)</button>
+              <button type="button" class="sl-btn" data-sl-shift-preset="cryo_si">1L-MoS₂ 300K→1.65K 蓝移</button>
+              <button type="button" class="sl-btn" data-sl-shift-preset="raman_si">532nm Si Stokes 散射</button>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:0.75rem;">
+              <span class="sl-muted-note">输入坐标量纲（两端统一）:</span>
+              <select id="sl_selectShiftUnit" class="sl-select" aria-label="红蓝移比较器输入单位">
+                <option value="nm" selected>波长 λ (nm)</option>
+                <option value="um">波长 λ (μm)</option>
+                <option value="ev">光子能量 E (eV)</option>
+                <option value="mev">光子能量 E (meV)</option>
+                <option value="wn">绝对波数 ν̃ (cm⁻¹)</option>
+                <option value="thz">光学频率 f (THz)</option>
+              </select>
+            </div>
+
+            <div class="sl-shift-inputs">
+              <div class="sl-point-card">
+                <div class="sl-point-head"><span>起点 A (参考态)</span><span class="sl-point-dot" id="sl_dotShiftA"></span></div>
+                <input type="number" id="sl_inpShiftA" value="652" step="any" aria-label="参考态起点 A">
+              </div>
+              <div class="sl-point-card">
+                <div class="sl-point-head"><span>终点 B (测量态)</span><span class="sl-point-dot" id="sl_dotShiftB"></span></div>
+                <input type="number" id="sl_inpShiftB" value="662.5" step="any" aria-label="测量态终点 B">
+              </div>
+            </div>
+
+            <div class="sl-verdict-box red" id="sl_verdictBox">
+              <div>
+                <div class="sl-verdict-title" id="sl_verdictTitle">红移 (Redshift · λ 增大 · E 降低)</div>
+                <div class="sl-verdict-desc" id="sl_verdictDesc">PL/吸收中对应低能方向移动（如升温、拉伸应变或激子→三激子）</div>
+              </div>
+              <div class="sl-verdict-z">
+                <div class="sl-mono" style="font-size:0.65rem;">z = Δλ/λ</div>
+                <strong class="sl-mono" id="sl_verdictZ">+0.0161</strong>
+              </div>
+            </div>
+
+            <div class="sl-delta-grid">
+              <div class="sl-delta-box"><span>Δλ (波长差)</span><strong class="sl-mono" id="sl_outDeltaNm">+10.50 nm</strong></div>
+              <div class="sl-delta-box"><span>ΔE (能量差)</span><strong class="sl-mono" id="sl_outDeltaEv">−0.0302 eV (−30.2 meV)</strong></div>
+              <div class="sl-delta-box"><span>Δν̃ (波数差)</span><strong class="sl-mono" id="sl_outDeltaWn">−243.17 cm⁻¹</strong></div>
+              <div class="sl-delta-box"><span>多普勒等效速度 (v/c)</span><strong class="sl-mono" id="sl_outDeltaSpeed">v ≈ +0.0160 c</strong></div>
+            </div>
+          </div>
+
+          <div class="sl-card-foot">
+            <span class="sl-muted-note">差值定义为「终点 B − 起点 A」</span>
+            <button type="button" class="sl-btn" id="sl_btnCopyShift">复制位移报告</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="sl-quick-ref-grid" aria-label="可见光波段与红蓝移速查对照">
+      <section class="sl-card">
+        <div class="sl-card-header">
+          <div class="sl-card-title">可见光 380–780 nm 六色细分波段与激光基准速查</div>
+        </div>
+        <table class="sl-ref-table">
+          <thead>
+            <tr>
+              <th>视觉色彩</th>
+              <th>波长 λ (nm)</th>
+              <th>光子能量 E (eV)</th>
+              <th>绝对波数 ν̃ (cm⁻¹)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><span class="sl-color-swatch" style="background:#8b5cf6;"></span>紫 Violet</td><td class="sl-mono">380 – 450</td><td class="sl-mono">3.26 – 2.76</td><td class="sl-mono">26,316 – 22,222</td></tr>
+            <tr><td><span class="sl-color-swatch" style="background:#3b82f6;"></span>蓝 Blue</td><td class="sl-mono">450 – 495</td><td class="sl-mono">2.76 – 2.50</td><td class="sl-mono">22,222 – 20,202</td></tr>
+            <tr><td><span class="sl-color-swatch" style="background:#22c55e;"></span>绿 Green</td><td class="sl-mono">495 – 570</td><td class="sl-mono">2.50 – 2.18</td><td class="sl-mono">20,202 – 17,544</td></tr>
+            <tr><td><span class="sl-color-swatch" style="background:#eab308;"></span>黄 Yellow</td><td class="sl-mono">570 – 590</td><td class="sl-mono">2.18 – 2.10</td><td class="sl-mono">17,544 – 16,949</td></tr>
+            <tr><td><span class="sl-color-swatch" style="background:#f97316;"></span>橙 Orange</td><td class="sl-mono">590 – 620</td><td class="sl-mono">2.10 – 2.00</td><td class="sl-mono">16,949 – 16,129</td></tr>
+            <tr><td><span class="sl-color-swatch" style="background:#ef4444;"></span>红 Red</td><td class="sl-mono">620 – 780</td><td class="sl-mono">2.00 – 1.59</td><td class="sl-mono">16,129 – 12,821</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="sl-card">
+        <div class="sl-card-header">
+          <div class="sl-card-title">跨谱学红移 / 蓝移速判对照（PL 激子 vs Raman 声子）</div>
+        </div>
+        <table class="sl-ref-table">
+          <thead>
+            <tr>
+              <th>实验表征体系</th>
+              <th>红移 Redshift（能量 ↓）</th>
+              <th>蓝移 Blueshift（能量 ↑）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>PL 激子 / 吸收</td>
+              <td>λ 增大，光子能量 E 降低（如升温、拉伸应变、中性激子→三激子）</td>
+              <td>λ 减小，光子能量 E 升高（如 300 K→1.65 K 降温带隙硬化、压应变）</td>
+            </tr>
+            <tr>
+              <td>Raman 声子频移</td>
+              <td>相对频移 Δν̃ 减小（软化，向 Rayleigh 弹性线靠近，对应声子能量降低）</td>
+              <td>相对频移 Δν̃ 增大（硬化，如 Si 300 K 520.70 → 1.65 K 524.84 cm⁻¹）</td>
+            </tr>
+            <tr>
+              <td>换算核查边界</td>
+              <td colspan="2">绝对波数 ν̃ = 10⁷/λ（eV ∝ ν̃）；切勿把宽度 Δλ 直接代入 1239.84/Δλ 求能量差，应分别计算两端点能量再求差。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="js/manual/reference-page.js"></script>
+  <script src="js/manual/spectralab-kb.js"></script>
+</body>
+</html>

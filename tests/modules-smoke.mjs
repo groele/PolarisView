@@ -65,11 +65,18 @@ function waitLoad(fr, expectedPath) {
   const hwpPolar = d.getElementById('polarCanvas');
   const hwpCanvasOk = Boolean(hwpPolar && hwpPolar.width > 0 && hwpPolar.height > 0);
 
-  // 2. Poincare -> Sync to HWP Sim
+  // 2. Poincare -> Docked controls sync & Sync to HWP Sim
   d.getElementById('btnWorkspacePoincare').click();
   await new Promise(r => setTimeout(r, 150));
   const poincareVisible = getComputedStyle(d.getElementById('poincareStage')).display !== 'none';
   d.getElementById('p-hwp').click();
+  const dockTheta = d.getElementById('poincareDockThetaSlider');
+  let poincareDockSynced = false;
+  if (dockTheta) {
+    dockTheta.value = '45';
+    dockTheta.dispatchEvent(new w.Event('input', { bubbles: true }));
+    poincareDockSynced = Number(d.getElementById('thetaSlider')?.value) === 45;
+  }
   await new Promise(r => setTimeout(r, 100));
   const poincareCanvas = d.getElementById('mainCanvas');
   const poincareCanvasOk = Boolean(poincareCanvas && poincareCanvas.width > 0 && poincareCanvas.height > 0);
@@ -110,8 +117,18 @@ function waitLoad(fr, expectedPath) {
   await new Promise(r => setTimeout(r, 100));
   const ramanVisible = getComputedStyle(d.getElementById('ramanMainStage')).display !== 'none';
 
-  // 5. Cancel and then apply a real transfer, preserving direction and offset.
+  // 5. Test 3-curve baseline comparison overlay, then cancel & apply real transfer with full provenance.
   d.getElementById('ramanBtnLoadDemo').click();
+  const baseSel = d.getElementById('ramanSelectBaseline');
+  let ramanBaselineCompareOk = false;
+  if (baseSel) {
+    baseSel.value = 'poly2_iter';
+    baseSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 80));
+    ramanBaselineCompareOk = (w.ramanStudio.spectrumChart?.getOption?.()?.series?.length || 0) === 3;
+    baseSel.value = 'none';
+    baseSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
   for (const [id, value] of [['ramanSelectRotationDir', '-1'], ['ramanInputAngleOffset', '12']]) {
     const field = d.getElementById(id);
     field.value = value;
@@ -129,7 +146,24 @@ function waitLoad(fr, expectedPath) {
   const src = w.app.parsedState.provenance.source;
   const ramanSentToOverlay = w.workspaceRouter.mode === 'single' && w.app.activeView === 'overlay' &&
     w.app.currentRawPoints.every((p, i) => p.angle === sample.result.rawSeries[i].opticalAngle && p.y === sample.result.rawSeries[i].y) &&
-    src.origin === 'raman' && src.dataKind === 'simulation' && src.upstream.angle.rotationDir === -1;
+    src.origin === 'raman' && src.dataKind === 'simulation' && src.upstream.angle.rotationDir === -1 &&
+    Boolean(src.upstream.matrixBaseline);
+
+  // Verify calibrated CSV header & dual thetaMax ref note in Single Channel
+  w.app.setSingleAngleOffset(15);
+  let capturedCsvText = '';
+  const OrigBlob = w.Blob;
+  w.Blob = function(parts, opts) {
+    if (opts?.type?.includes('text/csv')) capturedCsvText = String(parts[0] || '');
+    return new OrigBlob(parts, opts);
+  };
+  w.app.exportCsv();
+  w.Blob = OrigBlob;
+  const singleCalibratedCsvOk = capturedCsvText.includes('Calibrated_Angle(deg)') &&
+    capturedCsvText.includes('【已校对】') &&
+    capturedCsvText.includes('离散实测峰值角 θmax_ref') &&
+    (d.getElementById('fitThetaMeasuredRef')?.textContent?.includes('实测极值参考') || false);
+  w.app.setSingleAngleOffset(0);
 
   // 6. Embedded knowledge and tools retain the current analysis.
   const transferred = w.app.currentRawPoints;
@@ -137,7 +171,7 @@ function waitLoad(fr, expectedPath) {
   const kb = d.querySelector('#knowledgeStage iframe');
   await waitLoad(kb, '/manual.html');
   const linkedKnowledge = w.workspaceRouter.mode === 'knowledge' &&
-    kb.contentDocument.querySelectorAll('.manual-section').length === 34 &&
+    kb.contentDocument.querySelectorAll('.manual-section').length === 35 &&
     kb.contentWindow.location.hash === '#linear_pol' &&
     kb.contentDocument.documentElement.dataset.theme === 'dark';
   kb.contentDocument.querySelector('.nav-item[data-workspace-link]').click();
@@ -147,6 +181,48 @@ function waitLoad(fr, expectedPath) {
     toolsFrame.contentDocument.querySelectorAll('.tool-panel').length === 7 &&
     !toolsFrame.contentDocument.getElementById('searchBox') &&
     !kb.contentDocument.querySelector('.tool-panel');
+  const td = toolsFrame.contentDocument;
+  td.getElementById('tab-convert')?.click();
+  const siChip = td.querySelector('[data-si-shift="524.84"]');
+  if (td.getElementById('scatterWl')) td.getElementById('scatterWl').value = '';
+  siChip?.click();
+  const toolsSiQuickOk = (td.getElementById('convertOut')?.textContent?.includes('Stokes') &&
+    td.getElementById('convertOut')?.textContent?.includes('Anti-Stokes') &&
+    td.getElementById('convertOut')?.textContent?.includes('547.')) || false;
+
+  // 6.5 Dedicated top-level SpectraLab 4-Axis Spectral Ruler & Redshift/Blueshift Workbench (after Knowledge Base)
+  const navManualBtn = d.getElementById('btnWorkspaceManual');
+  const navSpectralBtn = d.getElementById('btnWorkspaceSpectralab');
+  const spectralNavAfterKnowledge = navManualBtn?.nextElementSibling?.id === 'btnWorkspaceSpectralab' &&
+    navSpectralBtn?.textContent?.trim() === '光谱标尺';
+  navSpectralBtn.click();
+  const slFrame = d.querySelector('#spectralabStage iframe');
+  await waitLoad(slFrame, '/spectralab.html');
+  const sld = slFrame.contentDocument;
+  const spectraLabExists = w.workspaceRouter.mode === 'spectralab' &&
+    Boolean(spectralNavAfterKnowledge) &&
+    sld.documentElement.dataset.theme === 'dark' &&
+    Boolean(sld.getElementById('spectraLabApp'));
+  const spectraLabSvgOk = sld.querySelectorAll('#sl_trackWlAxis line').length > 0 &&
+    sld.querySelectorAll('#sl_prismBandG rect').length > 0;
+  const slNm = sld.getElementById('sl_inp_nm');
+  if (slNm) {
+    slNm.value = '652';
+    slNm.dispatchEvent(new slFrame.contentWindow.Event('input', { bubbles: true }));
+  }
+  const slEvVal = parseFloat(sld.getElementById('sl_inp_ev')?.value || '0');
+  const slRamanVal = parseFloat(sld.getElementById('sl_inp_raman')?.value || '0');
+  const spectraLabCalcOk = Math.abs(slEvVal - 1.9016) < 0.005 && Math.abs(slRamanVal - 3459.57) < 0.5;
+  const slShiftA = sld.getElementById('sl_inpShiftA');
+  const slShiftB = sld.getElementById('sl_inpShiftB');
+  if (slShiftA && slShiftB) {
+    slShiftA.value = '652';
+    slShiftA.dispatchEvent(new slFrame.contentWindow.Event('input', { bubbles: true }));
+    slShiftB.value = '620';
+    slShiftB.dispatchEvent(new slFrame.contentWindow.Event('input', { bubbles: true }));
+  }
+  const spectraLabShiftBlue = sld.getElementById('sl_verdictBox')?.classList.contains('blue') || false;
+
   d.getElementById('btnWorkspaceSingle').click();
   const analysisRetained = w.app.currentRawPoints === transferred && w.app.activeView === 'overlay';
 
@@ -171,6 +247,7 @@ function waitLoad(fr, expectedPath) {
   const themeBefore = md.documentElement.getAttribute('data-theme');
   themeBtn?.click();
   const themeAfter = md.documentElement.getAttribute('data-theme');
+  const manualSpectralLinkOk = Boolean(md.querySelector('#spectral_coords a[data-workspace-link][href*="mode=spectralab"]'));
 
   // 6. Deep-link ?mode=opticslab initialized immediately
   const deepOpticsVisible = getComputedStyle(dd.getElementById('opticsLabStage')).display !== 'none';
@@ -183,6 +260,7 @@ function waitLoad(fr, expectedPath) {
     hwpCanvasOk,
     poincareVisible,
     poincareCanvasOk,
+    poincareDockSynced,
     syncedBackToHwp,
     hwpTransferOffered,
     hwpTransferNotice,
@@ -193,16 +271,24 @@ function waitLoad(fr, expectedPath) {
     darkThemeApplied,
     singleSidebarVisible,
     ramanVisible,
+    ramanBaselineCompareOk,
     confirmationOffered,
     cancelledWithoutReplacement,
     ramanSentToOverlay,
+    singleCalibratedCsvOk,
     linkedKnowledge,
     linkedTools,
+    toolsSiQuickOk,
     analysisRetained,
     manualNavLinks,
     manualSectionToggled,
     manualSearchOk,
     manualThemeToggled: themeBefore !== themeAfter,
+    manualSpectralLinkOk,
+    spectraLabExists,
+    spectraLabSvgOk,
+    spectraLabCalcOk,
+    spectraLabShiftBlue,
     deepOpticsVisible,
     deepOpticsCanvasOk
   });
@@ -264,6 +350,7 @@ assert.equal(res.sidebarHiddenInHwp, true);
 assert.equal(res.hwpCanvasOk, true);
 assert.equal(res.poincareVisible, true);
 assert.equal(res.poincareCanvasOk, true);
+assert.equal(res.poincareDockSynced, true);
 assert.equal(res.syncedBackToHwp, true, JSON.stringify(res));
 assert.equal(res.hwpSentToSingle, true);
 assert.equal(res.opticsVisible, true);
@@ -271,17 +358,25 @@ assert.equal(res.opticsCanvasOk, true);
 assert.equal(res.darkThemeApplied, true);
 assert.equal(res.singleSidebarVisible, true);
 assert.equal(res.ramanVisible, true);
+assert.equal(res.ramanBaselineCompareOk, true);
 assert.equal(res.confirmationOffered, true);
 assert.equal(res.cancelledWithoutReplacement, true);
 assert.equal(res.ramanSentToOverlay, true);
+assert.equal(res.singleCalibratedCsvOk, true);
 assert.equal(res.linkedKnowledge, true, JSON.stringify(res));
 assert.equal(res.linkedTools, true);
+assert.equal(res.toolsSiQuickOk, true);
 assert.equal(res.analysisRetained, true);
-assert.equal(res.manualNavLinks, 5);
+assert.equal(res.manualNavLinks, 6);
 assert.equal(res.manualSectionToggled, true);
 assert.equal(res.manualSearchOk, true);
 assert.equal(res.manualThemeToggled, true, `Theme did not toggle: ${JSON.stringify(res)}`);
+assert.equal(res.manualSpectralLinkOk, true);
+assert.equal(res.spectraLabExists, true);
+assert.equal(res.spectraLabSvgOk, true);
+assert.equal(res.spectraLabCalcOk, true, `SpectraLab calc mismatch: ${JSON.stringify(res)}`);
+assert.equal(res.spectraLabShiftBlue, true);
 assert.equal(res.deepOpticsVisible, true);
 assert.equal(res.deepOpticsCanvasOk, true);
 
-console.log(`PASS modules-smoke: 7 workspaces, cross-module transfers, overlay, knowledge links, theme and preserved analysis`);
+console.log(`PASS modules-smoke: 8 workspaces, SpectraLab 4-axis workbench, baseline comparison, docked controls, calibrated exports & preserved analysis`);

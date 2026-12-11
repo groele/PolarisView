@@ -19,6 +19,7 @@
       <a data-workspace-link href="index.html?mode=single">单通道偏振</a>
       <a data-workspace-link href="index.html?mode=raman">Raman / PL</a>
       <a data-workspace-link href="index.html?mode=knowledge">知识库</a>
+      <a data-workspace-link href="index.html?mode=spectralab" title="四轴光谱标尺与红蓝移计算台">光谱标尺</a>
     </nav>
     <button class="reference-theme" id="themeBtn" type="button" data-manual-onclick="toggleTheme()">暗色模式</button>
   </header>
@@ -107,7 +108,7 @@
 </div>
 </div></div>
 <div class="tool-panel" id="panel-convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
-<div class="tool-panel-heading"><h2>光谱换算</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=knowledge#pl">PL 测试与分析 →</a></div></div><div class="tool-split">
+<div class="tool-panel-heading"><h2>光谱换算</h2><div class="tool-references"><a data-workspace-link href="index.html?mode=spectralab">光谱标尺 →</a> <a data-workspace-link href="index.html?mode=knowledge#spectral_coords">光谱坐标系与红蓝移体系 →</a> <a data-workspace-link href="index.html?mode=knowledge#pl">PL 测试与分析 →</a></div></div><div class="tool-split">
 <section class="tool-controls" id="controls-convert" aria-labelledby="tab-convert" hidden>
 <div class="tool-card spectral-unit-card"><h3>能量、波长与波数互转</h3><p>直接修改任意一项，其余两项会立即同步；高亮行表示当前换算源。</p>
 <div class="spectral-sync-list">
@@ -117,10 +118,16 @@
 </div>
 <div class="spectral-sync-status" id="specSyncStatus" aria-live="polite"></div>
 </div>
-<div class="tool-card raman-convert-card"><h3>Raman 位移换算</h3><p>由激光与散射波长计算 Raman 位移，或由激光波长和位移反算 Stokes 波长。</p><div class="field-grid">
-<label>激光波长 λL (nm)<input id="laserWl" step="0.01" type="number" value="532"/></label><label>散射光波长 λS (nm)<input id="scatterWl" step="0.01" type="number" value="545"/></label>
-<label>Raman 位移 (cm⁻¹)<input id="ramanShift" step="0.01" type="number" value="448"/></label>
-</div><button class="primary-btn" data-manual-onclick="convertSpectra()">执行 Raman 换算</button></div>
+<div class="tool-card raman-convert-card"><h3>Raman 位移换算</h3><p>输入激光波长 λL，再输入散射波长 λS 或 Raman 位移中的任意一项（无需同时填写），即可双向推算 Stokes / Anti-Stokes 波长与光子能量。</p><div class="field-grid">
+<label>激光波长 λL (nm)<input id="laserWl" step="0.01" type="number" value="532"/></label><label>散射光波长 λS (nm)<input id="scatterWl" placeholder="可选，如 547.29" step="0.0001" type="number"/></label>
+<label>Raman 位移 (cm⁻¹)<input id="ramanShift" step="0.01" type="number" value="524.84"/></label>
+</div>
+<div class="filename-quick-chips" style="margin:0.45rem 0 0.65rem;" aria-label="不同温度硅基准波数快填">
+  <button type="button" class="filename-chip" data-si-shift="524.84">Si 1.65K (524.84 cm⁻¹)</button>
+  <button type="button" class="filename-chip" data-si-shift="523.86">Si 77K (523.86 cm⁻¹)</button>
+  <button type="button" class="filename-chip" data-si-shift="520.70">Si 300K (520.70 cm⁻¹)</button>
+</div>
+<button class="primary-btn" data-manual-onclick="convertSpectra()">执行 Raman 换算</button></div>
 </section>
 <div class="tool-results">
 <section class="tool-card">

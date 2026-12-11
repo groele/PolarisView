@@ -241,6 +241,10 @@ class RamanIoController {
             analysisMode: s.spectralMode,
             offset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0
           },
+          stokesOnly: s.getAxisSpec().kind === 'raman' && Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
+          matrixBaseline: s.lastBaselineInfo ? { ...s.lastBaselineInfo } : { method: 'none', applied: false },
+          siCalibration: s.calibration?.getSiCalibSummary?.() || s.lastSiCalibInfo || null,
+          cropRange: s.currentZoomBounds?.isCropped ? { start: s.currentZoomBounds.start, end: s.currentZoomBounds.end, unit } : null,
           despike: {
             enabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
             rayleighExclusion: s.getRayleighConfig(),

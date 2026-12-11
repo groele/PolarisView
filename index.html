@@ -84,6 +84,7 @@
         <button id="btnWorkspaceSingle" class="workspace-link active" data-workspace="single" data-guide="linear_pol" type="button" aria-pressed="true">单通道偏振</button>
         <button id="btnWorkspaceRaman" class="workspace-link" data-workspace="raman" data-guide="raman" type="button" aria-pressed="false">Raman / PL</button>
         <button id="btnWorkspaceManual" class="workspace-link" data-workspace="knowledge" type="button" aria-pressed="false">知识库</button>
+        <button id="btnWorkspaceSpectralab" class="workspace-link" data-workspace="spectralab" data-guide="spectral_coords" title="四轴光谱标尺与红蓝移计算台" type="button" aria-pressed="false">光谱标尺</button>
       </div>
       <div id="opticsSubviewNav" class="segmented-control optics-subview-nav" role="group" aria-label="偏振光学视图" hidden>
         <button id="btnWorkspaceHwpSim" class="segmented-btn" data-optics-view="hwpsim" data-guide="optical_path" aria-controls="hwpSimStage" type="button" aria-pressed="false">采集推演</button>
@@ -707,8 +708,9 @@
                   <div id="statModulation" class="stat-value">-</div>
                 </div>
                 <div class="stat-card">
-                  <div class="stat-label">快轴初始偏角 θ₀</div>
+                  <div class="stat-label">拟合峰值角 θmax / 快轴 θ₀</div>
                   <div id="fitTheta0" class="stat-value" style="color:#059669;">-</div>
+                  <div id="fitThetaMeasuredRef" class="stat-subnote" style="font-size:0.68rem;color:var(--text-muted);margin-top:2px;">实测极值参考: —</div>
                 </div>
                 <div class="stat-card">
                   <div class="stat-label">拟合优度 R²</div>
@@ -1341,6 +1343,10 @@
                 </span>
               </div>
               <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:0.25rem;font-size:0.72rem;cursor:pointer;" title="开启光谱矩阵扣背底后，同屏叠绘扣背底前原始谱、扣除背底曲线与扣背底净光谱">
+                  <input type="checkbox" id="ramanChkBaselineCompare" checked>
+                  <span>显示背底对比</span>
+                </label>
                 <label style="display:flex;align-items:center;gap:0.25rem;font-size:0.72rem;cursor:pointer;" title="点击光谱附近时自动吸附到局部最高峰顶">
                   <input type="checkbox" id="ramanChkSnapPeak" checked>
                   <span>自动吸附峰顶</span>
@@ -2417,6 +2423,33 @@
       </div>
     </section>
 
+    <section class="panel poincare-stage-dock" aria-label="波片快轴与动画快捷调节台">
+      <div class="poincare-dock-head">
+        <div class="poincare-dock-title-wrap">
+          <span class="poincare-dock-badge">交互调节台</span>
+          <strong>波片快轴实时拖动与快捷定位</strong>
+        </div>
+        <div class="poincare-dock-anim">
+          <button class="btn btn-sm play" id="poincareDockPlayBtn" type="button"><span class="dot"></span><span id="poincareDockPlayLabel">暂停</span></button>
+          <label class="poincare-dock-speed" for="poincareDockSpeedSlider">转速 <span class="val" id="poincareDockSpeedVal">45°/s</span></label>
+          <input type="range" id="poincareDockSpeedSlider" min="5" max="240" step="1" value="45" aria-label="主视图旋转动画速度">
+        </div>
+      </div>
+      <div class="poincare-dock-slider-row">
+        <label class="poincare-dock-slider-label" for="poincareDockThetaSlider">快轴方位角 θ</label>
+        <input type="range" id="poincareDockThetaSlider" min="0" max="360" step="0.5" value="0" aria-label="快速调节波片快轴角度">
+        <span class="val poincare-dock-theta-val" id="poincareDockThetaVal">0.0°</span>
+      </div>
+      <div class="chips poincare-dock-chips" role="group" aria-label="常用波片快轴特征角度">
+        <button class="chip" type="button" data-poincare-quick-theta="0">0° (快轴水平)</button>
+        <button class="chip" type="button" data-poincare-quick-theta="22.5">22.5° (HWP→45°)</button>
+        <button class="chip" type="button" data-poincare-quick-theta="45">45° (QWP→圆偏振)</button>
+        <button class="chip" type="button" data-poincare-quick-theta="90">90° (快慢轴互换)</button>
+        <button class="chip" type="button" data-poincare-quick-theta="135">135° (旋向反转)</button>
+        <button class="chip" type="button" data-poincare-quick-theta="180">180° (周期复原)</button>
+      </div>
+    </section>
+
     <section class="panel readout">
       <div class="panel-head">
         <h2>实时状态</h2>
@@ -2652,6 +2685,9 @@
         <div id="experimentToolsStage" class="workspace-document" data-workspace-panel="tools" data-display="flex" style="display:none">
           <iframe data-src="experiment-tools.html?embedded=1" title="交互式实验设计与快速分析工具"></iframe>
         </div>
+        <div id="spectralabStage" class="workspace-document" data-workspace-panel="spectralab" data-display="flex" style="display:none">
+          <iframe data-src="spectralab.html?embedded=1" title="四轴光谱标尺与红蓝移计算台"></iframe>
+        </div>
         <div id="knowledgeStage" class="workspace-document" data-workspace-panel="knowledge" data-display="flex" style="display:none">
           <iframe data-src="manual.html?embedded=1" title="低温量子光学知识库"></iframe>
         </div>
@@ -2707,6 +2743,8 @@
   <script src="js/ui/overlay-manager.js"></script>
   <script src="js/ui/report-engine.js"></script>
   <script src="js/ui/single-calibration.js"></script>
+  <script src="js/ui/single-overlay-controller.js"></script>
+  <script src="js/ui/single-export.js"></script>
   <script src="js/extension/extension-bridge.js"></script>
   <script src="js/raman/xlsx-reader.js"></script>
   <script src="js/raman/raman-engine.js"></script>

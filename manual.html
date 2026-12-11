@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="css/design-tokens.css">
   <link rel="stylesheet" href="css/manual.css">
   <link rel="stylesheet" href="css/reference-workspace.css">
+  <link rel="stylesheet" href="css/spectralab-kb.css">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 </head>
 <body id="top" class="pv-knowledge">
@@ -20,6 +21,7 @@
       <a data-workspace-link href="index.html?mode=single">单通道偏振</a>
       <a data-workspace-link href="index.html?mode=raman">Raman / PL</a>
       <a data-workspace-link href="index.html?mode=knowledge" class="active" aria-current="page">知识库</a>
+      <a data-workspace-link href="index.html?mode=spectralab" title="四轴光谱标尺与红蓝移计算台">光谱标尺</a>
     </nav>
     <button class="reference-theme" id="themeBtnTop" type="button" data-manual-onclick="toggleTheme()">暗色模式</button>
   </header>
@@ -33,7 +35,9 @@
 <div class="nav-group"><div class="nav-group-title">快速入口</div>
 <a class="nav-item" data-search="全流程工作流" href="#workflow">全流程工作流</a>
 <a class="nav-item" data-search="测试数据内容参考 测量矩阵" href="#measurement-reference">测试数据内容参考</a>
+<a class="nav-item" data-search="光谱物理坐标系 波长 能量 波数 换算 红移 蓝移 可见光 SpectraLab" href="#spectral_coords">光谱坐标系与红蓝移标尺</a>
 <a class="nav-item" data-search="实验设计 快速分析 计算工具" data-workspace-link href="index.html?mode=tools">打开实验工具</a>
+<a class="nav-item" data-search="四轴光谱标尺 红蓝移计算台 光谱标尺" data-workspace-link href="index.html?mode=spectralab">打开光谱标尺</a>
 </div>
 <div class="nav-group"><div class="nav-group-title">1–5 总览与实验准备</div>
 <a class="nav-item" data-search="1. 系统总体概览" href="#overview">1. 系统总体概览</a>
@@ -42,7 +46,8 @@
 <a class="nav-item" data-search="4. 标准快速使用流程" href="#quickstart">4. 标准快速流程</a>
 <a class="nav-item" data-search="5. 样品准确命名与测试标签" href="#sample_labels">5. 样品命名与标签</a>
 </div>
-<div class="nav-group"><div class="nav-group-title">6–14 光谱测试模块</div>
+<div class="nav-group"><div class="nav-group-title">光谱基础与 6–14 测试模块</div>
+<a class="nav-item" data-search="光谱基础 物理坐标系 波长 能量 波数 频率 红移 蓝移 可见光波段 拉曼频移" href="#spectral_coords">光谱基础 · 换算与红蓝移</a>
 <a class="nav-item" data-search="6. PL 测试与分析" href="#pl">6. PL 测试与分析</a>
 <a class="nav-item" data-search="7. Raman 测试与分析" href="#raman">7. Raman 测试与分析</a>
 <a class="nav-item" data-search="8. 反射/反射差分光谱测试模块" href="#reflectance">8. 反射/反射差分</a>
@@ -670,6 +675,235 @@
 <a class="back-top" href="#top">返回顶部 ↑</a>
 </div>
 </section>
+<section class="manual-section" data-title="光谱基础：波长、能量、波数换算与红蓝移体系" id="spectral_coords">
+<header class="section-header">
+<div><div class="section-kicker">SPECTRAL FUNDAMENTALS</div><h1>光谱物理坐标系：波长、能量、波数换算与红蓝移体系</h1></div>
+<div class="section-tools"><a class="reference-action" data-workspace-link href="index.html?mode=tools#panel-convert">打开快算换算台 →</a>
+<button data-manual-onclick="copySectionLink('spectral_coords')" type="button">复制链接</button>
+<button data-manual-onclick="toggleSection(this)" type="button">折叠</button>
+</div>
+</header>
+<div class="section-body">
+<nav aria-label="本章目录" class="subtoc">
+  <span>本章导航</span>
+  <a href="#spectral-1-coords">1. 四重坐标系与换算公式</a>
+  <a href="#spectral-2-bands">2. 紫外/可见七色/近红外波段速查</a>
+  <a href="#spectral-3-shifts">3. 红移与蓝移跨谱学判据</a>
+  <a href="#spectral-4-workbench">4. 交互式四轴光谱标尺与联算台</a>
+  <a href="#spectral-5-pitfalls">5. 常见换算误区与作图规范</a>
+</nav>
+
+<div class="method-brief">
+<p>在偏振 PL、偏振 Raman 与显微反射光谱研究中，同一物理态在不同论文和仪器软件中常以<strong>真空波长 λ (nm / μm)</strong>、<strong>光子能量 E (eV / meV)</strong>、<strong>绝对波数 ν̃ (cm⁻¹)</strong>、<strong>相对拉曼频移 Δν̃ (cm⁻¹)</strong> 或 <strong>光学频率 f (THz)</strong> 表述。深入理解这几套坐标系的换算关系、可见光七色分布以及“红移 / 蓝移”在 PL 与 Raman 中的不同物理指代，是准确读取峰位、定量提取塞曼劈裂和判定晶格应力/升温效应的前提。</p>
+<div class="method-brief-grid">
+<div><strong>核心规律</strong>能量 <i>E</i>、绝对波数 ν̃、频率 <i>f</i> 彼此成正比，且均与波长 λ 成严格反比（<i>E</i> ∝ ν̃ ∝ <i>f</i> ∝ 1/λ）。</div>
+<div><strong>概念边界</strong>绝对光学波数 ν̃ = 10⁷/λ 描述光子绝对能量；Raman 频移 Δν̃ = 10⁷(1/λ<sub>L</sub> − 1/λ<sub>S</sub>) 描述相对于激发光的能量差，两者不可混用。</div>
+<div><strong>软件默认约定</strong>本插件分析 PL 矩阵时默认以光子能量 <strong>eV</strong> 显示与拟合（保留 nm 一键切换），分析 Raman 矩阵时使用 <strong>cm⁻¹</strong> 并内置 1.65 K–300 K 硅峰标定。</div>
+</div>
+</div>
+
+<h2 class="anchored-heading" id="spectral-1-coords">1. 光谱四重坐标系与精确换算公式（CODATA 2022）<a aria-label="复制本节链接" class="heading-anchor" href="#spectral-1-coords">§</a></h2>
+<p>采用 CODATA 2022 真空标准常数（光速 <i>c</i> = 299,792,458 m/s，普朗克常数 <i>h</i> = 4.135667696 × 10⁻¹⁵ eV·s），四大光学物理量在真空中满足以下严格换算关系：</p>
+
+<div class="equation equation-text" data-tex="E(\mathrm{eV})=\frac{hc}{\lambda}=\frac{1239.841984}{\lambda(\mathrm{nm})},\qquad \tilde{\nu}(\mathrm{cm}^{-1})=\frac{10^7}{\lambda(\mathrm{nm})},\qquad f(\mathrm{THz})=\frac{299792.458}{\lambda(\mathrm{nm})}">
+  <div class="equation-content">
+    <div class="formula-line">
+      <span><i>E</i>(eV) =</span>
+      <span class="frac"><span>1239.841984</span><span class="bar"></span><span>λ(nm)</span></span>
+      <span>，</span>
+      <span>ν̃(cm⁻¹) =</span>
+      <span class="frac"><span>10⁷</span><span class="bar"></span><span>λ(nm)</span></span>
+      <span>，</span>
+      <span><i>f</i>(THz) =</span>
+      <span class="frac"><span>299792.458</span><span class="bar"></span><span>λ(nm)</span></span>
+    </div>
+    <span class="formula-note">实用能量换算因子：1 eV = 8065.5439 cm⁻¹ = 241.7989 THz = 96.4853 kJ/mol；1 meV = 8.06554 cm⁻¹ = 0.24180 THz。</span>
+  </div>
+  <button aria-label="复制 LaTeX" class="equation-copy" data-manual-onclick="copyEquation(this)" type="button">复制公式</button>
+</div>
+
+<ul>
+  <li><strong>绝对光学波数 ν̃ vs 相对拉曼频移 Δν̃</strong>：532 nm 绿色激发光子的绝对光学波数为 ν̃<sub>L</sub> = 10⁷ / 532 = <strong>18,796.99 cm⁻¹</strong>（能量 2.3305 eV）。在 1.65 K 低温单晶硅 Stokes 散射（声子模 524.84 cm⁻¹）后，散射光绝对波数降至 18,796.99 − 524.84 = <strong>18,272.15 cm⁻¹</strong>，对应绝对波长 <strong>547.29 nm</strong>（2.2655 eV）；而在 Raman 图谱中横轴通常只标出相对差值 Δν̃ = +524.84 cm⁻¹。</li>
+  <li><strong>非线性色散与光谱雅可比变换</strong>：因为 E = hc/λ，等波长间隔 dλ 并不对应等能量间隔 dE，微扰微分关系为 |ΔE(eV)| ≈ (1239.84 / λ²) · |Δλ|。在可见光红光区（652 nm，单层 MoS₂），1 meV 劈裂对应约 0.343 nm；在 532 nm 绿光区，1 meV 仅对应约 0.228 nm。若将 PL 光谱横轴从波长转换为能量进行高精度线形面积拟合，严谨的信号强度分布需遵循雅可比变换 <i>I</i>(<i>E</i>) = <i>I</i>(λ) · (λ² / <i>hc</i>)。</li>
+</ul>
+
+<h2 class="anchored-heading" id="spectral-2-bands">2. 紫外、可见光七色细分波段与近红外特征谱线速查表<a aria-label="复制本节链接" class="heading-anchor" href="#spectral-2-bands">§</a></h2>
+<p>人眼可见光波段约为 <strong>380 – 780 nm</strong>（对应光子能量 3.26 – 1.59 eV）。在二维半导体与微区拉曼实验中，激发光源大多位于 UVA 至近红外区间，而多数单层过渡金属硫族化合物（MoS₂、WS₂、MoSe₂、WSe₂）激子发光处于红光至近红外边界。</p>
+
+<div style="overflow-x:auto;margin:12px 0;">
+<table class="excel-table">
+  <thead>
+    <tr>
+      <th>波段与视觉色彩</th>
+      <th>波长范围 λ (nm)</th>
+      <th>光子能量 E (eV)</th>
+      <th>绝对波数 ν̃ (cm⁻¹)</th>
+      <th>频率 f (THz)</th>
+      <th>常见激光器与二维量子光学特征峰参考</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#9333ea;"></span>深/中紫外 UVC–UVB</td>
+      <td>200 – 315</td>
+      <td>6.20 – 3.94</td>
+      <td>50,000 – 31,746</td>
+      <td>1,499 – 952</td>
+      <td>深紫外拉曼（266 nm 四倍频）、hBN 声子与宽禁带激子</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#a855f7;"></span>近紫外 UVA</td>
+      <td>315 – 380</td>
+      <td>3.94 – 3.26</td>
+      <td>31,746 – 26,316</td>
+      <td>952 – 789</td>
+      <td>325 nm He-Cd、355 nm 三倍频 Nd:YAG、GaN 近带边发光</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#7c3aed;"></span>可见光 · 紫 (Violet)</td>
+      <td>380 – 430</td>
+      <td>3.26 – 2.88</td>
+      <td>26,316 – 23,256</td>
+      <td>789 – 697</td>
+      <td>405 nm GaN 半导体激光、紫外–蓝紫光钙钛矿 PL</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#2563eb;"></span>可见光 · 蓝 (Blue)</td>
+      <td>430 – 470</td>
+      <td>2.88 – 2.64</td>
+      <td>23,256 – 21,277</td>
+      <td>697 – 638</td>
+      <td>457 nm、473 nm 固体激光器、SHG 倍频蓝色信号光</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#06b6d4;"></span>可见光 · 青 (Cyan)</td>
+      <td>470 – 500</td>
+      <td>2.64 – 2.48</td>
+      <td>21,277 – 20,000</td>
+      <td>638 – 600</td>
+      <td>488 nm Ar⁺ 激光（常用于 MoS₂ C 激子近共振激发）</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#10b981;"></span>可见光 · 绿 (Green)</td>
+      <td>500 – 560</td>
+      <td>2.48 – 2.21</td>
+      <td>20,000 – 17,857</td>
+      <td>600 – 535</td>
+      <td><strong>532 nm Nd:YAG 主力激发源</strong>；547.3 nm (Si@1.65 K Stokes 校准线)</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#eab308;"></span>可见光 · 黄 (Yellow)</td>
+      <td>560 – 590</td>
+      <td>2.21 – 2.10</td>
+      <td>17,857 – 16,949</td>
+      <td>535 – 508</td>
+      <td>589.3 nm 钠双线 D₁/D₂；561 nm 黄色激光</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#f97316;"></span>可见光 · 橙 (Orange)</td>
+      <td>590 – 620</td>
+      <td>2.10 – 2.00</td>
+      <td>16,949 – 16,129</td>
+      <td>508 – 484</td>
+      <td>1L-WS₂ 低温 A 激子 (~608–620 nm, 2.00–2.04 eV)、594 nm</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#ef4444;"></span>可见光 · 红 (Red)</td>
+      <td>620 – 780</td>
+      <td>2.00 – 1.59</td>
+      <td>16,129 – 12,821</td>
+      <td>484 – 384</td>
+      <td>632.8 nm He-Ne；1L-MoS₂ A 激子 (~652 nm)；1L-WSe₂/MoSe₂ (~740–760 nm)</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#991b1b;"></span>近红外 NIR</td>
+      <td>780 – 1400</td>
+      <td>1.59 – 0.89</td>
+      <td>12,821 – 7,143</td>
+      <td>384 – 214</td>
+      <td>785 nm / 1064 nm 激光、TMD 异质结层间激子 IX (1.1–1.4 eV)、黑磷</td>
+    </tr>
+    <tr>
+      <td><span class="sl-color-swatch" style="background:#7f1d1d;"></span>短波红外 SWIR</td>
+      <td>1400 – 3000</td>
+      <td>0.89 – 0.41</td>
+      <td>7,143 – 3,333</td>
+      <td>214 – 100</td>
+      <td>1550 nm 光通信波段、窄带隙二维材料（如 Te、PtSe₂ 多层）</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h2 class="anchored-heading" id="spectral-3-shifts">3. 红移 (Redshift) 与蓝移 (Blueshift) 的跨谱学判据与物理图像<a aria-label="复制本节链接" class="heading-anchor" href="#spectral-3-shifts">§</a></h2>
+<p>光谱学中的“红移”和“蓝移”本质上都定义为<strong>被测跃迁或元激发量子能量的降低（红移）与升高（蓝移）</strong>。但在不同横轴表示法下，数值增减方向正好相反，撰写论文与对比数据时必须严格区分：</p>
+
+<div style="overflow-x:auto;margin:12px 0;">
+<table class="excel-table">
+  <thead>
+    <tr>
+      <th>光谱类型</th>
+      <th>横轴物理量</th>
+      <th>红移 (Redshift) 表现与物理意义</th>
+      <th>蓝移 (Blueshift) 表现与物理意义</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>PL / 吸收 / 反射（波长轴）</strong></td>
+      <td>λ (nm)</td>
+      <td><strong>λ 数值增大</strong>（向长波红端移动，光子能量降低）</td>
+      <td><strong>λ 数值减小</strong>（向短波蓝端移动，光子能量升高）</td>
+    </tr>
+    <tr>
+      <td><strong>PL / 吸收 / 反射（能量轴）</strong></td>
+      <td>E (eV / meV)</td>
+      <td><strong>E 数值减小</strong>（例如 X⁰ 1.902 eV → X⁻ 1.872 eV，红移 30 meV）</td>
+      <td><strong>E 数值增大</strong>（例如降温时带隙展宽，Varshni 模型）</td>
+    </tr>
+    <tr>
+      <td><strong>Raman 光谱（拉曼位移轴）</strong></td>
+      <td>Δν̃ (cm⁻¹)</td>
+      <td><strong>Δν̃ 数值减小（声子软化 Softening）</strong>：晶格拉伸、局域激光升温或高 n 型掺杂（如 MoS₂ A₁g 软化）</td>
+      <td><strong>Δν̃ 数值增大（声子硬化 Hardening）</strong>：晶格压缩应变或低温冷却（如 Si 从 300 K 的 520.70 cm⁻¹ 冷却至 1.65 K 蓝移硬化到 524.84 cm⁻¹）</td>
+    </tr>
+    <tr>
+      <td><strong>Raman 绝对散射（相对激发光）</strong></td>
+      <td>Stokes / Anti-Stokes</td>
+      <td><strong>Stokes 散射</strong>（产生声子，散射光能量 h(ν<sub>L</sub>−ν<sub>p</sub>) 低于入射光，绝对波长比激光更长）</td>
+      <td><strong>Anti-Stokes 散射</strong>（湮灭热声子，散射光能量 h(ν<sub>L</sub>+ν<sub>p</sub>) 高于入射光，绝对波长比激光更短）</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<p>当在低温实验中发现峰位移动时，应联动检查线宽、Raman 声子位与功率依赖（详见 <a href="#pl-6-6-pl-红移蓝移诊断矩阵">第 6.6 节</a> 与 <a href="#raman-7-3-变化与物理机制">第 7.3 节</a>）：拉伸应变和激光局部升温通常导致 PL 与 Raman <strong>同步红移</strong>；若仅仅是电子掺杂引起中性激子向三激子转化，PL 出现约 20–35 meV 红移（结合能差），而 Si 基底与面内声子模 E₂g 基本不变，仅电子敏感的 A₁g 模发生软化。</p>
+
+<h2 class="anchored-heading" id="spectral-4-workbench">4. 四轴光谱标尺与红蓝移计算台<a aria-label="复制本节链接" class="heading-anchor" href="#spectral-4-workbench">§</a></h2>
+<p><strong>SpectraLab 光谱坐标工作台</strong> 已升级为 PolarisView 顶部独立一级工作区「光谱标尺」（严格采用 CODATA 2022 常数）。可在独立全屏视图中点击激光/二维材料特征峰快速聚焦，在光谱色带上拖动探针准星实时读取四重坐标与激发光对应的 Raman 频移，并定量计算任意两态之间的红蓝移差值。</p>
+
+<div class="sl-launch-callout">
+  <div>
+    <strong>光谱标尺与红蓝移计算台</strong>
+    <div style="font-size:0.86rem;color:var(--muted);margin-top:3px;">能量 eV · 绝对波数 cm⁻¹ · 频率 THz · 波长 nm 四轴标尺、双向联动矩阵与红蓝移向量分析</div>
+  </div>
+  <a class="reference-action" data-workspace-link href="index.html?mode=spectralab">进入光谱标尺 →</a>
+</div>
+
+<h2 class="anchored-heading" id="spectral-5-pitfalls">5. 常见换算误区与论文作图核查要点<a aria-label="复制本节链接" class="heading-anchor" href="#spectral-5-pitfalls">§</a></h2>
+<ul>
+  <li><strong>切勿把波长差 Δλ 直接代入 1239.84 / Δλ 求能量差！</strong> 例如峰位半高宽 Δλ = 10 nm 不等于 123.98 eV；应先分别求两端点能量 E₁ = 1239.84/λ₁ 与 E₂ = 1239.84/λ₂，再取差值 |E₁ − E₂|。</li>
+  <li><strong>真空波长与空气波长差异</strong>：可见光区标准大气（n<sub>air</sub> ≈ 1.000277）与真空波长相差约 0.15 nm（相当于约 5 cm⁻¹）。高分辨 1800 g/mm 光栅实验在核对硅基底校准峰时，建议直接采用本工作台的 1.65 K / 300 K 硅峰标定或统一的 CODATA 2022 真空常数基准。</li>
+  <li><strong>PL 拟合优先采用能量轴 (eV)</strong>：Lorentzian/Voigt 线形物理上对称于能量/频率而非波长；因此本扩展导入 PL 矩阵后默认转换为 eV 显示拟合，既可直接读取激子—三激子劈裂能（meV），也便于在磁场下直接拟合塞曼劈裂 ΔE = g·μ<sub>B</sub>·B。</li>
+</ul>
+
+<details class="chapter-notes">
+<summary>本章实验笔记（仅保存在当前浏览器）</summary>
+<textarea data-note-key="note-spectral_coords" placeholder="记录常用激光器校准基准、空气/真空修正或特定样品激发波段选择心得……"></textarea>
+</details>
+<a class="back-top" href="#top">返回顶部 ↑</a>
+</div>
+</section>
 <section class="manual-section" data-title="6. PL 测试与分析" id="pl">
 <header class="section-header">
 <div><div class="section-kicker">MANUAL SECTION</div><h1>6. PL 测试与分析</h1></div>
@@ -933,7 +1167,7 @@ I_{\mathrm{PL}}(E)"><div class="equation-content"><mjx-container class="MathJax"
 <p>峰归属不能仅凭能量位置，应结合栅压、功率、温度、偏振、寿命和文献对照。</p>
 <h2 class="anchored-heading" id="pl-6-6-pl-红移蓝移诊断矩阵">6.6 PL 红移/蓝移诊断矩阵<a aria-label="复制本节链接" class="heading-anchor" href="#pl-6-6-pl-红移蓝移诊断矩阵">§</a></h2>
 <p>PL 峰位移动首先是一个观测事实，不应直接等同于单一机制。必须同时检查峰位、线宽、面积、功率依赖、温度依赖、Raman 位移、漏电和空间位置。</p>
-<p>在 PL 中，红移指发射峰向<strong>长波长、低光子能量</strong>方向移动；蓝移指发射峰向<strong>短波长、高光子能量</strong>方向移动。若图中横轴使用 eV，红移表现为峰位数值降低；若横轴使用 nm，红移表现为峰位数值增大。</p>
+<p>在 PL 中，红移指发射峰向<strong>长波长、低光子能量</strong>方向移动；蓝移指发射峰向<strong>短波长、高光子能量</strong>方向移动。若图中横轴使用 eV，红移表现为峰位数值降低；若横轴使用 nm，红移表现为峰位数值增大（四轴精确换算与直观标尺见 <a href="#spectral_coords">光谱基础 · 光谱物理坐标系与红蓝移标尺</a>）。</p>
 <table class="excel-table">
 <thead>
 <tr>
@@ -1150,7 +1384,7 @@ I_{\mathrm{PL}}(E)"><div class="equation-content"><mjx-container class="MathJax"
 <li>电压、温度、磁场和功率依赖。</li>
 </ul>
 <h2 class="anchored-heading" id="raman-7-3-变化与物理机制">7.3 变化与物理机制<a aria-label="复制本节链接" class="heading-anchor" href="#raman-7-3-变化与物理机制">§</a></h2>
-<p>Raman 图的横轴通常是 Raman shift，单位为 cm<sup>−1</sup>，表示散射光相对激发光的能量差，也可理解为对应声子模的能量。Raman 红移指峰位向<strong>低波数、低 Raman shift</strong>方向移动；Raman 蓝移指峰位向<strong>高波数、高 Raman shift</strong>方向移动。不要把 Raman 的红移直接等同于 PL 的长波长/低光子能量表述。</p>
+<p>Raman 图的横轴通常是 Raman shift，单位为 cm<sup>−1</sup>，表示散射光相对激发光的能量差，也可理解为对应声子模的能量。Raman 红移指峰位向<strong>低波数、低 Raman shift</strong>方向移动；Raman 蓝移指峰位向<strong>高波数、高 Raman shift</strong>方向移动。不要把 Raman 的红移直接等同于 PL 的长波长/低光子能量表述（完整对比与绝对/相对波数换算见 <a href="#spectral_coords">光谱物理坐标系与红蓝移体系</a>）。</p>
 <table>
 <thead>
 <tr>
@@ -2613,7 +2847,7 @@ B_{\alpha\beta}(E)+\sum_j P_{\alpha\beta,j}(E)"><div class="equation-content"><m
 </div>
 
 <h2 class="anchored-heading" id="params-17-3-units">17.3 二维光学物理量与常数换算 <a class="heading-anchor" href="#params-17-3-units" aria-label="Anchor">#</a></h2>
-<p>在光谱分析及论文撰写中，常用到能量、波长、波数之间的相互换算：</p>
+<p>在光谱分析及论文撰写中，常用到能量、波长、波数之间的相互换算（可使用 <a href="#spectral-4-workbench">交互式四轴对齐光谱标尺与联算台</a> 或打开 <a data-workspace-link href="index.html?mode=tools#panel-convert">光谱换算工具</a> 实时互算）：</p>
 <ul>
   <li><strong>波长转能量 (Wavelength to Energy)</strong>：
     <div class="equation equation-text" data-tex="E(\mathrm{eV})=\frac{1239.84}{\lambda(\mathrm{nm})}">

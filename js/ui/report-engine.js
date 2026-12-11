@@ -375,6 +375,33 @@ class ReportEngine {
     const metric = (value, suffix = '') => reportable && value !== undefined && value !== null && value !== '' ? `${value}${suffix}` : '不可报告';
     const esc = value => this.escapeHtml(String(value ?? ''));
     const dateStr = new Date().toLocaleString();
+    const angleOffsetDeg = Number.isFinite(Number(provenance?.angleOffsetDeg)) ? Number(provenance.angleOffsetDeg) : 0;
+    const isCalibrated = Math.abs(angleOffsetDeg) > 1e-6;
+    const dataLabel = provenance?.source?.fileName || provenance?.source?.label || provenance?.source?.sourceType || '单通道偏振数据';
+    let measuredThetaMax = summary?.maxAngle ?? '-';
+    if (Array.isArray(stepStats) && stepStats.length > 0) {
+      let best = stepStats[0];
+      for (let i = 1; i < stepStats.length; i++) {
+        if (Number(stepStats[i].mean) > Number(best.mean)) best = stepStats[i];
+      }
+      if (Number.isFinite(best?.relAngle)) measuredThetaMax = Number(best.relAngle.toFixed(1));
+    }
+    const opSteps = [
+      `1. 数据导入 (${dataLabel})`,
+      `2. 角度换算 (倍率 ×${provenance?.angleMultiplier ?? 1}) + 零位角矫正 (Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg}°)`,
+      `3. 基线扣除 (${provenance?.baseline?.algorithm || 'none'}, 负值截断=${provenance?.baseline?.clampZero ? '开启' : '关闭'})`,
+      `4. 周期分组 (${provenance?.analysisMode || 'independent_cycles'}, 相位对齐=${provenance?.phaseAlignment || '关闭'})`,
+      `5. 谐波最小二乘拟合与质量门控 (${qualityAudit?.claimLevel || 'unknown'})`
+    ];
+    if (provenance?.source?.upstream) {
+      const up = provenance.source.upstream;
+      const upParts = [];
+      if (up.peak?.name) upParts.push(`峰窗口=${up.peak.name} (${up.peak.xLow}~${up.peak.xHigh} ${up.peak.unit || ''})`);
+      if (up.matrixBaseline?.applied) upParts.push(`矩阵扣背底=${up.matrixBaseline.method}(均值 ${up.matrixBaseline.meanSubtracted})`);
+      if (up.siCalibration?.offset !== undefined) upParts.push(`Si校准 Δω=${up.siCalibration.offset} cm⁻¹`);
+      if (up.cropRange) upParts.push(`裁剪区间=${up.cropRange.start}~${up.cropRange.end} ${up.cropRange.unit || ''}`);
+      if (upParts.length) opSteps.unshift(`0. 上游光谱处理 (${upParts.join(' · ')})`);
+    }
 
     const [polarImgUrl, cartesianImgUrl] = await Promise.all([
       this.generateHighResPolarImage(appState),
@@ -520,6 +547,7 @@ class ReportEngine {
     .btn-export-html:hover { background: #eff6ff; border-color: #2563eb; }
     .btn-print:disabled { opacity: 0.72; cursor: wait; }
     .blocked-banner { margin: 0 0 20px; padding: 12px 16px; border: 2px solid #dc2626; color: #991b1b; background: #fef2f2; font-weight: 800; text-align: center; }
+    .calib-banner { margin: 0 0 18px; padding: 12px 16px; border: 2px solid #d97706; border-radius: 6px; color: #78350f; background: #fffbeb; font-weight: 700; font-size: 13.5px; line-height: 1.6; }
     @media print {
       .btn-print, .btn-export-html { display: none; }
       body { padding: 0; max-width: 100%; }
@@ -533,6 +561,7 @@ class ReportEngine {
   <button id="btnExportHtml" class="btn-export-html" type="button">导出 HTML</button>
 
   ${reportable ? '' : '<div class="blocked-banner">质量门已阻止科研结论：下列统计仅供诊断，不得作为可报告物理结果。</div>'}
+  ${isCalibrated ? `<div class="calib-banner">【重要提示 · 数据已校对】数据 ${esc(dataLabel)} 经过偏振零位角校对（Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg}°）。本报告中极坐标图、角度展开图、统计表与主轴偏角均为校对后光学角；原始未校对参数与完整处理操作链已在第 6 节归档。</div>` : ''}
 
   <div class="report-header">
     <h1 class="report-title">1/2波片旋转测量偏振特性学术分析报告</h1>
@@ -564,8 +593,8 @@ class ReportEngine {
   <div class="section-title">2. 经验谐波拟合与稳定性诊断</div>
   <table class="metrics-table">
     <tr>
-      <th>快轴初始偏角 θ₀ / 峰值偏角 θmax</th>
-      <td><b style="color:#059669;font-size:15px;">${metric(p.theta0, '°')}</b>${reportable && p.thetaMax !== undefined ? ` / <b>${p.thetaMax}°</b>` : ''}</td>
+      <th>快轴偏角 θ₀ / 拟合峰值角 θmax</th>
+      <td><b style="color:#059669;font-size:15px;">${metric(p.theta0, '°')}</b>${reportable && p.thetaMax !== undefined ? ` / <b style="color:#1d4ed8;font-size:15px;">${p.thetaMax}° (拟合主值)</b><div style="font-size:12px;color:#64748b;margin-top:2px;">离散实测极值：${measuredThetaMax}°（仅供参考）</div>` : ''}</td>
       <th>拟合优度 (R²)</th>
       <td><b style="color:#2563eb;font-size:15px;">${metric(p.rSquaredPercent, '%')}</b></td>
     </tr>
@@ -627,6 +656,8 @@ class ReportEngine {
   <div class="section-title">6. 数据质量、处理可追溯性与结论边界</div>
   <p style="font-size:13px;line-height:1.75;color:#334155;background:#f8fafc;padding:14px;border-radius:6px;border:1px solid #e2e8f0;">
     <b>结论状态：</b>${esc(qualityAudit?.claimLevel || 'unknown')}。${esc(DataQuality.format(qualityAudit))}<br>
+    <b>校对状态：</b>${isCalibrated ? `<span style="color:#b45309;font-weight:700;">【已校对】偏振零位角矫正 Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg}°</span>` : '未施加偏振零位角矫正（Δθ = 0°）'}；角度倍率=×${esc(provenance?.angleMultiplier ?? 1)}。<br>
+    <b>完整处理操作链：</b>${esc(opSteps.join(' → '))}。<br>
     <b>处理记录：</b>${esc(provenance?.processedAt || '-')}；基线=${esc(provenance?.baseline?.algorithm || '-')}；参数=${esc(JSON.stringify(provenance?.baseline?.options || {}))}；负值截断=${provenance?.baseline?.clampZero ? '开启' : '关闭'}；相位对齐=${esc(provenance?.phaseAlignment || '关闭')}。<br>
     <b>复现标识：</b>${esc(provenance?.analysisId || '-')}；源文件=${esc(provenance?.source?.label || provenance?.source?.fileName || provenance?.source?.sourceType || '-')}；SHA-256=${esc(provenance?.source?.sha256 || '-')}；解析接受/拒绝=${provenance?.parserDiagnostics?.acceptedLines || 0}/${provenance?.parserDiagnostics?.rejectedLines || 0}。<br>
     <b>数据类别：</b>${esc(({ simulation: '模拟数据', derived: '光谱峰提取', measured: '实测数据' })[provenance?.source?.dataKind] || provenance?.source?.sourceType || '-')}。<br>

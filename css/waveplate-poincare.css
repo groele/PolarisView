@@ -203,3 +203,83 @@
     color: var(--text-main) !important;
     border-color: var(--border-strong) !important;
   }
+
+  .poincare-root .poincare-stage-dock {
+    padding: .85rem 1.05rem;
+    display: grid;
+    gap: .65rem;
+  }
+  .poincare-root .poincare-dock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .6rem;
+    padding-bottom: .55rem;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .poincare-root .poincare-dock-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-size: .84rem;
+    color: var(--ink);
+  }
+  .poincare-root .poincare-dock-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: .12rem .48rem;
+    border-radius: 999px;
+    background: rgba(37, 99, 235, 0.12);
+    color: var(--primary-600, #2563eb);
+    font-size: .68rem;
+    font-weight: 700;
+  }
+  [data-theme="dark"] .poincare-root .poincare-dock-badge {
+    background: rgba(96, 165, 250, 0.16);
+    color: #93c5fd;
+  }
+  .poincare-root .poincare-dock-anim {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .55rem;
+  }
+  .poincare-root .poincare-dock-speed {
+    font-size: .74rem;
+    color: var(--ink-dim);
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+  }
+  .poincare-root .poincare-dock-anim input[type="range"] {
+    width: 110px;
+  }
+  .poincare-root .poincare-dock-slider-row {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    flex-wrap: wrap;
+  }
+  .poincare-root .poincare-dock-slider-label {
+    font-size: .78rem;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .poincare-root .poincare-dock-slider-row input[type="range"] {
+    flex: 1;
+    min-width: 180px;
+  }
+  .poincare-root .poincare-dock-theta-val {
+    min-width: 56px;
+    text-align: right;
+    font-family: var(--mono);
+    font-weight: 700;
+    color: var(--primary-600, #2563eb);
+  }
+  .poincare-root .poincare-dock-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+  }

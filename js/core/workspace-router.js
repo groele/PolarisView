@@ -41,7 +41,7 @@ class WorkspaceRouter {
     document.getElementById('workspaceGuide').addEventListener('click', () => {
       this.setMode('knowledge', { hash: this.activeNavLink()?.dataset.guide || '' });
     });
-    for (const mode of ['tools', 'knowledge']) this.registerDocument(mode);
+    for (const mode of ['tools', 'spectralab', 'knowledge']) this.registerDocument(mode);
     const exportsMenu = document.getElementById('workspaceExports');
     exportsMenu.addEventListener('click', event => {
       if (event.target.closest('button')) exportsMenu.open = false;
@@ -82,7 +82,7 @@ class WorkspaceRouter {
       hash = '#fit';
     }
     if (mode === 'optics') mode = this.isOpticsView(optics) ? optics : this.opticsMode;
-    if (!['tools', 'knowledge', 'opticslab', 'single'].includes(mode)) hash = '';
+    if (!['tools', 'spectralab', 'knowledge', 'opticslab', 'single'].includes(mode)) hash = '';
     if (mode === 'single' && hash !== '#fit') hash = '';
     const opticsView = this.isOpticsView(mode);
     if (opticsView) {
@@ -150,7 +150,7 @@ class WorkspaceRouter {
     guide.hidden = !this.activeNavLink()?.dataset.guide;
     const labels = this.mode === 'raman'
       ? ['调制度 DoLP', '消光比 (ER)', '极大值角 θmax', '拟合优度 R²', '当前选中峰位', '极小值角 θmin', '周期一致性 r']
-      : ['调制度代理', '消光比 (ER)', '快轴偏角 θ₀', '拟合优度 R²', '底噪 I_bg (占比)', '调制度 Depth', '均方根 RMSE'];
+      : ['调制度代理', '消光比 (ER)', '峰值角 θmax', '拟合优度 R²', '底噪 I_bg (占比)', '调制度 Depth', '均方根 RMSE'];
     ['Dolp', 'Er', 'Theta', 'R2', 'Bg', 'Mod', 'Rmse'].forEach((key, i) => {
       document.getElementById('kpiLabel' + key).textContent = labels[i];
     });
@@ -245,6 +245,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '5.0.0';
+window.POLARISVIEW_VERSION = '6.0.0';
 window.workspaceRouter = new WorkspaceRouter();
 

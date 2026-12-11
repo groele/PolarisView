@@ -308,14 +308,35 @@ class RamanChartRenderer {
         { xAxis: w.center + w.halfWidth }
       ]));
 
+    const showBaseCmp = Boolean(document.getElementById('ramanChkBaselineCompare')?.checked) &&
+      Boolean(s.lastBaselineInfo?.applied) && Boolean(s.preBaselineMatrix) &&
+      s.preBaselineMatrix.rowCount === spectra[0]?.length;
+
     if (displayMode === 'single') {
       const idx = Math.min(spectra.length - 1, Math.max(0, Number(document.getElementById('ramanRangeSingleSpec').value) || 0));
+      if (showBaseCmp && s.preBaselineMatrix.spectra[idx]) {
+        const preSpec = s.preBaselineMatrix.spectra[idx];
+        series.push({
+          name: `原始单谱 #${idx + 1}`,
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], preSpec[i]]),
+          lineStyle: { width: 1.3, type: 'dashed', color: '#94a3b8' }
+        });
+        series.push({
+          name: `扣除背底 #${idx + 1}`,
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], preSpec[i] - spectra[idx][i]]),
+          lineStyle: { width: 1.6, type: 'dotted', color: '#d97706' }
+        });
+      }
       series.push({
-        name: `光谱 #${idx + 1}`,
+        name: showBaseCmp ? `扣背底净谱 #${idx + 1}` : `光谱 #${idx + 1}`,
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
-        lineStyle: { width: 1.6, color: accent },
+        lineStyle: { width: 1.8, color: accent },
         markArea: { silent: true, data: markAreaData }
       });
     } else if (displayMode === 'modulation') {
@@ -346,8 +367,26 @@ class RamanChartRenderer {
           lineStyle: { width: 1, type: 'dashed', color: '#cbd5e1' }
         });
       }
+      if (showBaseCmp) {
+        const preSummary = RamanEngine.computeSummarySpectra(s.preBaselineMatrix, s.getRayleighConfig());
+        const baseMean = s.matrix.baselineMean;
+        series.push({
+          name: '扣背底前平均谱',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], preSummary.mean[i]]),
+          lineStyle: { width: 1.35, type: 'dashed', color: '#64748b' }
+        });
+        series.push({
+          name: '扣除背底均值',
+          type: 'line',
+          showSymbol: false,
+          data: activeIndices.map(i => [shiftAxis[i], baseMean ? baseMean[i] : (preSummary.mean[i] - mean[i])]),
+          lineStyle: { width: 1.7, type: 'dotted', color: '#d97706' }
+        });
+      }
       series.push({
-        name: '平均光谱',
+        name: showBaseCmp ? '扣背底净平均谱' : '平均光谱',
         type: 'line',
         showSymbol: false,
         data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
@@ -383,7 +422,15 @@ class RamanChartRenderer {
         xAxisIndex: 0,
         brushStyle: { borderWidth: 1, color: 'rgba(37,99,235,0.18)', borderColor: '#2563eb' }
       },
-      grid: { left: 56, right: 22, top: 26, bottom: 74 },
+      legend: {
+        show: series.length > 1,
+        top: 2,
+        right: 14,
+        itemWidth: 16,
+        itemHeight: 8,
+        textStyle: { color: textColor, fontSize: 10.5 }
+      },
+      grid: { left: 56, right: 22, top: series.length > 1 ? 32 : 26, bottom: 74 },
       xAxis: {
         type: 'value',
         name: spec.axisTitle,

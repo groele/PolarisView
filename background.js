@@ -5,27 +5,48 @@
 
 let dashboardTabId = null;
 
-// 1. 监听工具栏图标点击事件 (点击图标全栏直接打开)
-chrome.action.onClicked.addListener(async (currentTab) => {
-  try {
-    const dashboardUrl = chrome.runtime.getURL('index.html');
+async function focusTab(tab) {
+  await chrome.tabs.update(tab.id, { active: true });
+  if (Number.isInteger(tab.windowId)) {
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  dashboardTabId = tab.id;
+  return tab;
+}
 
-    if (Number.isInteger(dashboardTabId)) {
-      try {
-        const targetTab = await chrome.tabs.get(dashboardTabId);
-        await chrome.tabs.update(dashboardTabId, { active: true });
-        if (Number.isInteger(targetTab.windowId)) await chrome.windows.update(targetTab.windowId, { focused: true });
-        return;
-      } catch (_) {
-        dashboardTabId = null;
+async function focusOrCreateDashboardTab() {
+  const dashboardUrl = chrome.runtime.getURL('index.html');
+
+  if (Number.isInteger(dashboardTabId)) {
+    try {
+      const existing = await chrome.tabs.get(dashboardTabId);
+      if (existing && String(existing.url || '').startsWith(dashboardUrl)) {
+        return await focusTab(existing);
       }
+    } catch (_) {
+      dashboardTabId = null;
     }
+  }
 
-    const created = await chrome.tabs.create({ url: dashboardUrl, active: true });
-    dashboardTabId = created.id ?? null;
+  // MV3 Service Worker 休眠唤醒后内存变量重置，按扩展页面 URL 检索已存在的工作台标签页
+  try {
+    const matchingTabs = await chrome.tabs.query({ url: `${dashboardUrl}*` });
+    if (matchingTabs.length > 0) {
+      return await focusTab(matchingTabs[0]);
+    }
+  } catch (_) {}
+
+  const created = await chrome.tabs.create({ url: dashboardUrl, active: true });
+  dashboardTabId = created.id ?? null;
+  return created;
+}
+
+// 1. 监听工具栏图标点击事件 (点击图标全栏直接打开或激活既有标签页)
+chrome.action.onClicked.addListener(async () => {
+  try {
+    await focusOrCreateDashboardTab();
   } catch (err) {
     console.error('打开全栏工作台失败:', err);
-    // 降级保护
     const created = await chrome.tabs.create({ url: chrome.runtime.getURL('index.html') });
     dashboardTabId = created.id ?? null;
   }
@@ -37,7 +58,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 // 2. 插件安装/更新通知
 chrome.runtime.onInstalled.addListener((details) => {
-  console.log(`1/2波片偏振分析工作台插件已就绪 [Reason: ${details.reason}]`);
+  console.log(`PolarisView 光学偏振与量子光谱工作台已就绪 [Reason: ${details.reason}]`);
 });
 
 // 3. 监听插件内部消息通信
@@ -48,9 +69,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
   if (message.action === 'open_full_dashboard') {
-    chrome.tabs.create({ url: chrome.runtime.getURL('index.html') }).then(tab => {
-      dashboardTabId = tab.id ?? null;
+    focusOrCreateDashboardTab().then(() => {
       sendResponse({ status: 'ok' });
+    }).catch(() => {
+      sendResponse({ status: 'error' });
     });
     return true;
   }

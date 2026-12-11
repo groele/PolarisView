@@ -666,9 +666,49 @@
     dirtyWheel = true;
   });
 
-  $('thetaSlider').addEventListener('input', e => {
-    state.thetaDeg = +e.target.value;
-    $('thetaVal').textContent = fmt(state.thetaDeg) + '°';
+  function setTheta(rawDeg, pauseOnManual = false) {
+    const val = ((Number(rawDeg) % 360) + 360) % 360;
+    state.thetaDeg = Number.isFinite(val) ? val : 0;
+    const text = fmt(state.thetaDeg) + '°';
+    const sideSlider = $('thetaSlider');
+    const dockSlider = $('poincareDockThetaSlider');
+    if (sideSlider) sideSlider.value = state.thetaDeg;
+    if (dockSlider) dockSlider.value = state.thetaDeg;
+    if ($('thetaVal')) $('thetaVal').textContent = text;
+    if ($('poincareDockThetaVal')) $('poincareDockThetaVal').textContent = text;
+    if (pauseOnManual && state.playing) setPlaying(false);
+  }
+
+  function setSpeed(rawSpeed) {
+    const val = Math.min(240, Math.max(5, Math.round(Number(rawSpeed) || 45)));
+    state.speed = val;
+    const label = val + '°/s';
+    if ($('speedSlider')) $('speedSlider').value = val;
+    if ($('poincareDockSpeedSlider')) $('poincareDockSpeedSlider').value = val;
+    if ($('speedVal')) $('speedVal').textContent = label;
+    if ($('poincareDockSpeedVal')) $('poincareDockSpeedVal').textContent = label;
+  }
+
+  function setPlaying(nextPlaying) {
+    state.playing = Boolean(nextPlaying);
+    const labelText = state.playing ? '暂停' : '播放';
+    const dotColor = state.playing ? palette.fast : palette.slow;
+    for (const [btnId, lblId] of [['playBtn', 'playLabel'], ['poincareDockPlayBtn', 'poincareDockPlayLabel']]) {
+      const btn = $(btnId);
+      const lbl = $(lblId);
+      if (lbl) lbl.textContent = labelText;
+      if (btn) {
+        btn.classList.toggle('play', state.playing);
+        const dot = btn.querySelector('.dot');
+        if (dot) dot.style.background = dotColor;
+      }
+    }
+  }
+
+  $('thetaSlider').addEventListener('input', e => setTheta(+e.target.value, false));
+  $('poincareDockThetaSlider')?.addEventListener('input', e => setTheta(+e.target.value, true));
+  document.querySelectorAll('[data-poincare-quick-theta]').forEach(btn => {
+    btn.addEventListener('click', () => setTheta(parseFloat(btn.dataset.poincareQuickTheta), true));
   });
 
   $('nInput').addEventListener('input', e => syncFromPoints(e.target.value));
@@ -681,17 +721,11 @@
     if (chip) syncFromStep(parseFloat(chip.dataset.step));
   });
 
-  $('speedSlider').addEventListener('input', e => {
-    state.speed = +e.target.value;
-    $('speedVal').textContent = state.speed + '°/s';
-  });
+  $('speedSlider').addEventListener('input', e => setSpeed(e.target.value));
+  $('poincareDockSpeedSlider')?.addEventListener('input', e => setSpeed(e.target.value));
 
-  $('playBtn').addEventListener('click', () => {
-    state.playing = !state.playing;
-    $('playLabel').textContent = state.playing ? '暂停' : '播放';
-    $('playBtn').classList.toggle('play', state.playing);
-    $('playBtn').querySelector('.dot').style.background = state.playing ? palette.fast : palette.slow;
-  });
+  $('playBtn').addEventListener('click', () => setPlaying(!state.playing));
+  $('poincareDockPlayBtn')?.addEventListener('click', () => setPlaying(!state.playing));
 
   // 庞加莱球拖动
   poinc.c.addEventListener('pointerdown', e => {
@@ -731,9 +765,7 @@
     lastT = now;
 
     if (state.playing) {
-      state.thetaDeg = (state.thetaDeg + state.speed * dt) % 360;
-      $("thetaSlider").value = state.thetaDeg;
-      $("thetaVal").textContent = fmt(state.thetaDeg) + "°";
+      setTheta((state.thetaDeg + state.speed * dt) % 360, false);
     }
 
     const marker = Math.round(state.thetaDeg / state.stepDeg) % (state.nPoints - 1);
@@ -770,7 +802,9 @@
 
   refreshSamplingUI();
   $("alphaVal").textContent = state.alphaDeg + "°";
-  $("thetaVal").textContent = fmt(state.thetaDeg) + "°";
+  setTheta(state.thetaDeg, false);
+  setSpeed(state.speed);
+  setPlaying(state.playing);
 
   const btnSyncHwp = document.getElementById('btnPoincareSyncHwp');
   if (btnSyncHwp) {

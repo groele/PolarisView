@@ -100,6 +100,24 @@ class RamanStudioApp {
         const el = document.getElementById('ramanChkDespike');
         if (el) el.checked = Boolean(saved.despike);
       }
+      if (saved.baselineMethod) {
+        const el = document.getElementById('ramanSelectBaseline');
+        if (el) el.value = String(saved.baselineMethod);
+        const customRow = document.getElementById('ramanCustomBaselineRow');
+        if (customRow) customRow.style.display = saved.baselineMethod === 'custom_const' ? 'flex' : 'none';
+      }
+      if (saved.baselineCustom !== undefined) {
+        const el = document.getElementById('ramanInputBaselineCustom');
+        if (el) el.value = String(saved.baselineCustom);
+      }
+      if (saved.baselineClamp !== undefined) {
+        const el = document.getElementById('ramanChkBaselineClamp');
+        if (el) el.checked = Boolean(saved.baselineClamp);
+      }
+      if (saved.showBaselineCompare !== undefined) {
+        const el = document.getElementById('ramanChkBaselineCompare');
+        if (el) el.checked = Boolean(saved.showBaselineCompare);
+      }
       this.syncPillStates();
       this.syncScanPresetSelection();
       this.updateParamSummaryBadge();
@@ -120,8 +138,12 @@ class RamanStudioApp {
         angleOffset: polarCfg.angleOffset,
         shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
         siTempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
-        siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.85,
-        despike: Boolean(document.getElementById('ramanChkDespike')?.checked)
+        siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84,
+        despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
+        baselineMethod: document.getElementById('ramanSelectBaseline')?.value || 'none',
+        baselineCustom: Number(document.getElementById('ramanInputBaselineCustom')?.value) || 0,
+        baselineClamp: Boolean(document.getElementById('ramanChkBaselineClamp')?.checked),
+        showBaselineCompare: Boolean(document.getElementById('ramanChkBaselineCompare')?.checked)
       });
     } catch (_) {}
   }
@@ -649,7 +671,7 @@ class RamanStudioApp {
     const reRenderIds = [
       'ramanChkStokesOnly', 'ramanChkRayleigh', 'ramanInputRayleighMin', 'ramanInputRayleighMax',
       'ramanChkDespike', 'ramanInputShiftOffset',
-      'ramanSelectBaseline', 'ramanInputBaselineCustom', 'ramanChkBaselineClamp',
+      'ramanSelectBaseline', 'ramanInputBaselineCustom', 'ramanChkBaselineClamp', 'ramanChkBaselineCompare',
       'ramanSelectOpticalFactor', 'ramanSelectPolarConfig', 'ramanSelectRotationDir',
       'ramanInputStartAngle', 'ramanInputStepAngle', 'ramanInputAngleOffset',
       'ramanSelectSpectrumDisplay', 'ramanSelectGroup', 'ramanSelectCycleMode',
@@ -879,6 +901,7 @@ class RamanStudioApp {
     const customRow = document.getElementById('ramanCustomBaselineRow');
     if (customRow) customRow.style.display = baseMethod === 'custom_const' ? 'flex' : 'none';
     const customVal = Number(document.getElementById('ramanInputBaselineCustom')?.value);
+    if (updateBadge) this.preBaselineMatrix = baseMethod !== 'none' ? working : null;
     if (baseMethod !== 'none') {
       const rayCfg = this.getRayleighConfig();
       const bRes = RamanEngine.subtractMatrixBaseline(working, baseMethod, {

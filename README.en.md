@@ -6,7 +6,7 @@ PolarisView is a Chrome extension for previewing, transparently preprocessing, a
 
 ## Workspaces
 
-All seven workspaces pair a sidebar with a main area for figures, results, or reading. Experiment Tools contains eight design and calculation tools. The Knowledge Base contains the 34 reference chapters, measurement reference, search, and local notes. HWP, waveplate state, optics simulations, single-channel analysis, and Raman/PL remain accessible from the same navigation.
+All top-level workspaces pair streamlined controls with an interactive scientific canvas or reference workbench: Experiment Tools (eight calculators, including bidirectional Stokes/Anti-Stokes Raman shift with 1.65 K / 77 K / 300 K Si chips), Polarization Optics (HWP Simulation, Waveplate State with a docked stage slider bar, and Optics Lab), Single-Channel Polarization, Raman / PL Matrix Studio, the 35-chapter Knowledge Base, and the dedicated Spectral Ruler & Redshift/Blueshift Workbench (`spectralab.html`, labeled **光谱标尺** right after Knowledge Base).
 
 Send ideal HWP sampling settings from Waveplate State to HWP Simulation. Send HWP intensity series or a Raman/PL peak window to Single Channel, with a direct micrograph-overlay action available for Raman/PL. Existing target data requires confirmation. Series arrive at 1× in optical degrees. Transferred simulation and spectral extraction sources retain their provenance in the analysis and export.
 
@@ -40,6 +40,13 @@ The safe default is raw pass-through with no inferred baseline and no negative c
 3. Unclamped net intensity (`Unclamped_Subtracted_Y`)
 4. Displayed and analysed net intensity (`Displayed_Subtracted_Y`)
 
+### Calibration provenance, matrix baselines, and dual θmax
+
+- **Temperature-aware Silicon wavenumber calibration**: Built-in sub-pixel parabolic Si targets for `1.65 K / 4.2 K` (`524.84 cm⁻¹`), `77 K` (`523.86 cm⁻¹`), `300 K` (`520.70 cm⁻¹`), and custom shift offsets with FWHM and SNR checks. Prominent calibration banners and full operation logs appear in Excel (`Acquisition_Metadata` / `Processing_Notes` as the first worksheet), Single-Channel CSV exports, and HTML/PDF reports.
+- **Zero-angle calibration and dual θmax**: Interactive `Δθ` (`-180° ~ +180°`) and 1-click major-axis zeroing across Single Channel and Raman/PL; UI cards, exports, and academic reports highlight the harmonic-fit `θmax` as the primary result alongside the discrete measured extremum for reference.
+- **Matrix baseline 3-curve comparison overlay**: Supports five non-destructive matrix baseline modes (`custom_const`, `min_const`, `percentile_const`, `linear_ends`, `poly2_iter`); when enabled in Raman/PL, Spectrum Overview overlays the pre-baseline spectrum, subtracted baseline mean, and net spectrum simultaneously.
+- **Crop-range sync and OriginPro heatmap sheets**: Linked min/max crop bounds export either the full or cropped spectral matrix to Excel/CSV with pure-numeric `0°–360°` `Angle_deg` column labels and `Group_1..3` / `Groups_Mean_Matrix` sheets.
+
 ### Polar plots, fitting, and statistics
 
 - Produces polar, Cartesian, baseline, residual, and combined views.
@@ -54,9 +61,8 @@ The safe default is raw pass-through with no inferred baseline and no negative c
 |---|---|
 | PNG / SVG | Publication-ready image of the current view |
 | CSV | Raw, baseline, unclamped/displayed net values, and statistics |
-| Excel (`.xlsx`) | `OriginPro_Data`, `Raw_Preprocessing`, `Processing_Notes`, and `Analysis_Recipe` worksheets, with no embedded charts |
-| HTML | A self-contained offline report with embedded images, tables, and processing records |
-| PDF | Print the report page and select “Save as PDF” in the system dialog |
+| Excel (`.xlsx`) | Single Channel: `Processing_Notes` (first sheet, with calibration banner), `OriginPro_Data`, `Raw_Preprocessing`, `Analysis_Recipe`; Raman/PL matrix: `Acquisition_Metadata` (first sheet), `Processed_Spectrum_Matrix`, `Group_1..3`, `Groups_Mean_Matrix`, `Mean_Spectrum` (numeric `Angle_deg` row, no embedded charts) |
+| HTML / PDF | Self-contained academic report with 300 DPI plots, zero-angle calibration banner, dual θmax metrics, and Section 6 full processing provenance |
 
 In `OriginPro_Data`, column A is angle, B–D are up to three independent-cycle slots, and E–I are mean, uncertainty, and sample-count fields. Exports record the Analysis ID, app version, source SHA-256, parser diagnostics, experimental metadata, processing recipe, group participation, and quality state.
 
@@ -80,18 +86,22 @@ This tool provides transparent processing and model-consistency evidence; it doe
 ## Project layout
 
 ```text
-index.html                     Main workspace UI
-js/app.js                      Processing-pipeline coordinator
-js/core/parser.js              Parsing, slicing, and statistics
-js/core/data-quality.js        Quality checks and claim boundaries
-js/algorithms/                 Baseline, filter, and fitting engines
-js/ui/chart-manager.js         Interactive visualizations
-js/ui/overlay-manager.js       Micro-area polar plot & optical micrograph overlay engine
-js/ui/report-engine.js         PDF/HTML report generation
-js/core/xlsx-exporter.js       OriginPro-friendly Excel export
-Pol.txt                        Optional measured example
+index.html                              Main multi-workspace UI
+spectralab.html                         Dedicated 4-axis spectral ruler & redshift/blueshift workbench
+manual.html                             35-chapter offline quantum optics Knowledge Base
+experiment-tools.html                   Experiment designer & bidirectional Raman/Si calculators
+background.js                           MV3 service worker with wake-safe dashboard tab reuse
+js/app.js                               Single-channel orchestrator
+js/ui/single-calibration.js             Single-channel polarization zero-angle calibration controller
+js/ui/single-overlay-controller.js      Micrograph overlay, HUD, rotation & shortcut controller
+js/ui/single-export.js                  Single-channel CSV/Excel/recipe/report exporter
+js/ui/report-engine.js                  HTML/PDF report & calibration declaration engine
+js/raman/                               Raman/PL engine, Si calibration, IO, peak windows & 3-curve baseline charts
+js/manual/spectralab-kb.js              SpectraLab CODATA 2022 4-axis ruler & redshift/blueshift engine
+js/core/                                Parser, quality gate, polarization physics, Excel writer & router
+Pol.txt                                 Optional measured example
 ```
 
 ## Version
 
-Current extension version: **v4.0.0** (unified polarized Raman `cm⁻¹` and PL `nm`/`eV` spectral matrix studio with auto-detection, lossless `nm ↔ eV` conversion, WITec multi-file merge, cross-angle cosmic ray removal, dual-config `||`/`⊥` overlay, and rig profiles; a failed import keeps the previous dataset).
+Current extension version: **v6.0.0** (dedicated top-level SpectraLab 4-axis ruler workspace after Knowledge Base plus foundational spectral coordinate chapter; full-channel calibration banners, dual `θmax`, and cross-module provenance across HTML/PDF reports, CSV, and Excel; Raman/PL 3-curve matrix baseline comparison overlay; modular single-channel overlay/export controllers; Waveplate State docked stage controls and bidirectional Experiment Tools Raman/Si converter; MV3 wake-safe tab reuse and full CI coverage).

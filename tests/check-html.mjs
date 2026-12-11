@@ -45,6 +45,7 @@ async function checkHtmlPage(file) {
 
 const results = [
   await checkHtmlPage('index.html'),
+  await checkHtmlPage('spectralab.html'),
   await checkHtmlPage('manual.html'),
   await checkHtmlPage('experiment-tools.html')
 ];

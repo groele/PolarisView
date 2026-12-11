@@ -300,30 +300,67 @@ function syncPhotonUnits(source){
   outputs[2].textContent = fmt(wavenumber, 6) + ' cm⁻¹';
 }
 
-function convertSpectra(){
-  const rawL=String($('#laserWl').value).trim();
-  const rawS=String($('#scatterWl').value).trim();
-  const rawShift=String($('#ramanShift').value).trim();
-  const L=Number(rawL),S=Number(rawS),shift=Number(rawShift);
-  const out=$('#convertOut');
-  if([rawL,rawS,rawShift].some(x=>x==='') || ![L,S,shift].every(Number.isFinite) || L<=0 || S<=0 || shift<=0){
-    out.textContent='请输入有限的正波长与正 Raman 位移。';
+let ramanCalcSource = 'shift';
+
+function convertSpectra(preferredSource = ramanCalcSource) {
+  const HC_EV_NM = 1239.841984;
+  const rawL = String($('#laserWl').value).trim();
+  const rawS = String($('#scatterWl').value).trim();
+  const rawShift = String($('#ramanShift').value).trim();
+  const L = Number(rawL), S = Number(rawS), shift = Number(rawShift);
+  const out = $('#convertOut');
+  if (rawL === '' || !Number.isFinite(L) || L <= 0) {
+    out.textContent = '请输入有限的正激光波长 λL (nm)。';
     return;
   }
-  const rs=1e7*(1/L-1/S);
-  const denominator=1/L-shift/1e7;
-  if(denominator<=0){
-    out.textContent='该激光波长与 Raman 位移组合不具物理意义：反算波长的分母必须大于 0。';
+  const hasShift = rawShift !== '' && Number.isFinite(shift) && shift >= 0;
+  const hasScatter = rawS !== '' && Number.isFinite(S) && S > 0;
+  if (!hasShift && !hasScatter) {
+    out.textContent = '请输入散射光波长 λS 或 Raman 位移中的任意一项。';
     return;
   }
-  const sFrom=1/denominator;
-  out.textContent=`由 λL 与 λS 得 Raman 位移：${fmt(rs,3)} cm⁻¹\n由 λL 与 Raman 位移得 Stokes 波长：${fmt(sFrom,4)} nm`;
+
+  const solveFromShift = (preferredSource === 'shift' && hasShift) || (!hasScatter && hasShift);
+  const eL = HC_EV_NM / L;
+
+  if (solveFromShift) {
+    const invS = 1 / L - shift / 1e7;
+    if (invS <= 0) {
+      out.textContent = '该激光波长与 Raman 位移组合不具物理意义：Stokes 分母 (1/λL − Δν̃/10⁷) 必须大于 0。';
+      return;
+    }
+    const wlStokes = 1 / invS;
+    const wlAnti = 1 / (1 / L + shift / 1e7);
+    const eStokes = HC_EV_NM / wlStokes;
+    const eAnti = HC_EV_NM / wlAnti;
+    const phononMev = (shift / 8.0655439);
+    if (document.activeElement !== $('#scatterWl')) $('#scatterWl').value = fmt(wlStokes, 4);
+    out.textContent = [
+      `激发波长 λL = ${fmt(L, 2)} nm (${fmt(eL, 5)} eV)`,
+      `Raman 位移 |Δν̃| = ${fmt(shift, 3)} cm⁻¹ (声子能量 ${fmt(phononMev, 2)} meV)`,
+      `Stokes 散射波长 λS = ${fmt(wlStokes, 4)} nm (${fmt(eStokes, 5)} eV)`,
+      `Anti-Stokes 波长 λAS = ${fmt(wlAnti, 4)} nm (${fmt(eAnti, 5)} eV)`
+    ].join('\n');
+  } else {
+    const signedShift = 1e7 * (1 / L - 1 / S);
+    const absShift = Math.abs(signedShift);
+    const wlStokes = signedShift >= 0 ? S : 1 / Math.max(1e-9, (1 / L - absShift / 1e7));
+    const wlAnti = signedShift < 0 ? S : 1 / (1 / L + absShift / 1e7);
+    const branchLabel = Math.abs(signedShift) < 1e-6 ? 'Rayleigh 弹性散射' : (signedShift > 0 ? 'Stokes (正位移)' : 'Anti-Stokes (负位移)');
+    if (document.activeElement !== $('#ramanShift')) $('#ramanShift').value = fmt(absShift, 3);
+    out.textContent = [
+      `激发波长 λL = ${fmt(L, 2)} nm (${fmt(eL, 5)} eV)`,
+      `由 λS = ${fmt(S, 4)} nm (${fmt(HC_EV_NM / S, 5)} eV) 得：${branchLabel} Δν̃ = ${fmt(signedShift, 3)} cm⁻¹`,
+      `Stokes 对应波长 λS = ${fmt(wlStokes, 4)} nm (${fmt(HC_EV_NM / wlStokes, 5)} eV)`,
+      `Anti-Stokes 对应波长 λAS = ${fmt(wlAnti, 4)} nm (${fmt(HC_EV_NM / wlAnti, 5)} eV)`
+    ].join('\n');
+  }
 }
 
 function estimateTime(){
   const np=+$('#nPoints').value,nc=+$('#nChannels').value,ti=+$('#intTime').value,na=+$('#nAccum').value,o=+$('#overhead').value,s=+$('#settle').value,nr=+$('#nRepeat').value,ref=+$('#nRef').value;
   const spectra=(np*nc+ref)*nr,total=spectra*(ti*na+o)+np*nr*s;
-  $('#timeOut').textContent=`总光谱数：${spectra}\n估计总时间：${fmt(total/60,1)} min（${fmt(total/3600,2)} h）\n\n建议再预留 15–30% 用于重新对焦、异常重测 and 场/温度稳定。`;
+  $('#timeOut').textContent=`总光谱数：${spectra}\n估计总时间：${fmt(total/60,1)} min（${fmt(total/3600,2)} h）\n\n建议再预留 15–30% 用于重新对焦、异常重测及场/温度稳定。`;
 }
 
 
@@ -733,7 +770,17 @@ calcFourAdvanced();
 fitG();
 fitPower();
 syncPhotonUnits('wavelength');
-convertSpectra();
+$('#laserWl')?.addEventListener('input', () => convertSpectra(ramanCalcSource));
+$('#ramanShift')?.addEventListener('input', () => { ramanCalcSource = 'shift'; convertSpectra('shift'); });
+$('#scatterWl')?.addEventListener('input', () => { ramanCalcSource = 'scatter'; convertSpectra('scatter'); });
+for (const chip of $$('[data-si-shift]')) {
+  chip.addEventListener('click', () => {
+    $('#ramanShift').value = chip.dataset.siShift;
+    ramanCalcSource = 'shift';
+    convertSpectra('shift');
+  });
+}
+convertSpectra('shift');
 estimateTime();
 initFilenameGenerator();
 updateFilenameForm();
