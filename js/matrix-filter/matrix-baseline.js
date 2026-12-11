@@ -1,0 +1,289 @@
+(() => {
+  'use strict';
+
+  const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
+
+  function weightedPenalizedSolve(y, w, lambda, diffOrder) {
+    const n = y.length;
+    const d = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
+    const stencils = { 1: [-1, 1], 2: [1, -2, 1], 3: [-1, 3, -3, 1] };
+    const c = stencils[d];
+    const bw = d;
+    const B = Array.from({ length: n }, () => new Float64Array(bw + 1));
+    for (let i = 0; i < n; i++) B[i][0] = w[i];
+    for (let r = 0; r < n - d; r++) {
+      for (let p = 0; p <= d; p++) {
+        for (let q = p; q <= d; q++) B[r + p][q - p] += lambda * c[p] * c[q];
+      }
+    }
+    const U = Array.from({ length: n }, () => new Float64Array(bw + 1));
+    for (let i = 0; i < n; i++) {
+      let sum = B[i][0];
+      for (let k = 1; k <= Math.min(bw, i); k++) sum -= U[i - k][k] * U[i - k][k];
+      const diag = Math.sqrt(Math.max(1e-18, sum));
+      U[i][0] = diag;
+      for (let j = 1; j <= Math.min(bw, n - 1 - i); j++) {
+        let s = B[i][j];
+        for (let k = 1; k <= Math.min(bw - j, i); k++) s -= U[i - k][k] * U[i - k][k + j];
+        U[i][j] = s / diag;
+      }
+    }
+    const t = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = w[i] * y[i];
+      for (let k = 1; k <= Math.min(bw, i); k++) s -= U[i - k][k] * t[i - k];
+      t[i] = s / U[i][0];
+    }
+    const z = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = t[i];
+      for (let j = 1; j <= Math.min(bw, n - 1 - i); j++) s -= U[i][j] * z[i + j];
+      z[i] = s / U[i][0];
+    }
+    return z;
+  }
+
+  function baselineAsLS(y, lambda, p, maxIter) {
+    const n = y.length;
+    const w = new Float64Array(n).fill(1);
+    let z = Float64Array.from(y);
+    for (let it = 0; it < (maxIter || 12); it++) {
+      z = weightedPenalizedSolve(y, w, lambda, 2);
+      let changed = 0;
+      for (let i = 0; i < n; i++) {
+        const nw = y[i] > z[i] ? p : 1 - p;
+        if (nw !== w[i]) changed++;
+        w[i] = nw;
+      }
+      if (!changed) break;
+    }
+    return z;
+  }
+
+  function baselineAirPLS(y, lambda, maxIter) {
+    const n = y.length;
+    const w = new Float64Array(n).fill(1);
+    let absSum = 0;
+    for (let i = 0; i < n; i++) absSum += Math.abs(y[i]);
+    let z = Float64Array.from(y);
+    for (let t = 1; t <= (maxIter || 15); t++) {
+      z = weightedPenalizedSolve(y, w, lambda, 2);
+      let negSum = 0;
+      for (let i = 0; i < n; i++) {
+        const d = y[i] - z[i];
+        if (d < 0) negSum += -d;
+      }
+      if (negSum < 1e-3 * absSum || negSum === 0) break;
+      for (let i = 0; i < n; i++) {
+        const d = y[i] - z[i];
+        w[i] = d >= 0 ? 0 : Math.exp(Math.min(50, (t * -d) / negSum));
+      }
+      w[0] = Math.exp(Math.min(50, (t * Math.abs(y[0] - z[0])) / Math.max(negSum, 1e-12)));
+      w[n - 1] = Math.exp(Math.min(50, (t * Math.abs(y[n - 1] - z[n - 1])) / Math.max(negSum, 1e-12)));
+    }
+    return z;
+  }
+
+  function baselineArPLS(y, lambda, maxIter) {
+    const n = y.length;
+    let w = new Float64Array(n).fill(1);
+    let z = Float64Array.from(y);
+    for (let it = 0; it < (maxIter || 20); it++) {
+      z = weightedPenalizedSolve(y, w, lambda, 2);
+      let s = 0, s2 = 0, cnt = 0;
+      for (let i = 0; i < n; i++) {
+        const d = y[i] - z[i];
+        if (d < 0) { s += d; s2 += d * d; cnt++; }
+      }
+      if (cnt < 2) break;
+      const m = s / cnt;
+      const sd = Math.sqrt(Math.max(1e-24, s2 / cnt - m * m));
+      const nw = new Float64Array(n);
+      let num = 0, den = 0;
+      for (let i = 0; i < n; i++) {
+        const d = y[i] - z[i];
+        nw[i] = 1 / (1 + Math.exp(Math.min(50, (2 * (d - (2 * sd - m))) / sd)));
+        num += (w[i] - nw[i]) ** 2;
+        den += w[i] ** 2;
+      }
+      w = nw;
+      if (Math.sqrt(num / Math.max(den, 1e-24)) < 1e-3) break;
+    }
+    return z;
+  }
+
+  function polyFitEval(x, y, order, weights) {
+    const n = y.length;
+    const x0 = x[0], x1 = x[n - 1];
+    const span = (x1 - x0) || 1;
+    const u = new Float64Array(n);
+    for (let i = 0; i < n; i++) u[i] = (2 * (x[i] - x0)) / span - 1;
+    const p = order + 1;
+    const A = Array.from({ length: p }, () => new Array(p).fill(0));
+    const b = new Array(p).fill(0);
+    const pw = new Float64Array(2 * order + 1);
+    for (let i = 0; i < n; i++) {
+      const wi = weights ? weights[i] : 1;
+      if (!wi) continue;
+      pw[0] = 1;
+      for (let k = 1; k <= 2 * order; k++) pw[k] = pw[k - 1] * u[i];
+      for (let r = 0; r < p; r++) {
+        b[r] += wi * pw[r] * y[i];
+        for (let cc = 0; cc < p; cc++) A[r][cc] += wi * pw[r + cc];
+      }
+    }
+    const coef = MF.math.solveLinearSystem(A, b) || new Array(p).fill(0);
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let v = 0, pk = 1;
+      for (let k = 0; k < p; k++) { v += coef[k] * pk; pk *= u[i]; }
+      out[i] = v;
+    }
+    return out;
+  }
+
+  function baselineIModPoly(x, y, order, maxIter) {
+    const n = y.length;
+    const yw = Float64Array.from(y);
+    let z = polyFitEval(x, yw, order);
+    let prevDev = Infinity;
+    for (let it = 0; it < (maxIter || 100); it++) {
+      let s = 0;
+      for (let i = 0; i < n; i++) s += (yw[i] - z[i]) ** 2;
+      const dev = Math.sqrt(s / n);
+      for (let i = 0; i < n; i++) if (yw[i] > z[i] + dev) yw[i] = z[i] + dev;
+      z = polyFitEval(x, yw, order);
+      if (Math.abs(prevDev - dev) / Math.max(dev, 1e-12) < 1e-3) break;
+      prevDev = dev;
+    }
+    return z;
+  }
+
+  function baselineSNIP(y, halfWidth, useLLS) {
+    const n = y.length;
+    const M = Math.max(1, Math.min(Math.floor((n - 1) / 2), Math.round(halfWidth)));
+    let offset = 0;
+    for (let i = 0; i < n; i++) if (y[i] < offset) offset = y[i];
+    const fwd = v => (useLLS ? Math.log(Math.log(Math.sqrt(v - offset + 1) + 1) + 1) : v);
+    const inv = v => (useLLS ? (Math.exp(Math.exp(v) - 1) - 1) ** 2 - 1 + offset : v);
+    const v = new Float64Array(n);
+    for (let i = 0; i < n; i++) v[i] = fwd(y[i]);
+    const tmp = new Float64Array(n);
+    for (let k = 1; k <= M; k++) {
+      for (let i = 0; i < n; i++) {
+        if (i < k || i >= n - k) { tmp[i] = v[i]; continue; }
+        const a = 0.5 * (v[i - k] + v[i + k]);
+        tmp[i] = v[i] < a ? v[i] : a;
+      }
+      v.set(tmp);
+    }
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) out[i] = inv(v[i]);
+    return out;
+  }
+
+  function baselineRollingBall(y, radius) {
+    const n = y.length;
+    const r = Math.max(1, Math.round(radius));
+    const minF = new Float64Array(n);
+    const maxF = new Float64Array(n);
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let m = Infinity;
+      for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) if (y[k] < m) m = y[k];
+      minF[i] = m;
+    }
+    for (let i = 0; i < n; i++) {
+      let m = -Infinity;
+      for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) if (minF[k] > m) m = minF[k];
+      maxF[i] = m;
+    }
+    for (let i = 0; i < n; i++) {
+      let s = 0, c = 0;
+      for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) { s += maxF[k]; c++; }
+      out[i] = Math.min(y[i], s / c);
+    }
+    return out;
+  }
+
+  function baselineLinearEnds(x, y, k) {
+    const n = y.length;
+    const kk = Math.max(1, Math.min(Math.floor(n / 3), Math.round(k)));
+    let xa = 0, ya = 0, xb = 0, yb = 0;
+    for (let i = 0; i < kk; i++) {
+      xa += x[i]; ya += y[i];
+      xb += x[n - 1 - i]; yb += y[n - 1 - i];
+    }
+    xa /= kk; ya /= kk; xb /= kk; yb /= kk;
+    const slope = (yb - ya) / ((xb - xa) || 1);
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) out[i] = ya + slope * (x[i] - xa);
+    return out;
+  }
+
+  const CURVE_MODES = new Set(['asls', 'airpls', 'arpls', 'imodpoly', 'poly', 'snip', 'rollingball', 'linear']);
+
+  const BASELINE_META = {
+    off:         { p1: null, p2: null, hint: '不扣除背底，直接保留原始强度基线。' },
+    const:       { p1: { lbl: '常数背底值', def: 0, min: -1e9, max: 1e9, step: 'any' }, p2: null, hint: '对所有列统一减去固定常数背底，可点击「估计」按全矩阵 1% 分位数自动填充。' },
+    globalPct:   { p1: { lbl: '全局分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '所有列共用同一个低分位数作为背底，适合平坦暗计数背底。' },
+    colPct:      { p1: { lbl: '逐列分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '每列各自计算低分位数并扣除，适合各列整体漂移不同的扫描矩阵。' },
+    colMin:      { p1: null, p2: null, hint: '每列独立减去自身最小值，使每条光谱最低点归零。' },
+    asls:        { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '非对称权重 p (0.001~0.2)', def: 0.01, min: 0.0005, max: 0.3, step: 0.005 }, hint: 'AsLS (Eilers 2005)：拉曼荧光背底扣除经典算法。λ 越大基线越平直，p 越小基线越贴近谷底。' },
+    airpls:      { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 15, min: 3, max: 40, step: 1, int: true }, hint: 'airPLS (Zhang 2010)：自适应权重迭代，无需调节 p，适合复杂起伏的荧光背底。' },
+    arpls:       { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 20, min: 3, max: 40, step: 1, int: true }, hint: 'arPLS (Baek 2015)：按负残差分布自动调整权重，在低信噪比强噪声光谱上更不易过扣。' },
+    imodpoly:    { p1: { lbl: '多项式阶数 (1~8)', def: 3, min: 1, max: 8, step: 1, int: true }, p2: { lbl: '最大迭代次数', def: 60, min: 5, max: 200, step: 5, int: true }, hint: 'IModPoly (Zhao 2007)：迭代裁剪峰位并拟合多项式，抗噪声强、计算快，适合宽带荧光背景。' },
+    poly:        { p1: { lbl: '多项式阶数 (0~8)', def: 2, min: 0, max: 8, step: 1, int: true }, p2: null, hint: '普通多项式最小二乘拟合，适合无强峰或仅需扣除线性/二次斜坡的场景。' },
+    snip:        { p1: { lbl: '半窗宽度 (点数)', def: 24, min: 3, max: 200, step: 2, int: true }, p2: { lbl: 'LLS 变换 (1开/0关)', def: 1, min: 0, max: 1, step: 1, int: true }, hint: 'SNIP 统计非线性迭代剥峰：按峰宽设置半窗，自动沿峰底包络剥离宽背景。' },
+    rollingball: { p1: { lbl: '滚球半径 (点数)', def: 20, min: 2, max: 200, step: 2, int: true }, p2: null, hint: '形态学滚球法：半径应略大于目标特征峰半高宽，直观可靠且不产生多项式边缘翘尾。' },
+    linear:      { p1: { lbl: '两端平均点数 k', def: 8, min: 1, max: 100, step: 1, int: true }, p2: null, hint: '两端点线性基线：取光谱首尾各 k 点均值连线扣除线性斜坡，适合窄区间单峰光谱。' }
+  };
+
+  function isCurveMode(mode) {
+    return CURVE_MODES.has(mode);
+  }
+
+  function estimateBaselineCurve(y, x, mode, p1, p2) {
+    if (!y || y.length < 3) return null;
+    switch (mode) {
+      case 'asls':        return baselineAsLS(y, Math.max(1, p1 || 1e5), Math.max(1e-4, Math.min(0.45, p2 || 0.01)), 12);
+      case 'airpls':      return baselineAirPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 15);
+      case 'arpls':       return baselineArPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 20);
+      case 'imodpoly':    return baselineIModPoly(x, y, Math.max(1, Math.min(8, Math.round(p1 || 3))), Math.round(p2) || 60);
+      case 'poly':        return polyFitEval(x, y, Math.max(0, Math.min(8, Math.round(p1 ?? 2))));
+      case 'snip':        return baselineSNIP(y, p1 || 24, Math.round(p2 ?? 1) !== 0);
+      case 'rollingball': return baselineRollingBall(y, p1 || 20);
+      case 'linear':      return baselineLinearEnds(x, y, p1 || 8);
+      default:            return null;
+    }
+  }
+
+  function computeScalarBackgrounds(parsed, nSeries, mode, val) {
+    const out = new Float64Array(nSeries);
+    const all = [];
+    const cols = Array.from({ length: nSeries }, () => []);
+    for (const p of parsed) {
+      for (let j = 0; j < nSeries; j++) {
+        const v = p.ys[j];
+        if (Number.isFinite(v)) { all.push(v); cols[j].push(v); }
+      }
+    }
+    const globalP1 = all.length ? MF.math.percentileOf(all, 1) : 0;
+    if (mode === 'const') out.fill(Number(val) || 0);
+    else if (mode === 'globalPct') out.fill(all.length ? MF.math.percentileOf(all, Number(val) || 0) : 0);
+    else if (mode === 'colPct') {
+      for (let j = 0; j < nSeries; j++) out[j] = cols[j].length ? MF.math.percentileOf(cols[j], Number(val) || 0) : 0;
+    } else if (mode === 'colMin') {
+      for (let j = 0; j < nSeries; j++) out[j] = cols[j].length ? Math.min(...cols[j]) : 0;
+    }
+    return { offsets: out, globalP1 };
+  }
+
+  MF.baseline = {
+    BASELINE_META,
+    isCurveMode,
+    estimateBaselineCurve,
+    computeScalarBackgrounds,
+    weightedPenalizedSolve
+  };
+})();

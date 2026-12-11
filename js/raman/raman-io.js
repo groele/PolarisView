@@ -159,7 +159,7 @@ class RamanIoController {
     const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `polarisview_witec_profile_${Date.now()}.json`;
+    a.download = ExportNames.file(ExportNames.matrixSource(s.rawMatrix), 'witec_profile', 'json');
     a.click();
     URL.revokeObjectURL(a.href);
     s.showToast('已导出 WITec 机台配置 JSON');
@@ -263,7 +263,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '7.3.0',
+      version: window.POLARISVIEW_VERSION || '7.4.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -509,7 +509,7 @@ class RamanIoController {
       return;
     }
     const { fileName: matrixName, sourceFiles, isDemo, sourceKind, mergeMethod, interpolatedFiles, provenance } = s.rawMatrix;
-    const fileName = s.workbook?.fileName || matrixName;
+    const fileName = ExportNames.matrixSource(s.rawMatrix) || matrixName;
     const { startAngle, stepAngle, opticalFactor, angleOffset, rotationDir, polarConfig } = s.getPolarConfig();
     const { xLow, xHigh, pointCount } = item.result.window;
     const { name, center, method } = item.win;
@@ -607,7 +607,7 @@ class RamanIoController {
 
     const a = document.createElement('a');
     a.href = canvas.toDataURL('image/png');
-    a.download = `${s.getAxisSpec().kind}_multipeak_montage_${Date.now()}.png`;
+    a.download = ExportNames.file(ExportNames.matrixSource(s.rawMatrix), 'multipeak_montage', 'png');
     a.click();
     s.showToast(`已导出 ${imgs.length} 联高清拼图 PNG`);
   }
@@ -779,7 +779,7 @@ class RamanIoController {
       for (let r = 0; r < matrix.shiftAxis.length; r++) {
         lines.push([matrix.shiftAxis[r], ...matrix.spectra.map(column => column[r])].join(','));
       }
-      this.downloadCsv(lines, s.getAxisSpec().kind + '_processed_' + exportScope + '_' + Date.now() + '.csv');
+      this.downloadCsv(lines, ExportNames.file(ExportNames.matrixSource(s.rawMatrix), 'processed_matrix_' + exportScope, 'csv'));
     } catch (error) {
       s.showToast('矩阵导出失败：' + error.message, true);
     }
@@ -802,7 +802,7 @@ class RamanIoController {
       const vals = enabled.map(item => item.result.rawSeries[i].y);
       lines.push([base.index, base.mechAngle, base.opticalAngle, ...vals].join(','));
     }
-    this.downloadCsv(lines, s.getAxisSpec().kind + '_multipeak_polar_' + Date.now() + '.csv');
+    this.downloadCsv(lines, ExportNames.file(ExportNames.matrixSource(s.rawMatrix), 'multipeak_polar', 'csv'));
   }
 
 }

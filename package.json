@@ -1,6 +1,6 @@
 {
   "name": "polarisview",
-  "version": "7.3.1",
+  "version": "7.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "test:browser": "node tests/browser-smoke.mjs",
     "test:overlay": "node tests/overlay-smoke.mjs",
     "test:modules": "node tests/modules-smoke.mjs",
+    "test:matrix": "node tests/matrix-filter-smoke.mjs",
     "check": "node tests/check-syntax.mjs && node tests/check-html.mjs && node tests/unit-physics.mjs && npm test && npm run test:raman"
   },
   "engines": {

@@ -1,0 +1,331 @@
+(() => {
+  'use strict';
+
+  const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
+
+  function whittakerSmooth(y, lambda, diffOrder) {
+    const n = y.length;
+    const d = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
+    if (n <= d + 1 || lambda <= 0) return Float64Array.from(y);
+    const w = new Float64Array(n).fill(1);
+    return MF.baseline.weightedPenalizedSolve(y, w, lambda, d);
+  }
+
+  function bilateralSmooth(y, win, edgeSensitivity) {
+    const n = y.length;
+    const half = win >> 1;
+    const sigmaS = Math.max(0.6, win / 4.2);
+    const diffs = new Float64Array(Math.max(1, n - 1));
+    for (let i = 0; i < n - 1; i++) diffs[i] = Math.abs(y[i + 1] - y[i]);
+    const noiseEst = Math.max(1e-9, MF.math.medianOf(diffs) * 1.482602218505602 / Math.SQRT2);
+    const sens = Math.max(1, Math.min(5, edgeSensitivity || 3));
+    const sigmaR = Math.max(1e-9, noiseEst * (6.5 - sens * 0.95));
+    const inv2S2 = 0.5 / (sigmaS * sigmaS);
+    const inv2R2 = 0.5 / (sigmaR * sigmaR);
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(0, i - half);
+      const hi = Math.min(n - 1, i + half);
+      const yi = y[i];
+      let ws = 0, vs = 0;
+      for (let k = lo; k <= hi; k++) {
+        const ds = k - i;
+        const dr = y[k] - yi;
+        const w = Math.exp(-ds * ds * inv2S2 - dr * dr * inv2R2);
+        ws += w;
+        vs += w * y[k];
+      }
+      out[i] = ws > 0 ? vs / ws : yi;
+    }
+    return out;
+  }
+
+  function fftRadix2(re, im, inverse) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    const sign = inverse ? 1 : -1;
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (sign * 2 * Math.PI) / len;
+      const wLenRe = Math.cos(ang), wLenIm = Math.sin(ang);
+      const half = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let wRe = 1, wIm = 0;
+        for (let j = 0; j < half; j++) {
+          const uRe = re[i + j], uIm = im[i + j];
+          const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
+          const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
+          re[i + j] = uRe + vRe;
+          im[i + j] = uIm + vIm;
+          re[i + j + half] = uRe - vRe;
+          im[i + j + half] = uIm - vIm;
+          const nRe = wRe * wLenRe - wIm * wLenIm;
+          wIm = wRe * wLenIm + wIm * wLenRe;
+          wRe = nRe;
+        }
+      }
+    }
+    if (inverse) {
+      for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+    }
+  }
+
+  function fftLowpassSmooth(y, cutoffParam, rolloffOrder) {
+    const n = y.length;
+    if (n < 4) return Float64Array.from(y);
+    let fc = (cutoffParam > 0 && cutoffParam < 0.5)
+      ? cutoffParam
+      : (cutoffParam >= 1 ? 1 / Math.max(2, cutoffParam) : 0.15);
+    fc = Math.max(0.005, Math.min(0.49, fc));
+    const order = Math.max(1, Math.min(5, Math.round(rolloffOrder || 2)));
+    let M = 1;
+    while (M < n * 2) M <<= 1;
+    const re = new Float64Array(M);
+    const im = new Float64Array(M);
+    for (let i = 0; i < n; i++) re[i] = y[i];
+    for (let i = n; i < M; i++) {
+      const mirrorIdx = Math.max(0, Math.min(n - 1, n - 1 - (i - n)));
+      re[i] = y[mirrorIdx];
+    }
+    fftRadix2(re, im, false);
+    const exp2m = 2 * order;
+    for (let k = 0; k < M; k++) {
+      const fk = Math.min(k, M - k) / M;
+      const gain = 1 / (1 + Math.pow(fk / fc, exp2m));
+      re[k] *= gain;
+      im[k] *= gain;
+    }
+    fftRadix2(re, im, true);
+    return re.slice(0, n);
+  }
+
+  function waveletDenoiseSmooth(y, threshFactor, levels) {
+    const n = y.length;
+    if (n < 8) return Float64Array.from(y);
+    const sq3 = Math.sqrt(3), denom = 4 * Math.SQRT2;
+    const h0 = (1 + sq3) / denom, h1 = (3 + sq3) / denom, h2 = (3 - sq3) / denom, h3 = (1 - sq3) / denom;
+    const g0 = h3, g1 = -h2, g2 = h1, g3 = -h0;
+
+    let M = 1;
+    while (M < n) M <<= 1;
+    const buf = new Float64Array(M);
+    for (let i = 0; i < n; i++) buf[i] = y[i];
+    for (let i = n; i < M; i++) buf[i] = y[Math.max(0, n - 1 - (i - n))];
+
+    const maxLv = Math.max(1, Math.min(5, Math.round(levels || 3), Math.floor(Math.log2(M)) - 2));
+    const tmp = new Float64Array(M);
+    let len = M;
+    for (let lv = 0; lv < maxLv; lv++) {
+      const half = len >> 1;
+      for (let i = 0; i < half; i++) {
+        const i0 = (2 * i) % len;
+        const i1 = (2 * i + 1) % len;
+        const i2 = (2 * i + 2) % len;
+        const i3 = (2 * i + 3) % len;
+        tmp[i] = h0 * buf[i0] + h1 * buf[i1] + h2 * buf[i2] + h3 * buf[i3];
+        tmp[half + i] = g0 * buf[i0] + g1 * buf[i1] + g2 * buf[i2] + g3 * buf[i3];
+      }
+      for (let i = 0; i < len; i++) buf[i] = tmp[i];
+      len = half;
+    }
+
+    const finest = buf.subarray(M >> 1, M);
+    const absFinest = new Float64Array(finest.length);
+    for (let i = 0; i < finest.length; i++) absFinest[i] = Math.abs(finest[i]);
+    const sigma = MF.math.medianOf(absFinest) / 0.67448975;
+    const factor = Math.max(0.1, Number.isFinite(threshFactor) ? threshFactor : 1.5);
+    const baseT = factor * sigma * Math.sqrt(2 * Math.log(Math.max(2, n)));
+
+    const approxLen = M >> maxLv;
+    for (let i = approxLen; i < M; i++) {
+      const v = buf[i];
+      const av = Math.abs(v);
+      buf[i] = av <= baseT ? 0 : (v > 0 ? av - baseT : -(av - baseT));
+    }
+
+    len = approxLen;
+    for (let lv = 0; lv < maxLv; lv++) {
+      const half = len;
+      const full = len << 1;
+      for (let i = 0; i < full; i++) tmp[i] = 0;
+      for (let i = 0; i < half; i++) {
+        const a = buf[i], d = buf[half + i];
+        const i0 = (2 * i) % full;
+        const i1 = (2 * i + 1) % full;
+        const i2 = (2 * i + 2) % full;
+        const i3 = (2 * i + 3) % full;
+        tmp[i0] += h0 * a + g0 * d;
+        tmp[i1] += h1 * a + g1 * d;
+        tmp[i2] += h2 * a + g2 * d;
+        tmp[i3] += h3 * a + g3 * d;
+      }
+      for (let i = 0; i < full; i++) buf[i] = tmp[i];
+      len = full;
+    }
+    return buf.slice(0, n);
+  }
+
+  function zeroPhaseEmaSmooth(y, param, passes) {
+    const n = y.length;
+    const alpha = (param > 0 && param < 1) ? param : (2 / (Math.max(2, param) + 1));
+    const a = Math.max(0.005, Math.min(0.99, alpha));
+    const nPass = Math.max(1, Math.min(3, Math.round(passes || 1)));
+    let cur = Float64Array.from(y);
+    const fwd = new Float64Array(n);
+    const bwd = new Float64Array(n);
+    for (let p = 0; p < nPass; p++) {
+      fwd[0] = cur[0];
+      for (let i = 1; i < n; i++) fwd[i] = a * cur[i] + (1 - a) * fwd[i - 1];
+      bwd[n - 1] = fwd[n - 1];
+      for (let i = n - 2; i >= 0; i--) bwd[i] = a * fwd[i] + (1 - a) * bwd[i + 1];
+      cur = Float64Array.from(bwd);
+    }
+    return cur;
+  }
+
+  function localPolySmooth(y, x, win, deg, tricube, robustIters) {
+    const n = y.length;
+    const half = win >> 1;
+    const p = deg + 1;
+    const robW = new Float64Array(n).fill(1);
+    const out = new Float64Array(n);
+    const iters = Math.max(1, robustIters || 1);
+
+    for (let it = 0; it < iters; it++) {
+      for (let i = 0; i < n; i++) {
+        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+        const maxD = Math.max(1e-12, Math.max(Math.abs(x[i] - x[lo]), Math.abs(x[hi] - x[i])));
+        const A = Array.from({ length: p }, () => new Array(p).fill(0));
+        const b = new Array(p).fill(0);
+        for (let k = lo; k <= hi; k++) {
+          const u = (x[k] - x[i]) / maxD;
+          const wBase = tricube ? Math.pow(Math.max(0, 1 - Math.abs(u) ** 3), 3) : 1;
+          const w = wBase * robW[k];
+          if (w <= 0) continue;
+          const pows = new Array(2 * deg + 1);
+          pows[0] = 1;
+          for (let d = 1; d <= 2 * deg; d++) pows[d] = pows[d - 1] * u;
+          for (let r = 0; r < p; r++) {
+            b[r] += w * pows[r] * y[k];
+            for (let c = 0; c < p; c++) A[r][c] += w * pows[r + c];
+          }
+        }
+        const sol = MF.math.solveLinearSystem(A, b);
+        out[i] = (sol && Number.isFinite(sol[0])) ? sol[0] : y[i];
+      }
+      if (it < iters - 1) {
+        const absRes = new Float64Array(n);
+        for (let i = 0; i < n; i++) absRes[i] = Math.abs(y[i] - out[i]);
+        const s6 = 6 * MF.math.medianOf(absRes);
+        if (s6 <= 1e-12) break;
+        for (let i = 0; i < n; i++) {
+          const u = absRes[i] / s6;
+          robW[i] = u < 1 ? (1 - u * u) ** 2 : 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  function smoothColumn(y, x, type, param, extraParam) {
+    const n = y.length;
+    if (type === 'none' || n < 3) return Float64Array.from(y);
+    if (type === 'whittaker') {
+      const lam = (param > 0 && param < 1) ? Math.pow(10, param * 6) : Math.max(0.01, param);
+      return whittakerSmooth(y, lam, extraParam);
+    }
+    if (type === 'fft') return fftLowpassSmooth(y, param, extraParam);
+    if (type === 'wavelet') return waveletDenoiseSmooth(y, param, extraParam);
+    if (type === 'ema') return zeroPhaseEmaSmooth(y, param, extraParam);
+
+    let win = (param > 0 && param < 1) ? Math.max(3, Math.round(param * n)) : Math.max(3, Math.round(param));
+    win = Math.min(win, n);
+    if ((win & 1) === 0) win = Math.min(n, win + 1);
+    if ((win & 1) === 0) win = Math.max(3, win - 1);
+    const half = win >> 1;
+    const out = new Float64Array(n);
+
+    if (type === 'movmean') {
+      for (let i = 0; i < n; i++) {
+        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+        let s = 0;
+        for (let k = lo; k <= hi; k++) s += y[k];
+        out[i] = s / (hi - lo + 1);
+      }
+      return out;
+    }
+    if (type === 'movmedian') {
+      for (let i = 0; i < n; i++) {
+        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+        const buf = [];
+        for (let k = lo; k <= hi; k++) buf.push(y[k]);
+        out[i] = MF.math.medianOf(buf);
+      }
+      return out;
+    }
+    if (type === 'gaussian') {
+      const steep = Math.max(1, Math.min(10, extraParam || 5));
+      const sigma = Math.max(0.5, win / steep);
+      for (let i = 0; i < n; i++) {
+        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+        let ws = 0, vs = 0;
+        for (let k = lo; k <= hi; k++) {
+          const w = Math.exp(-0.5 * ((k - i) / sigma) ** 2);
+          ws += w; vs += w * y[k];
+        }
+        out[i] = vs / ws;
+      }
+      return out;
+    }
+    if (type === 'bilateral') return bilateralSmooth(y, win, extraParam);
+    if (type === 'sgolay') return localPolySmooth(y, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1), false, 1);
+    if (type === 'lowess') return localPolySmooth(y, x, win, 1, true, 1);
+    if (type === 'loess') return localPolySmooth(y, x, win, Math.min(2, win - 1), true, 1);
+    if (type === 'rlowess') return localPolySmooth(y, x, win, 1, true, Math.max(2, Math.min(5, Math.round(extraParam || 3))));
+    if (type === 'rloess') return localPolySmooth(y, x, win, Math.min(2, win - 1), true, Math.max(2, Math.min(5, Math.round(extraParam || 3))));
+    return Float64Array.from(y);
+  }
+
+  const SMOOTH_META = {
+    sgolay:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'Savitzky-Golay：局部多项式拟合，保峰高与峰宽表现优异；常用窗长 7~15、阶数 2~3。' },
+    whittaker: { pLbl: '惩罚系数 λ (如 10~1e4)', pDef: 100,  eLbl: '差分阶数 d (1~3)',    eDef: 2, eMin: 1, eMax: 3,  eOff: false, hint: 'Whittaker (Eilers 2003)：光谱学黄金平滑算法，O(n) 带状求解，λ 越大越平滑，常用 d=2。' },
+    bilateral: { pLbl: '空间窗长 (点数或 0~1)', pDef: 11,   eLbl: '保峰灵敏度 (1~5)',     eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '双边保峰平滑：同时考虑位置与强度差，强力压制平坦背底噪声且不展宽尖锐峰。' },
+    wavelet:   { pLbl: '软阈值系数 (0.5~4)',    pDef: 1.2,  eLbl: '小波分解层数 (1~5)',   eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'db4 小波软阈值去噪：自动估计高频噪声并按通用阈值收缩，适合信噪比低且含窄峰的光谱。' },
+    loess:     { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 2, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOESS 局部二次加权回归：对弯曲峰形与非均匀采样适应性好。' },
+    lowess:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOWESS 局部线性加权回归：平滑过渡自然，计算快。' },
+    rloess:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 13,   eLbl: '鲁棒迭代次数 (2~5)',   eDef: 3, eMin: 2, eMax: 5,  eOff: false, hint: 'RLOESS 鲁棒局部二次回归：带 Tukey 双权迭代，可进一步抵抗残留尖峰干扰。' },
+    rlowess:   { pLbl: '窗口大小 (点数或 0~1)', pDef: 13,   eLbl: '鲁棒迭代次数 (2~5)',   eDef: 3, eMin: 2, eMax: 5,  eOff: false, hint: 'RLOWESS 鲁棒局部线性回归：抗残余离群点，适合宽带 PL 或缓慢变化信号。' },
+    gaussian:  { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: '高斯陡峭因子 (win/σ)', eDef: 5, eMin: 1, eMax: 10, eOff: false, hint: '高斯加权平滑：对称钟形核，无振铃伪影；陡峭因子越大核越窄、保峰越强。' },
+    fft:       { pLbl: '截止频率 (0.02~0.49)',  pDef: 0.15, eLbl: '滚降阶数 (1~5)',       eDef: 2, eMin: 1, eMax: 5,  eOff: false, hint: 'FFT 零相位巴特沃斯低通：镜像延拓消除边界振铃，截止频率越小去噪越强。' },
+    ema:       { pLbl: '等效窗长 (或 α∈0~1)',   pDef: 7,    eLbl: '双向滤波次数 (1~3)',   eDef: 1, eMin: 1, eMax: 3,  eOff: false, hint: '零相位指数滑动平均：正反向两次 EMA，无相位漂移，响应极快。' },
+    movmean:   { pLbl: '窗口大小 (点数或 0~1)', pDef: 7,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: '滑动平均：最基础等权盒式滤波，计算最快，宽窗可能略微降低尖峰高度。' },
+    movmedian: { pLbl: '窗口大小 (点数或 0~1)', pDef: 7,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: '滑动中位数：对脉冲型尖峰天然免疫，适合强尖峰干扰数据。' },
+    none:      { pLbl: '平滑参数 (已关闭)',     pDef: 9,    eLbl: '辅助参数 (已关闭)',    eDef: 3, eMin: 1, eMax: 5,  eOff: true,  hint: '关闭平滑：仅执行异常值剔除与可选基线扣除，保留原始点对点波动。' }
+  };
+
+  const SMOOTH_RANGE = {
+    sgolay:    { kind: 'window', min: 3, max: 101 },
+    bilateral: { kind: 'window', min: 3, max: 101 },
+    loess:     { kind: 'window', min: 3, max: 151 },
+    lowess:    { kind: 'window', min: 3, max: 151 },
+    rloess:    { kind: 'window', min: 3, max: 151 },
+    rlowess:   { kind: 'window', min: 3, max: 151 },
+    gaussian:  { kind: 'window', min: 3, max: 101 },
+    movmean:   { kind: 'window', min: 3, max: 101 },
+    movmedian: { kind: 'window', min: 3, max: 101 },
+    whittaker: { kind: 'log', min: 0.1, max: 1e6 },
+    wavelet:   { kind: 'linear', min: 0.2, max: 4, step: 0.05 },
+    fft:       { kind: 'linear', min: 0.01, max: 0.49, step: 0.005 },
+    ema:       { kind: 'int', min: 2, max: 80, step: 1 },
+    none:      { kind: 'linear', min: 0, max: 1, step: 0.1 }
+  };
+
+  MF.smoothing = { smoothColumn, SMOOTH_META, SMOOTH_RANGE };
+})();

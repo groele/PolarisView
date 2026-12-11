@@ -1393,15 +1393,14 @@ class PolarOverlayManager {
     const quality = format === 'jpeg' ? 0.95 : undefined;
     const dataUrl = offCanvas.toDataURL(mimeType, quality);
 
-    const sampleName = this.polarData?.metadata?.sampleId ? `_${this.polarData.metadata.sampleId}` : '';
-    const dateStamp = new Date().toISOString().slice(0, 10);
     const flipTag = (this.imageFilters.flipX && this.imageFilters.flipY) ? '_xyflip' : (this.imageFilters.flipX ? '_xflip' : (this.imageFilters.flipY ? '_yflip' : ''));
-    const finalName = filename || `polar_micrograph_overlay${sampleName}${flipTag}_${dateStamp}.${format}`;
+    const source = this.polarData?.provenance?.source;
+    const finalName = filename || ExportNames.file(source?.fileName || this.imageName || this.polarData?.metadata?.sampleId,
+      'polar_micrograph_overlay' + flipTag, format, { simulated: source?.dataKind === 'simulation' });
 
     const link = document.createElement('a');
     link.href = dataUrl;
-    const simulated = this.polarData?.provenance?.source?.dataKind === 'simulation';
-    link.download = simulated ? 'simulation_' + finalName : finalName;
+    link.download = finalName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

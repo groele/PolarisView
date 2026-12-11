@@ -41,7 +41,7 @@ class WorkspaceRouter {
     document.getElementById('workspaceGuide').addEventListener('click', () => {
       this.setMode('knowledge', { hash: this.activeNavLink()?.dataset.guide || '' });
     });
-    for (const mode of ['tools', 'spectralab', 'knowledge']) this.registerDocument(mode);
+    for (const mode of ['tools', 'spectralab', 'knowledge', 'matrix']) this.registerDocument(mode);
     const exportsMenu = document.getElementById('workspaceExports');
     exportsMenu.addEventListener('click', event => {
       if (event.target.closest('button')) exportsMenu.open = false;
@@ -165,41 +165,82 @@ class WorkspaceRouter {
 
   registerDocument(mode) {
     const frame = document.querySelector('[data-workspace-panel="' + mode + '"] iframe');
+    let pendingPayload = null;
     const syncTheme = theme => {
       const doc = frame.contentDocument;
       if (doc?.documentElement && doc.URL !== 'about:blank') doc.documentElement.dataset.theme = theme;
+    };
+    const deliverPending = () => {
+      if (!pendingPayload) return;
+      const receiver = frame.contentWindow?.MatrixFilter?.app?.acceptExternalMatrix;
+      if (typeof receiver === 'function') {
+        const payload = pendingPayload;
+        pendingPayload = null;
+        receiver(payload);
+      }
     };
     frame.addEventListener('load', () => {
       const doc = frame.contentDocument;
       if (!doc || doc.URL === 'about:blank') return;
       syncTheme(document.body.dataset.theme || 'light');
+      deliverPending();
+      if (mode === 'matrix') frame.contentWindow?.MatrixFilter?.app?.onParentActivate?.();
       doc.addEventListener('click', event => {
         const link = event.target.closest('a[data-workspace-link]');
         if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const url = new URL(link.href);
-        const mode = url.searchParams.get('mode');
+        const targetMode = url.searchParams.get('mode');
         if (url.href.split(/[?#]/)[0] !== new URL('index.html', location.href).href ||
-            !this.supportsMode(mode)) return;
+            !this.supportsMode(targetMode)) return;
         event.preventDefault();
-        this.setMode(mode, { hash: url.hash, optics: url.searchParams.get('optics') });
+        this.setMode(targetMode, { hash: url.hash, optics: url.searchParams.get('optics') });
         this.activeNavLink()?.focus();
       });
     });
-    this.registerModule(mode, {
+    const hooks = {
       onActivate: hash => {
         if (!frame.hasAttribute('src')) {
           frame.src = frame.dataset.src + hash;
-        } else if (hash) {
-          const child = frame.contentWindow;
-          if (child.location.href === 'about:blank') frame.src = frame.dataset.src + hash;
-          else if (child.location.hash !== hash) child.location.replace(hash);
-          else {
-            child.document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView();
+        } else {
+          deliverPending();
+          frame.contentWindow?.MatrixFilter?.app?.onParentActivate?.();
+          if (hash) {
+            const child = frame.contentWindow;
+            if (child.location.href === 'about:blank') frame.src = frame.dataset.src + hash;
+            else if (child.location.hash !== hash) child.location.replace(hash);
+            else {
+              child.document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView();
+            }
           }
         }
       },
       onThemeChange: syncTheme
-    });
+    };
+    if (mode === 'matrix') {
+      hooks.prepareTransfer = payload => {
+        if (payload?.type !== 'spectralMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
+          throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
+        }
+        const loadedState = frame.contentWindow?.MatrixFilter?.app?.state;
+        const hasData = Boolean(loadedState?.rawRows?.length);
+        const nRows = Math.max(0, payload.rows.length - (payload.headerRows || 2));
+        const nCols = Math.max(0, (payload.rows[0]?.length || 1) - 1);
+        return {
+          confirm: hasData,
+          title: '将光谱矩阵发送至二维滤波',
+          summary: [
+            `来源：${payload.fileName || 'Raman / PL 矩阵'}`,
+            `维度：${nRows} 点 × ${nCols} 列`,
+            payload.summary || '',
+            '确认后将在二维滤波工作台替换当前矩阵并立即渲染伪彩对比图。'
+          ].filter(Boolean).join('\n'),
+          commit: () => { pendingPayload = payload; },
+          after: () => deliverPending(),
+          message: `已将 ${nRows} × ${nCols} 光谱矩阵送至二维滤波`
+        };
+      };
+    }
+    this.registerModule(mode, hooks);
   }
 
   announce(message, error = false) {
@@ -245,6 +286,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '7.3.1';
+window.POLARISVIEW_VERSION = '7.4.0';
 window.workspaceRouter = new WorkspaceRouter();
 

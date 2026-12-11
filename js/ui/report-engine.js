@@ -716,7 +716,7 @@ class ReportEngine {
         const url = URL.createObjectURL(blob);
         const link = reportWin.document.createElement('a');
         link.href = url;
-        link.download = `polarization_analysis_report_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.html`;
+        link.download = ExportNames.file(provenance?.source?.fileName, 'polarization_report', 'html', { simulated: provenance?.source?.dataKind === 'simulation' });
         reportWin.document.body.appendChild(link);
         link.click();
         link.remove();

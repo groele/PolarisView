@@ -446,8 +446,97 @@ class RamanStudioApp {
         requestAnimationFrame(() => this.resizeCharts());
       },
       onDeactivate: () => { this.sidebarScrollTop = this.sidebarContent.scrollTop; },
-      onThemeChange: () => this.updateChartTheme()
+      onThemeChange: () => this.updateChartTheme(),
+      prepareTransfer: payload => this.prepareMatrixTransfer(payload)
     });
+  }
+
+  prepareMatrixTransfer(payload) {
+    if (payload?.type !== 'filteredMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
+      throw new Error('交接需要包含有效横轴与光谱列的滤波矩阵。');
+    }
+    const label = payload.fileName || '二维滤波输出矩阵';
+    const matrix = XlsxReader.buildSpectralMatrix(payload.rows, label);
+    const mode = payload.targetSpectralMode;
+    if (!['raman_cm', 'pl_nm', 'pl_ev'].includes(mode)) throw new Error('请先将输出横轴设为 Raman 位移、光子能量或波长。');
+    if (mode !== 'raman_cm') RamanEngine.convertSpectralAxis({ ...matrix, spectra: [] }, mode, mode === 'pl_ev' ? 'pl_nm' : 'pl_ev');
+    matrix.nativeSpectralMode = mode;
+    matrix.isDemo = payload.dataKind === 'simulation';
+    matrix.sourceKind = 'matrix_filter';
+    matrix.provenance = {
+      sourceFileName: payload.sourceFileName || label,
+      sources: payload.source?.sources || [],
+      matrixFilter: payload.processing || null,
+      matrixFilterSummary: payload.summary || ''
+    };
+    const hasExisting = Boolean(this.matrix);
+    return {
+      confirm: hasExisting,
+      title: '接收来自二维滤波的处理矩阵',
+      summary: [
+        `来源：${label}`,
+        `维度：${matrix.rowCount} 点 × ${matrix.spectrumCount} 条光谱`,
+        payload.summary || '',
+        '确认后将替换当前 Raman / PL 矩阵并自动重新寻峰与极化拟合。'
+      ].filter(Boolean).join('\n'),
+      commit: () => this.applyMatrix(matrix, null, { displayMode: mode, processed: true }),
+      message: `已接收二维滤波矩阵：${matrix.rowCount} × ${matrix.spectrumCount}`
+    };
+  }
+
+  buildFilterTransferPayload() {
+    if (!this.matrix) return null;
+    const payload = this.io?.buildCommonExportPayload?.() || {};
+    const allSheets = XlsxExporter.buildProcessedSpectrumMatrixSheets({
+      ...payload,
+      matrix: this.matrix,
+      cropRange: null,
+      exportScope: 'full',
+      maskRemovedRows: 0
+    });
+    if (!allSheets?.length) return null;
+    const groupSheets = allSheets.filter(sh => /^(Group_\d+|Groups_Mean_Matrix|Processed_Spectrum_Matrix)$/i.test(sh.name));
+    const ordered = [
+      ...groupSheets.filter(sh => /^Group_\d+$/i.test(sh.name)),
+      ...groupSheets.filter(sh => /^Groups_Mean_Matrix$/i.test(sh.name)),
+      ...groupSheets.filter(sh => /^Processed_Spectrum_Matrix$/i.test(sh.name))
+    ];
+    const sheetsMap = {};
+    const sheetNames = [];
+    for (const sh of ordered) {
+      sheetNames.push(sh.name);
+      sheetsMap[sh.name] = sh.rows;
+    }
+    const defaultSheet = sheetNames.find(n => /^Processed_Spectrum_Matrix$/i.test(n))
+      || sheetNames.find(n => /^Group_1$/i.test(n))
+      || sheetNames.find(n => /^Groups_Mean_Matrix$/i.test(n))
+      || sheetNames[0];
+    const groupTag = sheetNames.filter(n => /^(Group_\d+|Groups_Mean_Matrix)$/i.test(n)).join(' / ');
+    const laserInput = Number(document.getElementById('ramanPlExcitationNm')?.value);
+    return {
+      type: 'spectralMatrix',
+      fileName: this.matrix.fileName || 'Raman_PL_Matrix',
+      sourceFileName: ExportNames.matrixSource(this.rawMatrix),
+      source: this.rawMatrix.provenance || null,
+      dataKind: this.rawMatrix.isDemo ? 'simulation' : 'derived',
+      headerRows: 2,
+      rows: sheetsMap[defaultSheet],
+      sheetNames,
+      sheets: sheetsMap,
+      defaultSheet,
+      spectralMode: this.spectralMode,
+      excitationNm: this.rawMatrix.plShiftConversion?.excitationNm || (Number.isFinite(laserInput) && laserInput > 0 ? laserInput : null),
+      summary: `来自 Raman / PL (${this.spectralMode})${groupTag ? ' · 包含 ' + groupTag : ''}`
+    };
+  }
+
+  sendCurrentMatrixToFilter() {
+    const transferPayload = this.buildFilterTransferPayload();
+    if (!transferPayload) {
+      this.showToast('请先在 Raman / PL 载入光谱矩阵。', true);
+      return;
+    }
+    window.workspaceRouter?.transfer('matrix', transferPayload);
   }
 
   setWorkspaceMode(mode) {
@@ -776,6 +865,7 @@ class RamanStudioApp {
     // 偏振零位角矫正 Δθ 事件已委托至 RamanCalibrationController.bindEvents()
     document.getElementById('ramanBtnExportMatrixXlsx')?.addEventListener('click', () => this.exportProcessedMatrixXlsx());
     document.getElementById('ramanBtnExportMatrixCsv')?.addEventListener('click', () => this.exportProcessedMatrixCsv());
+    document.getElementById('ramanBtnSendToMatrix')?.addEventListener('click', () => this.sendCurrentMatrixToFilter());
     document.getElementById('ramanBtnExportMatrixXlsxPreproc')?.addEventListener('click', () => this.exportProcessedMatrixXlsx(true));
     document.getElementById('ramanBtnExportMatrixCsvPreproc')?.addEventListener('click', () => this.exportProcessedMatrixCsv(true));
 
@@ -930,6 +1020,8 @@ class RamanStudioApp {
 
     document.getElementById('ramanBtnResetZoom')?.addEventListener('click', () => this.charts?.resetSpectrumZoom());
     document.getElementById('ramanResetIntensityRange')?.addEventListener('click', () => this.charts?.resetSpectrumZoom(true));
+    document.getElementById('ramanFitVisibleIntensity')?.addEventListener('click', () => this.charts?.fitVisibleIntensity());
+    document.getElementById('ramanFocusWeakIntensity')?.addEventListener('click', () => this.charts?.fitVisibleIntensity(true));
     const intensityMin = document.getElementById('ramanIntensityMin');
     const intensityMax = document.getElementById('ramanIntensityMax');
     const applyIntensity = () => this.charts?.applyIntensityRange(intensityMin.valueAsNumber, intensityMax.valueAsNumber);
@@ -1137,7 +1229,7 @@ class RamanStudioApp {
     return working;
   }
 
-  applyMatrix(matrix, workbook = null, { displayMode, deferRender = false } = {}) {
+  applyMatrix(matrix, workbook = null, { displayMode, deferRender = false, processed = false } = {}) {
     if (!deferRender) matrix = this.prepareImportAxis(matrix);
     const detectedMode = RamanEngine.detectSpectralMode(matrix);
     if (RamanEngine.getSpectralMode(detectedMode).kind === 'pl' && matrix.shiftMin <= 0) {
@@ -1167,6 +1259,8 @@ class RamanStudioApp {
     if (siStatus) siStatus.textContent = '';
     this.currentZoomBounds = null;
     this.spectrumZoomRange = null;
+    document.getElementById('ramanInputCropMin').value = '';
+    document.getElementById('ramanInputCropMax').value = '';
     this.nativeSpectralMode = detectedMode;
     // PL 数据默认统一以光子能量 eV 显示与拟合（原始 nm 无损换算，仍可一键切回 nm）
     const targetMode = displayMode || (RamanEngine.getNativeSpectralKind(detectedMode) === 'pl' ? 'pl_ev' : detectedMode);
@@ -1179,7 +1273,7 @@ class RamanStudioApp {
       if (offset) offset.value = '0';
       this.lastShiftOffset = 0;
     }
-    const keepWindows = Boolean(document.getElementById('ramanChkKeepWindows')?.checked) && this.windows.length > 0 && prevMode === targetMode;
+    const keepWindows = !processed && Boolean(document.getElementById('ramanChkKeepWindows')?.checked) && this.windows.length > 0 && prevMode === targetMode;
     if (prevMode !== targetMode) {
       this.spectralMode = targetMode;
       const chkStokes = document.getElementById('ramanChkStokesOnly');
@@ -1189,6 +1283,10 @@ class RamanStudioApp {
       const offEl = document.getElementById('ramanInputShiftOffset');
       if (offEl) offEl.value = '0';
       this.lastShiftOffset = 0;
+    }
+    if (processed) {
+      document.getElementById('ramanChkDespike').checked = false;
+      document.getElementById('ramanSelectBaseline').value = 'none';
     }
     this.applySpectralModeUI();
     if (!deferRender) this.matrix = this.prepareWorkingMatrix(matrix, true);
@@ -1231,6 +1329,7 @@ class RamanStudioApp {
     const xlSide = document.getElementById('ramanBtnExportExcelSidebar');
     const matXlsx = document.getElementById('ramanBtnExportMatrixXlsx');
     const matCsv = document.getElementById('ramanBtnExportMatrixCsv');
+    const sendToMat = document.getElementById('ramanBtnSendToMatrix');
     const matXlsxPre = document.getElementById('ramanBtnExportMatrixXlsxPreproc');
     const matCsvPre = document.getElementById('ramanBtnExportMatrixCsvPreproc');
     const snapBtn = document.getElementById('ramanBtnExportSnapshot');
@@ -1239,6 +1338,7 @@ class RamanStudioApp {
     if (xlSide) xlSide.disabled = matrix.isSingleSpectrum;
     if (matXlsx) matXlsx.disabled = false;
     if (matCsv) matCsv.disabled = false;
+    if (sendToMat) sendToMat.disabled = false;
     if (matXlsxPre) matXlsxPre.disabled = false;
     if (matCsvPre) matCsvPre.disabled = false;
     if (snapBtn) snapBtn.disabled = false;

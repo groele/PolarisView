@@ -90,6 +90,7 @@
         <button id="btnWorkspaceOptics" class="workspace-link" data-workspace="optics" type="button" aria-pressed="false">偏振光学</button>
         <button id="btnWorkspaceSingle" class="workspace-link active" data-workspace="single" data-guide="linear_pol" type="button" aria-pressed="true">单通道偏振</button>
         <button id="btnWorkspaceRaman" class="workspace-link" data-workspace="raman" data-guide="raman" type="button" aria-pressed="false">Raman / PL</button>
+        <button id="btnWorkspaceMatrix" class="workspace-link" data-workspace="matrix" data-guide="raman" title="二维光谱矩阵滤波、多算法扣背景与伪彩对比" type="button" aria-pressed="false">二维滤波</button>
         <button id="btnWorkspaceManual" class="workspace-link" data-workspace="knowledge" type="button" aria-pressed="false">知识库</button>
         <button id="btnWorkspaceSpectralab" class="workspace-link" data-workspace="spectralab" data-guide="spectral_coords" title="四轴光谱标尺与红蓝移计算台" type="button" aria-pressed="false">光谱标尺</button>
       </div>
@@ -803,6 +804,7 @@
               <div style="display:flex;gap:0.35rem;margin-top:0.35rem;">
                 <button id="ramanBtnExportMatrixXlsx" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="导出经过去尖峰、波数校准与扣背底处理后的完整光谱矩阵 (XLSX)">导出处理后矩阵 (XLSX)</button>
                 <button id="ramanBtnExportMatrixCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后完整光谱矩阵 (CSV)">矩阵 CSV</button>
+                <button id="ramanBtnSendToMatrix" class="btn btn-secondary btn-xs" type="button" disabled title="将当前光谱矩阵送至二维滤波工作台进行多算法扣背景、平滑与二维伪彩质检">送至二维滤波</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
                 <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
@@ -1394,11 +1396,13 @@
             </div>
 
             <div id="ramanIntensityControls" class="raman-intensity-controls" role="group" aria-label="Y 轴强度范围" hidden>
+              <button id="ramanFitVisibleIntensity" class="btn btn-secondary btn-xs" type="button" title="按当前 X 轴范围内的可见曲线设置 Y 轴">适配可见谱</button>
+              <button id="ramanFocusWeakIntensity" class="btn btn-secondary btn-xs" type="button" title="按当前 X 轴范围内主曲线的第 2 至第 95 百分位设置 Y 轴，可能裁去强峰或低谷">查看弱峰</button>
               <label>Y 下限 <input id="ramanIntensityMin" class="input-text" type="number" step="any" aria-label="Y 轴强度下限"></label>
               <label>Y 上限 <input id="ramanIntensityMax" class="input-text" type="number" step="any" aria-label="Y 轴强度上限"></label>
               <button id="ramanApplyIntensityRange" class="btn btn-secondary btn-xs" type="button">应用 Y 范围</button>
               <button id="ramanResetIntensityRange" class="btn btn-secondary btn-xs" type="button">重置 Y 轴</button>
-              <span class="raman-intensity-hint">图内 Shift + 滚轮，或拖动右侧滑条</span>
+              <span id="ramanIntensityHint" class="raman-intensity-hint" role="status">Shift + 滚轮缩放 Y 轴</span>
             </div>
 
             <div id="ramanQuickBar" class="raman-quick-bar" style="display:none;">
@@ -2729,6 +2733,9 @@
         <div id="experimentToolsStage" class="workspace-document" data-workspace-panel="tools" data-display="flex" style="display:none">
           <iframe data-src="experiment-tools.html?embedded=1" title="交互式实验设计与快速分析工具"></iframe>
         </div>
+        <div id="matrixFilterStage" class="workspace-document" data-workspace-panel="matrix" data-display="flex" style="display:none">
+          <iframe data-src="matrix-filter.html?embedded=1" title="二维光谱矩阵滤波与多算法扣背景工作台"></iframe>
+        </div>
         <div id="spectralabStage" class="workspace-document" data-workspace-panel="spectralab" data-display="flex" style="display:none">
           <iframe data-src="spectralab.html?embedded=1" title="四轴光谱标尺与红蓝移计算台"></iframe>
         </div>
@@ -2830,6 +2837,7 @@
   <!-- 引入模块化脚本体系 -->
   <script src="echarts.min.js"></script>
   <script src="js/core/perf-utils.js"></script>
+  <script src="js/core/export-names.js"></script>
   <script src="js/core/project-archive.js"></script>
   <script src="js/core/presets-data.js"></script>
   <script src="js/core/parser.js"></script>

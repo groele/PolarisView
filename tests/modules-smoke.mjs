@@ -161,13 +161,43 @@ function waitLoad(fr, expectedPath) {
   });
   const preWheelX = axisRange(0);
   chartElement.querySelector('canvas').dispatchEvent(wheel);
+  const nextFrame = () => new Promise(resolve => w.requestAnimationFrame(resolve));
+  await nextFrame();
   const shiftWheel = wheel.defaultPrevented && (axisRange(1)[1] - axisRange(1)[0]) < fullY[1] - fullY[0] &&
     JSON.stringify(axisRange(0)) === JSON.stringify(preWheelX);
   d.getElementById('ramanResetIntensityRange').click();
-  const intensityZoomChecks = { numericZoom, cropUnchanged, redrawPreserved, resetYOnly, resetBoth, shiftWheel };
+  const spectrumChart = zoomStudio.spectrumChart;
+  const dispatchAction = spectrumChart.dispatchAction;
+  let wheelRenders = 0;
+  spectrumChart.dispatchAction = function (action, options) {
+    if (action.dataZoomId === 'spectrum-y-slider') wheelRenders++;
+    return dispatchAction.call(this, action, options);
+  };
+  for (let i = 0; i < 5; i++) chartElement.querySelector('canvas').dispatchEvent(wheel);
+  await nextFrame();
+  const rapidWheel = wheelRenders === 1 && axisRange(1)[1] - axisRange(1)[0] < (fullY[1] - fullY[0]) * .5;
+  spectrumChart.dispatchAction = dispatchAction;
+  zoomStudio.applyCropRangeToZoom(100, 300);
+  const beforeFitX = JSON.stringify(axisRange(0));
+  const croppedBeforeFit = zoomStudio.io.getCroppedMatrixForExport(true).matrix;
+  d.getElementById('ramanFitVisibleIntensity').click();
+  const visibleRange = axisRange(1);
+  const primaryValues = zoomStudio.charts.intensityTraces.at(-1).data
+    .filter(([x, y]) => x >= 100 && x <= 300 && Number.isFinite(y)).map(([, y]) => y);
+  const visibleFit = visibleRange[0] <= Math.min(...primaryValues) && visibleRange[1] >= Math.max(...primaryValues);
+  d.getElementById('ramanFocusWeakIntensity').click();
+  const weakRange = axisRange(1);
+  const croppedAfterFit = zoomStudio.io.getCroppedMatrixForExport(true).matrix;
+  const weakFit = weakRange[1] < visibleRange[1] && d.getElementById('ramanIntensityHint').textContent.includes('百分位');
+  const fitLeavesData = JSON.stringify(axisRange(0)) === beforeFitX &&
+    JSON.stringify(croppedBeforeFit.shiftAxis) === JSON.stringify(croppedAfterFit.shiftAxis) &&
+    JSON.stringify(croppedBeforeFit.spectra) === JSON.stringify(croppedAfterFit.spectra);
+  const intensityZoomChecks = { numericZoom, cropUnchanged, redrawPreserved, resetYOnly, resetBoth, shiftWheel,
+    rapidWheel, visibleFit, weakFit, fitLeavesData };
 
   const dispSel = d.getElementById('ramanSelectSpectrumDisplay');
   let ramanHeatmapOk = false;
+  let heatmapAxes;
   if (dispSel) {
     dispSel.value = 'heatmap';
     dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -177,6 +207,25 @@ function waitLoad(fr, expectedPath) {
       d.getElementById('ramanIntensityControls').hidden;
     dispSel.value = 'mean';
     dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    heatmapAxes = [axisRange(0), axisRange(1)];
+    intensityZoomChecks.heatmapRoundTrip = JSON.stringify(heatmapAxes[0]) === beforeFitX &&
+      JSON.stringify(heatmapAxes[1]) === JSON.stringify(weakRange);
+    d.getElementById('ramanBtnLoadDemo').click();
+    intensityZoomChecks.newSourceClearsCrop = !zoomStudio.currentZoomBounds.isCropped &&
+      axisRange(0)[1] - axisRange(0)[0] > croppedX[1] - croppedX[0];
+    const controls = ['ramanChkStokesOnly', 'ramanChkRayleigh', 'ramanInputRayleighMin', 'ramanInputRayleighMax']
+      .map(id => d.getElementById(id));
+    const previousMask = controls.map(input => [input.checked, input.value]);
+    controls[0].checked = false;
+    controls[1].checked = true;
+    controls[2].value = '180';
+    controls[3].value = '200';
+    zoomStudio.recomputeAndRender();
+    const maskedPlot = zoomStudio.charts.intensityTraces.at(-1).data;
+    intensityZoomChecks.maskedGap = maskedPlot.some(([x, y], i) => x >= 180 && x <= 200 && y === null &&
+      maskedPlot[i - 1]?.[0] < 180 && maskedPlot[i + 1]?.[0] > 200);
+    controls.forEach((input, i) => { [input.checked, input.value] = previousMask[i]; });
+    zoomStudio.recomputeAndRender();
   }
   let projectArchiveOk = false;
   if (w.ProjectArchive) {
@@ -640,7 +689,7 @@ function waitLoad(fr, expectedPath) {
     ramanVisible,
     ramanBaselineCompareOk,
     intensityZoomChecks,
-    intensityDiagnostics: { fullY, targetY, fittedY, yAfterDraw },
+    intensityDiagnostics: { fullY, targetY, fittedY, yAfterDraw, beforeFitX, weakRange, heatmapAxes },
     ramanHeatmapOk,
     projectArchiveOk,
     projectSafety,
@@ -754,7 +803,7 @@ assert.equal(res.darkThemeApplied, true);
 assert.equal(res.singleSidebarVisible, true);
 assert.equal(res.ramanVisible, true);
 assert.equal(res.ramanBaselineCompareOk, true);
-assert.ok(Object.values(res.intensityZoomChecks).every(Boolean), JSON.stringify(res.intensityDiagnostics));
+assert.ok(Object.values(res.intensityZoomChecks).every(Boolean), JSON.stringify({ ...res.intensityZoomChecks, ...res.intensityDiagnostics }));
 assert.equal(res.ramanHeatmapOk, true);
 assert.equal(res.projectArchiveOk, true);
 assert.ok(Object.values(res.projectSafety).every(Boolean), JSON.stringify(res.projectSafety));

@@ -97,12 +97,13 @@ class RamanChartRenderer {
     if (!el || typeof echarts === 'undefined') return;
     s.spectrumChart = echarts.init(el);
     el.addEventListener('wheel', event => {
-      if (!event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !this.intensityDomain) return;
+      if (!event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+          !this.intensityDomain || this._lastSpectrumDisplayMode === 'heatmap') return;
       const rect = el.getBoundingClientRect();
-      const x = (event.clientX - rect.left) * s.spectrumChart.getWidth() / rect.width;
+      if (!rect.width || !rect.height) return;
       const y = (event.clientY - rect.top) * s.spectrumChart.getHeight() / rect.height;
       const delta = event.deltaY || event.deltaX;
-      if (!delta || !s.spectrumChart.containPixel('grid', [x, y])) return;
+      if (!delta || !s.spectrumChart.containPixel('grid', [s.spectrumChart.getWidth() / 2, y])) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
@@ -262,19 +263,26 @@ class RamanChartRenderer {
       s.recomputeAndRender();
     });
 
-    s.spectrumChart.on('datazoom', () => {
-      this.updateSpectrumZoomLabels();
-      this.updateIntensityInputs();
+    s.spectrumChart.on('datazoom', event => {
+      const zooms = event.batch || [event];
+      const yOnly = zooms.every(zoom => zoom.dataZoomId === 'spectrum-y-slider');
+      const xOnly = zooms.every(zoom => zoom.dataZoomId?.startsWith('spectrum-x-'));
+      const options = s.spectrumChart.getOption().dataZoom;
+      if (!yOnly) this.updateSpectrumZoomLabels(false, options);
+      if (!xOnly) {
+        this.pendingIntensityBounds = null;
+        this.updateIntensityInputs(false, options);
+        this.setIntensityHint();
+      }
     });
   }
 
-  updateSpectrumZoomLabels(redraw = false) {
+  updateSpectrumZoomLabels(redraw = false, zooms = this.studio.spectrumChart?.getOption()?.dataZoom) {
     const s = this.studio;
     if (!s.spectrumChart || !s.spectrumZoomRange) return;
     const { min, max } = s.spectrumZoomRange;
     if (!Number.isFinite(min) || !Number.isFinite(max)) return;
-    const opt = s.spectrumChart.getOption();
-    const dz = opt?.dataZoom?.find(zoom => zoom.id === 'spectrum-x-slider');
+    const dz = zooms?.find(zoom => zoom.id === 'spectrum-x-slider');
     if (!dz) return;
     const startVal = Number.isFinite(dz?.startValue)
       ? dz.startValue
@@ -282,22 +290,11 @@ class RamanChartRenderer {
     const endVal = Number.isFinite(dz?.endValue)
       ? dz.endValue
       : min + (max - min) * ((Number.isFinite(dz?.end) ? dz.end : 100) / 100);
-    const last = s.currentZoomBounds;
-    const rangeChanged = last?.start !== startVal || last?.end !== endVal || last?.fullMin !== min || last?.fullMax !== max;
+    const rangeChanged = this.setSpectrumZoomBounds(startVal, endVal);
     if (!rangeChanged && !redraw) return;
     const spec = s.getAxisSpec();
     const startRounded = Number(startVal.toFixed(spec.decimals));
     const endRounded = Number(endVal.toFixed(spec.decimals));
-    const isCropped = startVal > min || endVal < max;
-    s.currentZoomBounds = { start: startVal, end: endVal, fullMin: min, fullMax: max, isCropped };
-
-    const cropMinEl = document.getElementById('ramanInputCropMin');
-    const cropMaxEl = document.getElementById('ramanInputCropMax');
-    const cropBadge = document.getElementById('ramanCropBadge');
-    if (rangeChanged && cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startVal);
-    if (rangeChanged && cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endVal);
-    if (cropBadge) cropBadge.textContent = isCropped ? `${startRounded} ~ ${endRounded} ${spec.unit}` : '全范围';
-
     const minStr = `${startRounded} ${spec.unit}`;
     const maxStr = `${endRounded} ${spec.unit}`;
     const isDark = document.body.dataset.theme === 'dark';
@@ -324,6 +321,27 @@ class RamanChartRenderer {
     });
   }
 
+  setSpectrumZoomBounds(startVal, endVal) {
+    const s = this.studio;
+    const { min, max } = s.spectrumZoomRange;
+    const last = s.currentZoomBounds;
+    const rangeChanged = last?.start !== startVal || last?.end !== endVal || last?.fullMin !== min || last?.fullMax !== max;
+    if (!rangeChanged) return false;
+    const spec = s.getAxisSpec();
+    const startRounded = Number(startVal.toFixed(spec.decimals));
+    const endRounded = Number(endVal.toFixed(spec.decimals));
+    const isCropped = startVal > min || endVal < max;
+    s.currentZoomBounds = { start: startVal, end: endVal, fullMin: min, fullMax: max, isCropped };
+
+    const cropMinEl = document.getElementById('ramanInputCropMin');
+    const cropMaxEl = document.getElementById('ramanInputCropMax');
+    const cropBadge = document.getElementById('ramanCropBadge');
+    if (cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startVal);
+    if (cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endVal);
+    if (cropBadge) cropBadge.textContent = isCropped ? `${startRounded} ~ ${endRounded} ${spec.unit}` : '全范围';
+    return true;
+  }
+
   applyCropRangeToZoom(minVal, maxVal) {
     const s = this.studio;
     if (!s.spectrumChart || !s.spectrumZoomRange) return;
@@ -332,7 +350,11 @@ class RamanChartRenderer {
     const hi = Number.isFinite(maxVal) ? Math.max(min, Math.min(max, maxVal)) : max;
     const startValue = Math.min(lo, hi);
     const endValue = Math.max(lo, hi);
-    if (endValue - startValue <= 1e-6) return;
+    if (endValue <= startValue) return;
+    if (this._lastSpectrumDisplayMode === 'heatmap') {
+      this.setSpectrumZoomBounds(startValue, endValue);
+      return;
+    }
     s.spectrumChart.dispatchAction({
       type: 'dataZoom',
       dataZoomId: 'spectrum-x-slider',
@@ -342,61 +364,124 @@ class RamanChartRenderer {
     this.updateSpectrumZoomLabels();
   }
 
-  updateIntensityInputs(force = false) {
+  updateIntensityInputs(force = false, zooms = this.studio.spectrumChart?.getOption()?.dataZoom) {
     const range = this.intensityDomain;
-    const zoom = this.studio.spectrumChart?.getOption()?.dataZoom?.find(item => item.id === 'spectrum-y-slider');
+    const zoom = zooms?.find(item => item.id === 'spectrum-y-slider');
     if (!range || !zoom) return;
     const span = range.max - range.min;
     const lo = Number.isFinite(zoom.startValue) ? zoom.startValue : range.min + span * (zoom.start ?? 0) / 100;
     const hi = Number.isFinite(zoom.endValue) ? zoom.endValue : range.min + span * (zoom.end ?? 100) / 100;
-    if (!force && this.intensityBounds?.lo === lo && this.intensityBounds?.hi === hi) return;
+    this.syncIntensityInputs(lo, hi, force);
+  }
+
+  syncIntensityInputs(lo, hi, force = false) {
     this.intensityBounds = { lo, hi };
-    document.getElementById('ramanIntensityMin').value = String(lo);
-    document.getElementById('ramanIntensityMax').value = String(hi);
+    for (const [id, value] of [['ramanIntensityMin', lo], ['ramanIntensityMax', hi]]) {
+      const input = document.getElementById(id);
+      if ((force || document.activeElement !== input) && input.value !== String(value)) input.value = String(value);
+    }
+  }
+
+  setIntensityHint(message = 'Shift + 滚轮缩放 Y 轴') {
+    const hint = document.getElementById('ramanIntensityHint');
+    if (hint.textContent !== message) hint.textContent = message;
   }
 
   applyIntensityRange(min, max) {
     const range = this.intensityDomain;
     const s = this.studio;
-    if (!range || !s.spectrumChart) return;
+    if (!range || !s.spectrumChart || this._lastSpectrumDisplayMode === 'heatmap') return;
     const lo = Math.max(min, range.min);
     const hi = Math.min(max, range.max);
     if (!Number.isFinite(min) || !Number.isFinite(max) || !(lo < hi)) {
       s.showToast('请填写有效的 Y 下限和上限，并使区间与光谱的强度范围相交。', true);
       return;
     }
-    s.spectrumChart.setOption({
-      dataZoom: [{ id: 'spectrum-y-slider', startValue: lo, endValue: hi }]
-    });
-    this.updateIntensityInputs(true);
+    this.pendingIntensityBounds = null;
+    this.setIntensityWindow(lo, hi, true);
+    this.setIntensityHint(lo !== min || hi !== max ? 'Y 范围已限制在当前光谱强度范围内' : undefined);
+  }
+
+  setIntensityWindow(lo, hi, force = false) {
+    this.studio.spectrumChart.dispatchAction({
+      type: 'dataZoom', dataZoomId: 'spectrum-y-slider', startValue: lo, endValue: hi
+    }, { silent: true });
+    this.syncIntensityInputs(lo, hi, force);
   }
 
   zoomIntensityAt(pixelY, delta) {
     const domain = this.intensityDomain;
-    const bounds = this.intensityBounds;
-    if (!domain || !bounds) return;
+    const rendered = this.intensityBounds;
+    const bounds = this.pendingIntensityBounds || rendered;
+    if (!domain || !rendered) return;
     const pivot = this.studio.spectrumChart.convertFromPixel({ yAxisIndex: 0 }, pixelY);
     if (!Number.isFinite(pivot)) return;
     const span = bounds.hi - bounds.lo;
     const fullSpan = domain.max - domain.min;
     if (!(span > 0) || !(fullSpan > 0)) return;
-    const factor = Math.exp(Math.max(-1, Math.min(1, delta / 150)));
-    const nextSpan = Math.max(fullSpan / 1e6, Math.min(fullSpan, span * factor));
-    const weight = Math.max(0, Math.min(1, (pivot - bounds.lo) / span));
-    const lo = Math.max(domain.min, Math.min(domain.max - nextSpan, pivot - nextSpan * weight));
-    if (nextSpan >= fullSpan) {
-      this.resetSpectrumZoom(true);
-    } else if (lo + nextSpan > lo) {
-      this.applyIntensityRange(lo, lo + nextSpan);
+    const factor = Math.exp(Math.max(-0.75, Math.min(0.75, delta / 500)));
+    const nextSpan = Math.max(fullSpan / 1e9, Math.min(fullSpan, span * factor));
+    const weight = Math.max(0, Math.min(1, (pivot - rendered.lo) / (rendered.hi - rendered.lo)));
+    const anchor = bounds.lo + span * weight;
+    const lo = Math.max(domain.min, Math.min(domain.max - nextSpan, anchor - nextSpan * weight));
+    const hi = Math.min(domain.max, lo + nextSpan);
+    if (!(hi > lo) || (lo === bounds.lo && hi === bounds.hi)) return;
+    this.pendingIntensityBounds = { lo, hi };
+    if (this.intensityZoomFrame) return;
+    this.intensityZoomFrame = requestAnimationFrame(() => {
+      this.intensityZoomFrame = null;
+      const next = this.pendingIntensityBounds;
+      this.pendingIntensityBounds = null;
+      if (next && this._lastSpectrumDisplayMode !== 'heatmap') {
+        this.setIntensityWindow(next.lo, next.hi);
+        this.setIntensityHint();
+      }
+    });
+  }
+
+  fitVisibleIntensity(focusWeak = false) {
+    const s = this.studio;
+    const domain = this.intensityDomain;
+    const view = s.currentZoomBounds;
+    if (!domain || !view || this._lastSpectrumDisplayMode === 'heatmap') return;
+    const selection = s.spectrumChart.getOption().legend?.[0]?.selected || {};
+    const visibleTraces = this.intensityTraces.filter(trace => selection[trace.name] !== false);
+    const mainTrace = this.intensityTraces.at(-1);
+    const traces = focusWeak ? visibleTraces.filter(trace => trace === mainTrace) : visibleTraces;
+    let lo = Infinity;
+    let hi = -Infinity;
+    const values = [];
+    for (const trace of traces) {
+      for (const [x, y] of trace.data) {
+        if (x < view.start || x > view.end || !Number.isFinite(y)) continue;
+        lo = Math.min(lo, y);
+        hi = Math.max(hi, y);
+        if (focusWeak) values.push(y);
+      }
     }
+    if (!Number.isFinite(lo)) {
+      s.showToast('当前 X 轴范围内没有可用于适配的可见光谱点。', true);
+      return;
+    }
+    const canFocus = focusWeak && values.length >= 20;
+    if (canFocus) {
+      values.sort((a, b) => a - b);
+      lo = values[Math.floor((values.length - 1) * .02)];
+      hi = values[Math.floor((values.length - 1) * .95)];
+    }
+    const padding = Math.max((hi - lo) * .06, (domain.max - domain.min) * 1e-8);
+    this.applyIntensityRange(lo - padding, hi + padding);
+    if (canFocus) this.setIntensityHint('弱峰视图 · 显示主曲线第 2 至第 95 百分位附近，强峰和低谷可能超出视野');
+    else if (focusWeak) this.setIntensityHint('可见点少于 20 个，已按完整强度范围显示');
   }
 
   resetSpectrumZoom(yOnly = false) {
     const chart = this.studio.spectrumChart;
     if (!chart) return;
-    if (this.intensityDomain) {
-      chart.setOption({ dataZoom: [{ id: 'spectrum-y-slider', start: 0, end: 100 }] });
-      this.updateIntensityInputs(true);
+    this.pendingIntensityBounds = null;
+    if (this.intensityDomain && this._lastSpectrumDisplayMode !== 'heatmap') {
+      this.setIntensityWindow(this.intensityDomain.min, this.intensityDomain.max, true);
+      this.setIntensityHint();
     }
     if (!yOnly && this._lastSpectrumDisplayMode !== 'heatmap') {
       chart.dispatchAction({ type: 'dataZoom', dataZoomId: 'spectrum-x-slider', start: 0, end: 100 });
@@ -414,11 +499,21 @@ class RamanChartRenderer {
     const controls = document.getElementById('ramanIntensityControls');
     const resetZoom = document.getElementById('ramanBtnResetZoom');
     resetZoom.disabled = displayMode === 'heatmap';
+    const xMin = activeIndices.length ? shiftAxis[activeIndices[0]] : s.matrix.shiftMin;
+    const xMax = activeIndices.length ? shiftAxis[activeIndices.at(-1)] : s.matrix.shiftMax;
+    s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
+    const sourceChanged = this.intensitySource !== s.rawMatrix;
+    const resetX = sourceChanged || this.spectrumAxisMode !== spec.id || !s.currentZoomBounds;
+    this.intensitySource = s.rawMatrix;
+    this.spectrumAxisMode = spec.id;
+    if (sourceChanged) {
+      this.intensityBounds = null;
+      this.intensityDomain = null;
+    }
 
     if (displayMode === 'heatmap') {
       controls.hidden = true;
-      this.intensityDomain = null;
-      this.intensityBounds = null;
+      this.pendingIntensityBounds = null;
       const polarCfg = s.getPolarConfig();
       const rotDir = polarCfg.rotationDir === -1 ? -1 : 1;
       const maxCols = 96;
@@ -445,11 +540,16 @@ class RamanChartRenderer {
           if (Number.isFinite(val)) {
             if (val < vMin) vMin = val;
             if (val > vMax) vMax = val;
-            heatData.push([xi, yi, Number(val.toFixed(2))]);
+            heatData.push([xi, yi, val]);
           }
         }
       }
-      if (!Number.isFinite(vMin) || vMin >= vMax) { vMin = 0; vMax = 1; }
+      if (!Number.isFinite(vMin)) { vMin = 0; vMax = 1; }
+      else if (vMin === vMax) {
+        const padding = Math.max(Math.abs(vMin) * .01, 1e-12);
+        vMin -= padding;
+        vMax += padding;
+      }
       s.spectrumChart.setOption({
         animation: false,
         tooltip: {
@@ -504,15 +604,33 @@ class RamanChartRenderer {
         }]
       }, true);
       this._lastSpectrumDisplayMode = 'heatmap';
+      if (resetX) {
+        const start = document.getElementById('ramanInputCropMin').valueAsNumber;
+        const end = document.getElementById('ramanInputCropMax').valueAsNumber;
+        this.applyCropRangeToZoom(start, end);
+      }
       return;
     }
 
     const switchingFromHeatmap = this._lastSpectrumDisplayMode === 'heatmap';
-    const resetY = this._lastSpectrumDisplayMode !== displayMode || this.intensitySource !== s.rawMatrix;
-    this.intensitySource = s.rawMatrix;
+    const baseline = s.lastBaselineInfo;
+    const intensityMode = [displayMode, baseline?.method, baseline?.clampZero, baseline?.customValue].join('|');
+    const resetY = this.intensityMode !== intensityMode || sourceChanged;
+    this.intensityMode = intensityMode;
+    if (resetY || resetX) this.pendingIntensityBounds = null;
     this._lastSpectrumDisplayMode = displayMode;
 
     const series = [];
+    const spectralPoints = valueAt => {
+      const points = [];
+      let previous = -1;
+      for (const index of activeIndices) {
+        if (previous >= 0 && index > previous + 1) points.push([shiftAxis[previous + 1], null]);
+        points.push([shiftAxis[index], valueAt(index)]);
+        previous = index;
+      }
+      return points;
+    };
     const markAreaData = s.windows
       .filter(w => w.enabled)
       .map(w => ([
@@ -542,7 +660,7 @@ class RamanChartRenderer {
           name: `原始单谱 #${idx + 1}`,
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], preSpec[i]]),
+          data: spectralPoints(i => preSpec[i]),
           itemStyle: { color: '#94a3b8' },
           lineStyle: { width: 1.3, type: 'dashed', color: '#94a3b8' }
         });
@@ -550,7 +668,7 @@ class RamanChartRenderer {
           name: `扣除背底 #${idx + 1}`,
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], preSpec[i] - spectra[idx][i]]),
+          data: spectralPoints(i => preSpec[i] - spectra[idx][i]),
           itemStyle: { color: '#d97706' },
           lineStyle: { width: 1.6, type: 'dotted', color: '#d97706' }
         });
@@ -567,7 +685,7 @@ class RamanChartRenderer {
         name: showBaseCmp ? `扣背底净谱 #${idx + 1}` : `光谱 #${idx + 1}`,
         type: 'line',
         showSymbol: false,
-        data: activeIndices.map(i => [shiftAxis[i], spectra[idx][i]]),
+        data: spectralPoints(i => spectra[idx][i]),
         itemStyle: { color: accent },
         lineStyle: { width: 1.8, color: accent },
         markArea: { silent: true, data: markAreaData },
@@ -579,7 +697,7 @@ class RamanChartRenderer {
         name: '偏振调制幅度 (Max - Min)',
         type: 'line',
         showSymbol: false,
-        data: activeIndices.map(i => [shiftAxis[i], mod[i]]),
+        data: spectralPoints(i => mod[i]),
         lineStyle: { width: 1.8, color: '#7c3aed' },
         areaStyle: { color: 'rgba(124, 58, 237, 0.10)' },
         markArea: { silent: true, data: markAreaData }
@@ -590,14 +708,14 @@ class RamanChartRenderer {
           name: '最大包络',
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], max[i]]),
+          data: spectralPoints(i => max[i]),
           lineStyle: { width: 1, type: 'dashed', color: '#94a3b8' }
         });
         series.push({
           name: '最小包络',
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], min[i]]),
+          data: spectralPoints(i => min[i]),
           lineStyle: { width: 1, type: 'dashed', color: '#cbd5e1' }
         });
       }
@@ -608,7 +726,7 @@ class RamanChartRenderer {
           name: '扣背底前平均谱',
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], preSummary.mean[i]]),
+          data: spectralPoints(i => preSummary.mean[i]),
           itemStyle: { color: '#64748b' },
           lineStyle: { width: 1.35, type: 'dashed', color: '#64748b' }
         });
@@ -616,7 +734,7 @@ class RamanChartRenderer {
           name: '扣除背底均值',
           type: 'line',
           showSymbol: false,
-          data: activeIndices.map(i => [shiftAxis[i], baseMean ? baseMean[i] : (preSummary.mean[i] - mean[i])]),
+          data: spectralPoints(i => baseMean ? baseMean[i] : preSummary.mean[i] - mean[i]),
           itemStyle: { color: '#d97706' },
           lineStyle: { width: 1.7, type: 'dotted', color: '#d97706' }
         });
@@ -633,7 +751,7 @@ class RamanChartRenderer {
         name: showBaseCmp ? '扣背底净平均谱' : '平均光谱',
         type: 'line',
         showSymbol: false,
-        data: activeIndices.map(i => [shiftAxis[i], mean[i]]),
+        data: spectralPoints(i => mean[i]),
         itemStyle: { color: accent },
         lineStyle: { width: 1.8, color: accent },
         markArea: { silent: true, data: markAreaData },
@@ -661,10 +779,18 @@ class RamanChartRenderer {
       (previous.lo > previousDomain.min || previous.hi < previousDomain.max);
     this.intensityDomain = Number.isFinite(intensityMax - intensityMin)
       ? { min: intensityMin, max: intensityMax } : null;
+    this.intensityTraces = series;
     controls.hidden = !this.intensityDomain;
     const startValue = keepY ? Math.max(intensityMin, previous.lo) : intensityMin;
     const endValue = keepY ? Math.min(intensityMax, previous.hi) : intensityMax;
     const yZoomWindow = keepY && startValue < endValue ? { startValue, endValue } : { start: 0, end: 100 };
+    if (!keepY || !(startValue < endValue)) this.setIntensityHint();
+    let xZoomWindow = {};
+    if (resetX || switchingFromHeatmap) {
+      const startValue = Math.max(xMin, document.getElementById('ramanInputCropMin').valueAsNumber);
+      const endValue = Math.min(xMax, document.getElementById('ramanInputCropMax').valueAsNumber);
+      xZoomWindow = startValue < endValue ? { startValue, endValue } : { start: 0, end: 100 };
+    }
 
     s.spectrumChart.setOption({
       animation: false,
@@ -681,8 +807,8 @@ class RamanChartRenderer {
           const headerVal = Number.isFinite(shift) ? `${shift.toFixed(spec.decimals + 1)} ${spec.unit}${comp ? ` (${comp})` : ''}` : '';
           const lines = [`<strong>${headerVal}</strong>`];
           for (const p of params) {
-            const val = Number(p.value?.[1]);
-            lines.push(`${p.marker}${p.seriesName}: <strong>${Number.isFinite(val) ? val.toFixed(2) : ''}</strong>`);
+            const val = p.value?.[1];
+            lines.push(`${p.marker}${p.seriesName}: <strong>${Number.isFinite(val) ? Number(val.toPrecision(8)) : ''}</strong>`);
           }
           return lines.join('<br>');
         }
@@ -721,11 +847,11 @@ class RamanChartRenderer {
         scale: true,
         min: this.intensityDomain?.min ?? 'dataMin',
         max: this.intensityDomain?.max ?? 'dataMax',
-        axisLabel: { color: textColor, fontSize: 10 },
+        axisLabel: { color: textColor, fontSize: 10, formatter: value => Number(value.toPrecision(6)) },
         splitLine: { lineStyle: { color: gridColor } }
       },
       dataZoom: [
-        { id: 'spectrum-x-inside', type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
+        { id: 'spectrum-x-inside', type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false, ...xZoomWindow },
         {
           id: 'spectrum-x-slider',
           type: 'slider',
@@ -741,7 +867,8 @@ class RamanChartRenderer {
           backgroundColor: 'rgba(148, 163, 184, 0.08)',
           fillerColor: 'rgba(37, 99, 235, 0.16)',
           handleStyle: { color: accent, borderColor: accent },
-          textStyle: { color: textColor, fontSize: 10, fontWeight: 600 }
+          textStyle: { color: textColor, fontSize: 10, fontWeight: 600 },
+          ...xZoomWindow
         },
         {
           id: 'spectrum-y-slider',
@@ -767,12 +894,9 @@ class RamanChartRenderer {
       series
     }, switchingFromHeatmap ? true : { replaceMerge: ['series'] });
 
-    const activeIdx = s.summary?.activeIndices || [];
-    const xMin = activeIdx.length ? s.matrix.shiftAxis[activeIdx[0]] : s.matrix.shiftMin;
-    const xMax = activeIdx.length ? s.matrix.shiftAxis[activeIdx[activeIdx.length - 1]] : s.matrix.shiftMax;
-    s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
-    this.updateSpectrumZoomLabels(true);
-    this.updateIntensityInputs(resetY);
+    const zooms = s.spectrumChart.getOption().dataZoom;
+    this.updateSpectrumZoomLabels(true, zooms);
+    this.updateIntensityInputs(resetY, zooms);
   }
 
   openPeakInSpectraLab(win) {
@@ -972,7 +1096,9 @@ class RamanChartRenderer {
       const a = document.createElement('a');
       a.href = url;
       const axSpec = s.getAxisSpec();
-      a.download = `${axSpec.kind}_${s.formatAxisNum(win.center)}${axSpec.unit.replace(/[^a-z0-9]/gi, '')}_${plotType}.png`;
+      a.download = ExportNames.file(ExportNames.matrixSource(s.rawMatrix), plotType, 'png', {
+        qualifier: `${s.formatAxisNum(win.center)}${axSpec.unit.replace(/[^a-z0-9]/gi, '')}`
+      });
       a.click();
     });
   }

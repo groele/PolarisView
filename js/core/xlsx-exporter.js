@@ -104,7 +104,7 @@ class XlsxExporter {
       { name: 'Raw_Preprocessing', rows: rawRows },
       { name: 'Analysis_Recipe', rows: recipeRows }
     ]);
-    this.download(blob, `polarization_originpro_${this.fileStamp()}.xlsx`);
+    this.download(blob, ExportNames.file(cfg.source?.fileName, 'polarization_originpro', 'xlsx', { simulated: cfg.source?.dataKind === 'simulation' }));
     return true;
   }
 
@@ -326,8 +326,7 @@ class XlsxExporter {
   static exportRamanMultiPeak(payload) {
     const blob = this.buildRamanMultiPeakWorkbook(payload);
     if (!blob) return false;
-    const prefix = String(payload?.spectralMode || '').startsWith('pl_') ? 'pl' : 'raman';
-    this.download(blob, `${prefix}_multipeak_polar_${this.fileStamp()}.xlsx`);
+    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), 'multipeak_polar', 'xlsx'));
     return true;
   }
 
@@ -336,6 +335,11 @@ class XlsxExporter {
    * (after cosmic ray removal, wavenumber/eV calibration, and matrix baseline subtraction).
    */
   static buildProcessedMatrixWorkbook(payload) {
+    const sheets = this.buildProcessedSpectrumMatrixSheets(payload);
+    return sheets ? this.createWorkbook(sheets) : null;
+  }
+
+  static buildProcessedSpectrumMatrixSheets(payload) {
     const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode, provenance, exportScope, maskRemovedRows } = payload || {};
     if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) return null;
 
@@ -529,14 +533,14 @@ class XlsxExporter {
     }
 
     sheets.push({ name: 'Mean_Spectrum', rows: meanRows });
-    return this.createWorkbook(sheets);
+    return sheets;
   }
 
   static exportProcessedSpectrumMatrix(payload) {
     const blob = this.buildProcessedMatrixWorkbook(payload);
     if (!blob) return false;
-    const prefix = String(payload?.spectralMode || '').startsWith('pl_') ? 'pl' : 'raman';
-    this.download(blob, `${prefix}_processed_matrix_${this.fileStamp()}.xlsx`);
+    const suffix = payload.exportScope === 'cropped' ? 'processed_matrix_cropped' : 'processed_matrix_full';
+    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), suffix, 'xlsx'));
     return true;
   }
 
@@ -712,7 +716,6 @@ class XlsxExporter {
   static crc32(bytes) { let crc = -1; for (const b of bytes) { crc ^= b; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); } return (crc ^ -1) >>> 0; }
   static columnName(n) { let s = ''; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
   static escapeXml(s) { return s.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]); }
-  static fileStamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
   static download(blob, filename) { const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 0); }
 }
 

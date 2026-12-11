@@ -47,7 +47,7 @@ class SingleExportController {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `polarisview_recipe_${this.app.analysisId || 'analysis'}.json`;
+    link.download = ExportNames.file(this.app.sourceMetadata?.fileName, 'analysis_recipe', 'json');
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
@@ -123,7 +123,7 @@ class SingleExportController {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'polarization_comprehensive_analysis.csv';
+    link.download = ExportNames.file(provenance.source?.fileName, 'polarization_analysis', 'csv', { simulated: provenance.source?.dataKind === 'simulation' });
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

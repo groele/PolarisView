@@ -47,7 +47,8 @@ const results = [
   await checkHtmlPage('index.html'),
   await checkHtmlPage('spectralab.html'),
   await checkHtmlPage('manual.html'),
-  await checkHtmlPage('experiment-tools.html')
+  await checkHtmlPage('experiment-tools.html'),
+  await checkHtmlPage('matrix-filter.html')
 ];
 
 const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));

@@ -12,6 +12,11 @@ await load('js/core/data-quality.js', 'DataQuality', 'DataQualityTest');
 await load('js/algorithms/baseline-engine.js', 'BaselineEngine', 'BaselineEngineTest');
 await load('js/algorithms/malus-fitter.js', 'MalusFitter', 'MalusFitterTest');
 await load('js/core/xlsx-exporter.js', 'XlsxExporter', 'XlsxExporterTest');
+await load('js/core/export-names.js', 'ExportNames', 'ExportNamesTest');
+
+assert.equal(ExportNamesTest.file('C:\\仪器数据\\样片.A 90 Deg.txt', 'filtered', 'xlsx'), '样片.A 90 Deg_filtered.xlsx');
+assert.equal(ExportNamesTest.file('sample.polaris.json', '', 'polaris.json'), 'sample.polaris.json');
+assert.equal(ExportNamesTest.file('Recording 03.xlsx', 'filtered', 'csv', { qualifier: 'Group_2' }), 'Recording 03_Group_2_filtered.csv');
 
 const headerCase = DataParserTest.parseRawDataDetailed('Sample 1, angle 0, counts 7119\n1,7191\n2,7152', 10);
 assert.equal(headerCase.points.length, 2);
@@ -89,7 +94,8 @@ assert.match(workbookText, /Analysis_Recipe/);
 assert.doesNotMatch(workbookText, /xl\/charts|xl\/drawings/);
 
 let blockedWorkbook = null;
-XlsxExporterTest.download = blob => { blockedWorkbook = blob; };
+let workbookName;
+XlsxExporterTest.download = (blob, name) => { blockedWorkbook = blob; workbookName = name; };
 assert.equal(XlsxExporterTest.exportPolarization({
   rawBaselineResult: {
     rawPoints: [{ rawX: 0, angle: 0, y: 10 }],
@@ -98,8 +104,9 @@ assert.equal(XlsxExporterTest.exportPolarization({
   stats: { stepStats: [{ relAngle: 0, values: [10], mean: 9876.5, sd: 0, se: null, rsd: 0, n: 1 }], summary: {} },
   fitResult: null,
   qualityAudit: { claimLevel: 'blocked', issues: [] },
-  provenance: { analysisMode: 'legacy_sliding' }
+  provenance: { analysisMode: 'legacy_sliding', source: { fileName: '样片.A.csv' } }
 }), true);
+assert.equal(workbookName, '样片.A_polarization_originpro.xlsx');
 const blockedText = new TextDecoder().decode(new Uint8Array(await blockedWorkbook.arrayBuffer()));
 assert.doesNotMatch(blockedText, /9876\.5/);
 assert.match(blockedText, /not reportable/);
