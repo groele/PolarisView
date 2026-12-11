@@ -83,9 +83,9 @@ class RamanChartRenderer {
       const pxLow = s.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xLow);
       const pxHigh = s.spectrumChart.convertToPixel({ xAxisIndex: 0 }, xHigh);
       if (!Number.isFinite(pxLow) || !Number.isFinite(pxHigh)) continue;
-      if (Math.abs(px - pxLow) <= edgeTol) return { win, mode: 'resize-left' };
-      if (Math.abs(px - pxHigh) <= edgeTol) return { win, mode: 'resize-right' };
-      if (px > pxLow && px < pxHigh) return { win, mode: 'move' };
+      if (!s.hwLocked && Math.abs(px - pxLow) <= edgeTol) return { win, mode: 'resize-left' };
+      if (!s.hwLocked && Math.abs(px - pxHigh) <= edgeTol) return { win, mode: 'resize-right' };
+      if (px >= pxLow - (s.hwLocked ? edgeTol : 0) && px <= pxHigh + (s.hwLocked ? edgeTol : 0)) return { win, mode: 'move' };
     }
     return null;
   }
@@ -208,8 +208,10 @@ class RamanChartRenderer {
       const snappedShift = Number(this.snapToLocalPeak(rawShift).toFixed(spec.decimals + 1));
 
       if (clickAction === 'create' || s.windows.length === 0) {
-        s.addWindow(snappedShift, spec.defaultHalfWidth);
-        s.showToast(`已新建窗口 ${s.formatAxisNum(snappedShift)} ${spec.unit}`);
+        const active = s.getActiveWindow();
+        const hw = (s.hwLocked && active) ? active.halfWidth : spec.defaultHalfWidth;
+        s.addWindow(snappedShift, hw);
+        s.showToast(`已新建窗口 ${s.formatAxisNum(snappedShift)} ± ${s.formatAxisNum(hw, true)} ${spec.unit}`);
       } else {
         const target = s.getActiveWindow();
         target.center = snappedShift;
@@ -232,8 +234,10 @@ class RamanChartRenderer {
       const prec = spec.decimals + 1;
       const lockedPeak = this.isSymPeakLockEnabled() ? this.findPeakInRange(x1, x2) : null;
       const center = Number((lockedPeak !== null ? lockedPeak : ((x1 + x2) / 2)).toFixed(prec));
-      const halfWidth = Number(Math.max(spec.minHalfWidth, span / 2).toFixed(prec));
       const target = s.getActiveWindow();
+      const halfWidth = (s.hwLocked && target)
+        ? target.halfWidth
+        : Number(Math.max(spec.minHalfWidth, span / 2).toFixed(prec));
       if (target) {
         target.center = center;
         target.halfWidth = halfWidth;
@@ -242,7 +246,7 @@ class RamanChartRenderer {
         s.addWindow(center, halfWidth);
       }
       s.spectrumChart.dispatchAction({ type: 'brush', areas: [] });
-      s.showToast(`${lockedPeak !== null ? '已锁峰对称框选' : '已框选区间'} ${s.formatAxisNum(center)} ± ${s.formatAxisNum(halfWidth, true)} ${spec.unit}`);
+      s.showToast(`${lockedPeak !== null ? '已锁峰对称框选' : '已框选区间'} ${s.formatAxisNum(center)} ± ${s.formatAxisNum(halfWidth, true)} ${spec.unit}${s.hwLocked ? '（半缝宽已锁定）' : ''}`);
       s.recomputeAndRender();
     });
 
@@ -267,16 +271,14 @@ class RamanChartRenderer {
     const spec = s.getAxisSpec();
     const startRounded = Number(startVal.toFixed(spec.decimals));
     const endRounded = Number(endVal.toFixed(spec.decimals));
-    const fullMin = Number(min.toFixed(spec.decimals));
-    const fullMax = Number(max.toFixed(spec.decimals));
-    const isCropped = (startRounded - fullMin) > (spec.centerFineStep * 0.5) || (fullMax - endRounded) > (spec.centerFineStep * 0.5);
-    s.currentZoomBounds = { start: startRounded, end: endRounded, fullMin, fullMax, isCropped };
+    const isCropped = startVal > min || endVal < max;
+    s.currentZoomBounds = { start: startVal, end: endVal, fullMin: min, fullMax: max, isCropped };
 
     const cropMinEl = document.getElementById('ramanInputCropMin');
     const cropMaxEl = document.getElementById('ramanInputCropMax');
     const cropBadge = document.getElementById('ramanCropBadge');
-    if (cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startRounded);
-    if (cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endRounded);
+    if (cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startVal);
+    if (cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endVal);
     if (cropBadge) cropBadge.textContent = isCropped ? `${startRounded} ~ ${endRounded} ${spec.unit}` : '全范围';
 
     const minStr = `${startRounded} ${spec.unit}`;
@@ -345,7 +347,7 @@ class RamanChartRenderer {
       for (let r = 0; r < spectra.length; r += stepRow) sampledRows.push(r);
       const xLabels = sampledIdx.map(i => Number(shiftAxis[i].toFixed(spec.decimals)));
       const yLabels = sampledRows.map((si) => {
-        const rawOpt = polarCfg.startAngle + si * polarCfg.stepAngle * polarCfg.opticalFactor * rotDir;
+        const rawOpt = (polarCfg.startAngle + si * polarCfg.stepAngle) * polarCfg.opticalFactor * rotDir;
         const calOpt = rawOpt + (polarCfg.angleOffset || 0);
         return `${Number(calOpt.toFixed(1))}°`;
       });
@@ -681,16 +683,16 @@ class RamanChartRenderer {
     const container = document.getElementById('ramanPreviewContainer');
     if (!s.matrix || !s.extractedList) return;
 
-    const enabled = s.extractedList.filter(item => item.win.enabled);
+    const enabled = s.extractedList.filter(item => item.win.enabled && item.result.window.valid);
     if (enabled.length === 0) {
       container.className = 'raman-preview-grid single-overlay';
-      container.innerHTML = '<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>请至少启用一个峰位窗口</strong></div>';
+      container.innerHTML = '<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>请启用有效的峰位窗口</strong></div>';
       return;
     }
 
     if (s.matrix.isSingleSpectrum) {
       container.className = 'raman-preview-grid single-overlay';
-      container.innerHTML = `<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>当前为单条光谱（无偏振角度序列）</strong><span>${enabled.map(e => `${e.win.name}: ${e.result.rawSeries[0].y.toFixed(1)}`).join(' ｜ ')}</span></div>`;
+      container.innerHTML = `<div class="empty-workspace-state" style="position:static;transform:none;padding:2rem 1rem;"><strong>当前为单条光谱（无偏振角度序列）</strong><span>${enabled.map(e => `${s.escapeHtml(e.win.name)}: ${e.result.rawSeries[0].y.toFixed(1)}`).join(' ｜ ')}</span></div>`;
       return;
     }
 

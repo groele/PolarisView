@@ -6,6 +6,7 @@
   <title>PolarisView | 偏振数据分析</title>
   <meta name="description" content="透明、可复现的光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="styles/style.css">
   <link rel="stylesheet" href="css/raman-integrated.css">
   <link rel="stylesheet" href="css/hwp-sim.css">
   <link rel="stylesheet" href="css/waveplate-poincare.css">
@@ -51,12 +52,14 @@
   <div class="app-container">
     <!-- 顶部导航栏 -->
     <header class="app-header">
-      <div class="brand-section">
-        <div class="logo-icon"><svg class="brand-icon"><use href="#i-polar"/></svg></div>
-        <h1 class="brand-title">PolarisView <span>光学偏振工作台</span></h1>
-      </div>
       <div class="header-actions">
         <button id="workspaceGuide" class="btn btn-secondary btn-sm" type="button" hidden>相关知识</button>
+        <div class="project-file-actions" role="group" aria-label="项目文件">
+          <button id="btnOpenProjectFile" class="btn btn-secondary btn-sm" type="button" data-open-project-file aria-keyshortcuts="Control+O Meta+O" title="从任意文件夹打开单个 .polaris.json 项目">打开项目文件</button>
+          <button id="btnSaveProjectArchive" data-save-project-file class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+S Meta+S" title="保存当前项目文件">保存项目</button>
+          <button id="btnSaveProjectAs" class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+Shift+S Meta+Shift+S" title="将当前项目另存为文件">另存为</button>
+        </div>
+        <button id="btnOpenProjectArchive" class="btn btn-secondary btn-sm" type="button" title="打开本地历史项目库">历史项目<span id="projectArchiveCountBadge" class="archive-count-badge" hidden></span></button>
         <details id="workspaceExports" class="workspace-exports">
           <summary class="btn btn-secondary btn-sm"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg>导出</summary>
           <div class="workspace-export-options">
@@ -75,6 +78,10 @@
           </div>
         </details>
         <button id="themeToggle" class="btn btn-secondary btn-sm" title="切换暗室荧光实验/明亮主题"><svg class="ui-icon"><use href="#i-moon"/></svg>暗色模式</button>
+      </div>
+      <div class="brand-section">
+        <h1 class="brand-title">PolarisView <span>光学偏振工作台</span></h1>
+        <div class="logo-icon"><svg class="brand-icon"><use href="#i-polar"/></svg></div>
       </div>
     </header>
     <nav class="workspace-nav" aria-label="PolarisView 工作区">
@@ -942,9 +949,8 @@
                   </div>
 
                   <div style="display:flex;gap:0.35rem;margin-top:0.3rem;">
-                    <button id="ramanBtnExportSnapshot" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="将原始光谱矩阵、峰窗口、扣背底、校准与裁剪参数完整保存为离线工程快照">保存工程快照</button>
-                    <button id="ramanBtnImportSnapshot" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="载入离线工程快照 (.polaris.json) 并完整还原分析现场">载入工程快照</button>
-                    <input id="ramanSnapshotInput" type="file" accept=".json" style="display:none;">
+                    <button id="ramanBtnExportSnapshot" data-save-project-file class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="保存当前项目文件及处理参数">保存项目</button>
+                    <button id="ramanBtnImportSnapshot" class="btn btn-secondary btn-xs" type="button" data-open-project-file title="打开单个 PolarisView 项目文件">打开项目文件</button>
                   </div>
 
                   <div style="margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border-subtle);">
@@ -1395,6 +1401,7 @@
                 <span style="font-size:0.72rem;color:var(--text-muted);">±</span>
                 <input type="number" id="ramanInputQuickHw" class="num-input raman-mono" step="0.5" min="0.001" value="5.0" aria-label="半缝宽数值" style="width:62px;padding:0.16rem 0.35rem;font-size:0.74rem;text-align:right;">
                 <span id="ramanLblQuickHw" class="raman-mono" style="font-size:0.72rem;color:var(--text-muted);">cm⁻¹</span>
+                <button id="ramanBtnLockHw" class="btn btn-secondary btn-xs" type="button" aria-pressed="false" title="锁定当前半缝宽，防止拖拽边缘、快捷键或框选意外改动，新建窗口也自动沿用该半缝宽">锁定缝宽</button>
                 <button id="ramanBtnSyncHwAll" class="btn btn-secondary btn-xs" type="button" title="将当前半缝宽一键同步到全部峰位窗口">同步全部</button>
               </div>
             </div>
@@ -2743,9 +2750,66 @@
     </div>
   </dialog>
 
+  <input id="projectOpenFileInput" type="file" accept=".polaris.json,.json" hidden>
+  <dialog id="projectArchiveDialog" class="raman-paste-dialog" aria-labelledby="projectArchiveTitle">
+    <div class="raman-modal-card archive-panel">
+      <header class="archive-heading">
+        <h2 id="projectArchiveTitle">科研项目存档</h2>
+        <button id="btnCloseProjectArchive" class="btn btn-secondary btn-sm" type="button" aria-label="关闭科研项目存档">关闭</button>
+      </header>
+
+      <section id="projectArchiveSaveSection" class="archive-section" aria-labelledby="archiveSaveTitle">
+        <h3 id="archiveSaveTitle">保存当前工作区</h3>
+        <p id="projectArchiveCtxHint">载入数据后可保存工程快照。</p>
+        <div class="archive-fields">
+          <label>项目名称<input id="projectArchiveTitleInput" type="text" class="input-text" maxlength="120" placeholder="样品、温度或扫描批次"></label>
+          <label>实验备注<input id="projectArchiveNoteInput" type="text" class="input-text" maxlength="1000" placeholder="功率、曝光或校准条件"></label>
+        </div>
+        <div class="archive-actions">
+          <button id="btnArchiveConfirmSave" class="btn btn-primary btn-sm" type="button">保存到历史库</button>
+          <button id="btnArchiveUpdateCurrent" class="btn btn-primary btn-sm" type="button" hidden>保存新修订</button>
+          <button id="btnArchiveSaveAs" class="btn btn-secondary btn-sm" type="button">另存项目文件</button>
+          <button id="btnArchiveSaveDownload" class="btn btn-secondary btn-sm" type="button">下载项目文件</button>
+        </div>
+      </section>
+
+      <section class="archive-section" aria-labelledby="archiveRestoreTitle">
+        <h3 id="archiveRestoreTitle">打开文件与历史记录</h3>
+        <div class="archive-actions">
+          <button id="btnArchiveOpenFile" class="btn btn-primary btn-sm" type="button" data-open-project-file>打开项目文件</button>
+          <button id="btnArchiveImportFile" class="btn btn-secondary btn-sm" type="button">导入到历史库</button>
+          <button id="btnArchiveExportAll" class="btn btn-secondary btn-sm" type="button">备份全部历史</button>
+          <input id="projectArchiveFileInput" type="file" accept=".json,.polaris.json,.polaris-bundle.json" multiple hidden>
+        </div>
+        <p>打开单个 .polaris.json 会恢复工作区。导入可选择多个项目文件或历史备份包。</p>
+        <div class="archive-history-restore">
+          <label for="projectArchiveImportScope">历史记录打开范围</label>
+          <select id="projectArchiveImportScope" class="select-input" aria-describedby="archiveRestoreHelp">
+            <option value="full">完整恢复</option>
+            <option value="params_only">仅套用处理与偏移参数</option>
+            <option value="windows_only">仅替换峰位窗口</option>
+          </select>
+        </div>
+        <p id="archiveRestoreHelp">完整恢复会替换目标工作区数据。</p>
+        <div class="archive-filters">
+          <input id="projectArchiveSearch" type="search" class="input-text" placeholder="搜索项目、备注或来源文件" aria-label="搜索历史项目">
+          <select id="projectArchiveFilter" class="select-input" aria-label="筛选工作区类型">
+            <option value="all">全部类型</option>
+            <option value="raman">Raman / PL</option>
+            <option value="single">单通道偏振</option>
+          </select>
+        </div>
+      </section>
+
+      <div id="projectArchiveStatus" class="archive-status" role="status" aria-live="polite">历史库保存在此浏览器配置中，项目文件可离线备份。</div>
+      <div id="projectArchiveList" class="archive-list" role="region" aria-label="历史项目列表" tabindex="0"></div>
+    </div>
+  </dialog>
+
   <!-- 引入模块化脚本体系 -->
   <script src="echarts.min.js"></script>
   <script src="js/core/perf-utils.js"></script>
+  <script src="js/core/project-archive.js"></script>
   <script src="js/core/presets-data.js"></script>
   <script src="js/core/parser.js"></script>
   <script src="js/core/data-quality.js"></script>

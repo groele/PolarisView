@@ -76,6 +76,20 @@ class RamanWindowManager {
     s.activeWindowId = id;
   }
 
+  replaceWindows(windows, activeIndex = 0) {
+    const s = this.studio;
+    s.windows = [];
+    s.nextWinId = 1;
+    s.activeWindowId = null;
+    for (const item of windows) {
+      this.addWindow(item.center, item.halfWidth, item.customNamed ? item.name : null,
+        item.method, item.enabled !== false, item.color || null);
+      // Unit conversion can create a valid width below the current interactive slider's minimum.
+      s.windows.at(-1).halfWidth = item.halfWidth;
+    }
+    s.activeWindowId = s.windows[activeIndex]?.id || s.windows[0]?.id || null;
+  }
+
   syncAutoWindowName(win) {
     if (win && !win.customNamed) {
       const spec = this.studio.getAxisSpec();
@@ -92,7 +106,12 @@ class RamanWindowManager {
     const payload = s.windows.map(({ name, customNamed, center, halfWidth, method, enabled, color }) => ({
       name, customNamed: Boolean(customNamed), center, halfWidth, method, enabled, color
     }));
-    localStorage.setItem('polarisview_raman_window_preset', JSON.stringify(payload));
+    try {
+      localStorage.setItem('polarisview_raman_window_preset', JSON.stringify({ spectralMode: s.spectralMode, windows: payload }));
+    } catch (error) {
+      s.showToast('峰位预设保存失败：' + error.message, true);
+      return;
+    }
     s.showToast(`已保存 ${payload.length} 个峰位窗口为默认预设`);
   }
 
@@ -105,27 +124,22 @@ class RamanWindowManager {
         s.showToast('尚未保存过峰位预设');
         return;
       }
-      const list = JSON.parse(raw);
+      const preset = JSON.parse(raw);
+      const list = Array.isArray(preset) ? preset : preset?.windows;
+      window.ProjectArchive.validateWindows(list);
+      if (!Array.isArray(preset) && preset.spectralMode !== s.spectralMode) {
+        throw new Error('峰位预设的横轴单位与当前数据不同。');
+      }
+      if (Array.isArray(preset) && !window.confirm('旧预设未记录单位，请确认其峰位使用当前横轴单位 ' + s.getAxisSpec().unit + '。')) return;
       if (!Array.isArray(list) || list.length === 0) {
         s.showToast('已保存的峰位预设为空');
         return;
       }
-      s.windows = [];
-      s.nextWinId = 1;
-      for (const item of list) {
-        this.addWindow(
-          item.center,
-          item.halfWidth || 5,
-          item.customNamed ? item.name : null,
-          item.method || 'area_local_bg',
-          item.enabled !== false,
-          item.color || null
-        );
-      }
+      this.replaceWindows(list);
       s.recomputeAndRender();
       s.showToast(`已载入 ${s.windows.length} 个预设峰位窗口`);
-    } catch (_) {
-      s.showToast('读取峰位预设失败');
+    } catch (error) {
+      s.showToast('读取峰位预设失败：' + error.message, true);
     }
   }
 
@@ -133,7 +147,6 @@ class RamanWindowManager {
     if (stats.extinctionRatio !== null && Number.isFinite(stats.extinctionRatio)) {
       return stats.extinctionRatio > 999 ? '>999' : stats.extinctionRatio.toFixed(1);
     }
-    if (stats.fitMax > 0 && stats.fitMin <= 1e-4) return '>100 (高消光)';
     return '--';
   }
 
@@ -184,6 +197,19 @@ class RamanWindowManager {
         hwInput.value = s.formatAxisNum(active.halfWidth, true);
       }
     }
+    const hwLocked = Boolean(s.hwLocked);
+    hwSlider.disabled = hwLocked;
+    if (hwInput) hwInput.disabled = hwLocked;
+    const hwMinus = document.getElementById('ramanBtnHwMinus');
+    const hwPlus = document.getElementById('ramanBtnHwPlus');
+    if (hwMinus) hwMinus.disabled = hwLocked;
+    if (hwPlus) hwPlus.disabled = hwLocked;
+    const lockBtn = document.getElementById('ramanBtnLockHw');
+    if (lockBtn) {
+      lockBtn.setAttribute('aria-pressed', String(hwLocked));
+      lockBtn.classList.toggle('raman-active-toggle', hwLocked);
+      lockBtn.textContent = hwLocked ? '已锁定 🔒' : '锁定缝宽';
+    }
     document.getElementById('ramanLblQuickHw').textContent = spec.unit;
   }
 
@@ -198,7 +224,8 @@ class RamanWindowManager {
     const spec = s.getAxisSpec();
     container.innerHTML = '';
     s.windows.forEach((win, idx) => {
-      const st = s.extractedList?.find(e => e.win.id === win.id)?.result?.stats;
+      const result = s.extractedList?.find(e => e.win.id === win.id)?.result;
+      const st = result?.stats;
       const thetaStr = st?.thetaMax !== null && st?.thetaMax !== undefined ? `θmax ${st.thetaMax.toFixed(1)}°` : '';
       const r2Str = st?.rSquaredPercent !== null && st?.rSquaredPercent !== undefined ? `R² ${st.rSquaredPercent.toFixed(1)}%` : '';
       const companion = RamanEngine.formatCompanionUnit(win.center, spec.id);
@@ -215,7 +242,7 @@ class RamanWindowManager {
             <input type="text" class="raman-peak-name" value="${s.escapeHtml(win.name)}" aria-label="峰位窗口 ${idx + 1} 名称">
           </div>
           <div class="raman-card-actions">
-            <button class="btn btn-secondary btn-xs win-send" type="button" title="将主光谱矩阵的峰窗口序列发送至单通道分析" ${s.rawMatrix.isSingleSpectrum ? 'disabled' : ''}>送至单通道</button>
+            <button class="btn btn-secondary btn-xs win-send" type="button" title="将主光谱矩阵的峰窗口序列发送至单通道分析" ${s.rawMatrix.isSingleSpectrum || result?.window.valid === false ? 'disabled' : ''}>送至单通道</button>
             <button class="btn btn-secondary btn-xs win-del" type="button" aria-label="删除峰位窗口 ${idx + 1}">×</button>
           </div>
         </div>
@@ -226,10 +253,12 @@ class RamanWindowManager {
           </div>
           <div>
             <label class="form-label" for="ramanWinHalfWidth${win.id}">半缝宽 ${spec.hwSymbol} (${spec.unit})</label>
-            <input id="ramanWinHalfWidth${win.id}" type="number" class="input-text win-hw" value="${win.halfWidth}" step="${spec.hwStep}" min="${spec.minHalfWidth}">
+            <input id="ramanWinHalfWidth${win.id}" type="number" class="input-text win-hw" value="${win.halfWidth}" step="${spec.hwStep}" min="${spec.minHalfWidth}" ${s.hwLocked ? 'disabled' : ''}>
           </div>
         </div>
         <div class="raman-peak-foot">
+          ${result?.window.reason ? `<span class="raman-peak-warning" role="status">${s.escapeHtml(result.window.reason)}</span>` : ''}
+          ${st?.negativeOvershootCount ? `<span class="raman-peak-warning">${st.negativeOvershootCount} 条谱触发负值保护</span>` : ''}
           <select class="select-input win-method" aria-label="提取方式">
             <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>积分面积(扣基线)</option>
             <option value="area_min_bg" ${win.method === 'area_min_bg' ? 'selected' : ''}>底线积分(抗邻峰)</option>
@@ -318,6 +347,7 @@ class RamanWindowManager {
     tbody.innerHTML = '';
     for (const { win, result, depolRatio } of enabled) {
       const st = result.stats;
+      const unavailable = result.window.valid === false;
       const tr = document.createElement('tr');
       const cohVal = st.cycleCoherence;
       const cohStr = cohVal !== null && cohVal !== undefined ? cohVal.toFixed(3) : '--';
@@ -337,12 +367,12 @@ class RamanWindowManager {
         <td>${decayStr}</td>
         <td style="font-weight:600;color:#ea580c;">${depolStr}</td>
         <td>${st.rmse !== null ? st.rmse.toFixed(2) : '--'}</td>
-        <td>${s.escapeHtml(st.symmetryLabel)}</td>
+        <td>${s.escapeHtml(unavailable ? result.window.reason : st.symmetryLabel)}</td>
         <td>
           <div style="display:flex;gap:0.25rem;">
-            <button class="btn btn-secondary btn-xs tbl-copy" type="button">复制</button>
-            <button class="btn btn-secondary btn-xs tbl-overlay" type="button" title="直接送入样品显微照片叠加视图">叠图</button>
-            <button class="btn btn-secondary btn-xs tbl-send" type="button">单通道</button>
+            <button class="btn btn-secondary btn-xs tbl-copy" type="button" ${unavailable ? 'disabled' : ''}>复制</button>
+            <button class="btn btn-secondary btn-xs tbl-overlay" type="button" ${unavailable ? 'disabled' : ''} title="直接送入样品显微照片叠加视图">叠图</button>
+            <button class="btn btn-secondary btn-xs tbl-send" type="button" ${unavailable ? 'disabled' : ''}>单通道</button>
           </div>
         </td>
       `;

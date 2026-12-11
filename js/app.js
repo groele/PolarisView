@@ -572,7 +572,9 @@ class PolarizationApp {
       sizeBytes: Number.isFinite(source.sizeBytes) ? source.sizeBytes : new Blob([text || '']).size,
       lastModified: source.lastModified || '',
       encoding: source.encoding || 'text',
-      sha256: '',
+      sha256: source.sha256 || '',
+      hashBasis: source.hashBasis || 'input_text_utf8',
+      ...(source.sheetName ? { sheetName: source.sheetName, workbook: source.workbook || null } : {}),
       ...(source.dataKind ? { dataKind: source.dataKind } : {}),
       ...(source.label ? { label: source.label } : {}),
       ...(source.origin ? { origin: source.origin, angleBasis: source.angleBasis, angleUnit: source.angleUnit,
@@ -580,18 +582,18 @@ class PolarizationApp {
     };
     this.analysisId = '';
     this.processAndRender(strict);
-    this.refreshFingerprint(text || '');
+    this.fingerprintPromise = this.refreshFingerprint(text || '', source.sha256);
     this.updateSourceFingerprintDisplay();
   }
 
-  tryRouteMatrixText(text, sourceName = '多列光谱矩阵', restoreInput = false) {
+  tryRouteMatrixText(text, sourceName = '多列光谱矩阵', restoreInput = false, source = null) {
     if (!text || typeof XlsxReader === 'undefined' || !window.ramanStudio) return false;
     const rows = XlsxReader.parseDelimitedText(text);
     if (!XlsxReader.hasMatrixColumns(rows)) return false;
     this.dataImportId++;
     if (restoreInput) document.getElementById('rawDataInput').value = this.currentRawText;
     try {
-      window.ramanStudio.loadPastedText(text, sourceName);
+      window.ramanStudio.loadPastedText(text, sourceName, source);
       window.ramanStudio.setWorkspaceMode('raman');
     } catch (err) {
       window.ramanStudio.showToast(`光谱导入失败：${err.message || err}`, true);
@@ -599,14 +601,13 @@ class PolarizationApp {
     return true;
   }
 
-  async refreshFingerprint(text) {
+  async refreshFingerprint(text, originalHash = '') {
     const requestId = (this.fingerprintRequestId || 0) + 1;
     this.fingerprintRequestId = requestId;
     try {
-      const bytes = new TextEncoder().encode(text);
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hash = originalHash || await window.ProjectArchive.sha256(text);
       if (requestId !== this.fingerprintRequestId) return;
-      this.sourceMetadata.sha256 = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+      this.sourceMetadata.sha256 = hash;
       const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
       this.analysisId = `PV-${stamp}-${this.sourceMetadata.sha256.slice(0, 8)}`;
       if (this.parsedState?.provenance) {
@@ -637,32 +638,36 @@ class PolarizationApp {
     studio.showToast(`正在读取 ${file.name}…`);
     try {
       let content;
-      let encoding;
+      let source;
+      XlsxReader.validateFileList(files);
+      const buffer = await file.arrayBuffer();
       if (/\.xlsx$/i.test(file.name)) {
-        const book = await XlsxReader.parseXlsxBuffer(await file.arrayBuffer());
+        const [book, original] = await Promise.all([
+          XlsxReader.parseXlsxBuffer(buffer), studio.io.describeSource(file, buffer, 'XLSX')
+        ]);
         if (requestId !== this.dataImportId) return;
         const sheetName = book.sheetNames.find(name => book.sheets[name].some(row => Number.isFinite(XlsxReader.numericCell(row[0]))));
         if (!sheetName) throw new Error('工作簿没有包含有效数值的数据表。');
         const rows = book.sheets[sheetName];
         if (XlsxReader.hasMatrixColumns(rows)) {
-          studio.applyWorkbook(book, file.name, sheetName);
+          studio.applyWorkbook(book, file.name, sheetName, original);
           studio.setWorkspaceMode('raman');
           studio.showToast(`已导入光谱矩阵：${file.name}`);
           return;
         }
-        const numericRows = rows.filter(row => Number.isFinite(XlsxReader.numericCell(row[0])));
-        const rowWithIntensity = numericRows.find(row => row.slice(1).some(cell => Number.isFinite(XlsxReader.numericCell(cell))));
-        const intensityColumn = rowWithIntensity?.findIndex((cell, col) => col > 0 && Number.isFinite(XlsxReader.numericCell(cell))) ?? -1;
-        content = intensityColumn > 0
-          ? numericRows.filter(row => Number.isFinite(XlsxReader.numericCell(row[intensityColumn])))
-            .map(row => `${XlsxReader.numericCell(row[0])}\t${XlsxReader.numericCell(row[intensityColumn])}`).join('\n')
-          : numericRows.map(row => String(XlsxReader.numericCell(row[0]))).join('\n');
-        encoding = 'XLSX';
+        const twoColumns = XlsxReader.buildSpectralMatrix(rows, file.name, {}, { allowRepeatedAxis: true });
+        if (twoColumns.spectrumCount !== 1) throw new Error('单通道工作表须包含一列横轴和一列强度。');
+        // Keep the acquisition row order, including repeated X values, for single-channel scans.
+        const xRows = rows.filter(row => Number.isFinite(XlsxReader.numericCell(row[0])));
+        const col = twoColumns.importDiagnostics.retainedIntensityColumns[0] - 1;
+        content = xRows.map(row => XlsxReader.numericCell(row[0]) + '\t' + XlsxReader.numericCell(row[col])).join('\n');
+        source = { ...original, sheetName, workbook: book.sheetDiagnostics?.[sheetName] || null };
       } else {
-        const decoded = await XlsxReader.readTextFile(file);
+        const { text, encoding } = await XlsxReader.readTextFile(file, buffer);
+        source = await studio.io.describeSource(file, buffer, encoding);
         if (requestId !== this.dataImportId) return;
-        ({ text: content, encoding } = decoded);
-        if (this.tryRouteMatrixText(content, file.name)) return;
+        content = text;
+        if (this.tryRouteMatrixText(content, file.name, false, source)) return;
       }
 
       const mult = parseFloat(document.getElementById('angleMultiplier').value);
@@ -671,13 +676,7 @@ class PolarizationApp {
       document.getElementById('rawDataInput').value = content;
       document.getElementById('presetSelector').value = '';
       this.store.setState({ currentDatasetName: file.name });
-      this.ingestText(content, mult, {
-        sourceType: 'file',
-        fileName: file.name,
-        sizeBytes: file.size,
-        lastModified: file.lastModified ? new Date(file.lastModified).toISOString() : '',
-        encoding
-      }, parsed);
+      this.ingestText(content, mult, { ...source, sourceType: 'file' }, parsed);
       studio.showToast(`已导入：${file.name}（${parsed.points.length} 个有效点）`);
     } catch (err) {
       if (requestId === this.dataImportId) {
@@ -835,6 +834,9 @@ class PolarizationApp {
       const excludedGroups = groups.filter(g => this.analysisGroupVisibility[g.id] === false);
       const inputAudit = DataQuality.auditInput(this.currentRawPoints, multiplier);
       inputAudit.parserDiagnostics = this.parserDiagnostics;
+      if (this.parserDiagnostics.unavailable) {
+        inputAudit.issues.push({ severity: 'warn', text: '源归档缺少解析日志，无法核对原始导入中的拒绝行。' });
+      }
       if (this.parserDiagnostics.rejectedLines > 0) {
         inputAudit.issues.push({ severity: 'warn', text: `导入时拒绝 ${this.parserDiagnostics.rejectedLines} 行；请在导入诊断中核对原因。` });
       }

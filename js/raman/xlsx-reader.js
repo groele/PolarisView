@@ -5,6 +5,13 @@
  */
 
 class XlsxReader {
+  static get MAX_FILE_BYTES() { return 64 * 1024 * 1024; }
+
+  static validateFileList(files) {
+    if (files.length > 256 || files.reduce((bytes, item) => bytes + item.size, 0) > this.MAX_FILE_BYTES) {
+      throw new Error('单次导入限 256 个文件及合计 64 MiB，请拆分数据批次。');
+    }
+  }
   /**
    * Parse an ArrayBuffer of an .xlsx file into { sheetNames, sheets }.
    * Each sheet is { name, rows: (number|string|null)[][] }.
@@ -55,27 +62,32 @@ class XlsxReader {
       }
     }
 
-    const sheets = {};
+    const sheets = Object.create(null);
+    const sheetDiagnostics = Object.create(null);
     const sheetNames = [];
     for (const def of sheetDefs) {
       const bytes = entries.get(def.path);
       if (!bytes) continue;
-      const rows = this.parseWorksheetXml(decoder.decode(bytes), sharedStrings);
+      if (Object.hasOwn(sheets, def.name)) throw new Error('XLSX 中存在重复工作表名。');
+      const xml = decoder.decode(bytes);
+      const rows = this.parseWorksheetXml(xml, sharedStrings);
+      sheetDiagnostics[def.name] = { formulaCells: [...xml.matchAll(/<f(?:\s|>)/g)].length };
       sheetNames.push(def.name);
       sheets[def.name] = rows;
     }
 
     if (sheetNames.length === 0) throw new Error('XLSX 文件中未找到可读取的工作表');
-    return { sheetNames, sheets };
+    return { sheetNames, sheets, sheetDiagnostics };
   }
 
   static async unzipEntries(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     // Locate End of Central Directory (EOCD) signature 0x06054b50
     let eocdOffset = -1;
+    if (bytes.length > this.MAX_FILE_BYTES) throw new Error('XLSX 文件超过 64 MiB。');
     const minOffset = Math.max(0, bytes.length - 65558);
     for (let i = bytes.length - 22; i >= minOffset; i--) {
-      if (view.getUint32(i, true) === 0x06054b50) {
+      if (view.getUint32(i, true) === 0x06054b50 && i + 22 + view.getUint16(i + 20, true) === bytes.length) {
         eocdOffset = i;
         break;
       }
@@ -87,15 +99,24 @@ class XlsxReader {
     const entries = new Map();
     const decoder = new TextDecoder('utf-8');
 
+    const cdSize = view.getUint32(eocdOffset + 12, true);
+    if (totalEntries > 4096 || cdOffset + cdSize > eocdOffset || view.getUint16(eocdOffset + 4, true) ||
+      view.getUint16(eocdOffset + 6, true)) throw new Error('XLSX 的 ZIP 容器规模或结构不受支持。');
+    let expanded = 0;
     let ptr = cdOffset;
-    for (let idx = 0; idx < totalEntries && ptr + 46 <= bytes.length; idx++) {
-      if (view.getUint32(ptr, true) !== 0x02014b50) break;
+    for (let idx = 0; idx < totalEntries; idx++) {
+      if (ptr + 46 > cdOffset + cdSize || view.getUint32(ptr, true) !== 0x02014b50) {
+        throw new Error('ZIP 中央目录损坏。');
+      }
+      const flags = view.getUint16(ptr + 8, true);
       const method = view.getUint16(ptr + 10, true);
       const compSize = view.getUint32(ptr + 20, true);
+      const expectedSize = view.getUint32(ptr + 24, true);
       const nameLen = view.getUint16(ptr + 28, true);
       const extraLen = view.getUint16(ptr + 30, true);
       const commentLen = view.getUint16(ptr + 32, true);
       const localHeaderOffset = view.getUint32(ptr + 42, true);
+      if (ptr + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) throw new Error('ZIP 条目超出中央目录。');
       const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
       ptr += 46 + nameLen + extraLen + commentLen;
 
@@ -103,34 +124,47 @@ class XlsxReader {
         continue;
       }
 
-      if (localHeaderOffset + 30 > bytes.length || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
-        continue;
+      expanded += expectedSize;
+      if (expectedSize > 64 * 1024 * 1024 || expanded > 128 * 1024 * 1024) {
+        throw new Error('XLSX XML 解压尺寸超出限制。');
       }
+      if (flags & 1 || entries.has(name) || localHeaderOffset + 30 > cdOffset ||
+        view.getUint32(localHeaderOffset, true) !== 0x04034b50) throw new Error('ZIP 条目加密、重复或损坏。');
       const lNameLen = view.getUint16(localHeaderOffset + 26, true);
       const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+      if (dataStart + compSize > cdOffset) throw new Error('ZIP 条目数据被截断。');
       const compressed = bytes.subarray(dataStart, dataStart + compSize);
-
-      if (method === 0) {
-        entries.set(name, compressed);
-      } else if (method === 8) {
-        const decompressed = await this.inflateRaw(compressed);
-        entries.set(name, decompressed);
-      }
+      if (method !== 0 && method !== 8) throw new Error('不支持的 ZIP 压缩方式。');
+      const xml = method === 0 ? compressed : await this.inflateRaw(compressed, expectedSize);
+      if (xml.length !== expectedSize) throw new Error('ZIP 条目的解压长度与目录不同。');
+      entries.set(name, xml);
     }
     return entries;
   }
 
-  static async inflateRaw(compressedBytes) {
+  static async inflateRaw(compressedBytes, expectedSize) {
     if (typeof DecompressionStream === 'undefined') {
       throw new Error('当前运行环境不支持 DecompressionStream，无法解压 XLSX');
     }
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    writer.write(compressedBytes);
-    writer.close();
-    const ab = await new Response(ds.readable).arrayBuffer();
-    return new Uint8Array(ab);
+    const reader = new Blob([compressedBytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const output = new Uint8Array(expectedSize);
+    let length = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (length + value.length > output.length) {
+          await reader.cancel();
+          throw new Error('ZIP 解压输出超出声明尺寸。');
+        }
+        output.set(value, length);
+        length += value.length;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return output.subarray(0, length);
   }
 
   static parseAttrs(attrStr) {
@@ -180,21 +214,24 @@ class XlsxReader {
 
   static parseWorksheetXml(xml, sharedStrings) {
     const rows = [];
-    let maxCol = 0;
+    let cellCount = 0;
 
     for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
       const rowAttrs = this.parseAttrs(rowMatch[1]);
       const rowIdx = rowAttrs.r ? parseInt(rowAttrs.r, 10) - 1 : rows.length;
+      if (!Number.isInteger(rowIdx) || rowIdx < rows.length || rowIdx >= 1048576) throw new Error('XLSX 行号无效或重复。');
       while (rows.length <= rowIdx) rows.push([]);
       const currentRow = rows[rowIdx];
       let nextColIdx = 0;
 
-      for (const cellMatch of rowMatch[2].matchAll(/<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      for (const cellMatch of rowMatch[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const attrs = this.parseAttrs(cellMatch[1]);
         const body = cellMatch[2] || '';
         const colIdx = attrs.r ? this.colRefToIndex(attrs.r) : nextColIdx;
+        if (!Number.isInteger(colIdx) || colIdx < nextColIdx || colIdx >= 16384 || ++cellCount > 3000000) {
+          throw new Error('XLSX 单元格位置无效，或单表超过 300 万单元格。');
+        }
         nextColIdx = colIdx + 1;
-        if (colIdx + 1 > maxCol) maxCol = colIdx + 1;
 
         const type = attrs.t || 'n';
         let value = null;
@@ -223,15 +260,7 @@ class XlsxReader {
       }
     }
 
-    // Normalize row lengths
-    return rows.map(r => {
-      if (r.length < maxCol) {
-        const padded = r.slice();
-        while (padded.length < maxCol) padded.push(null);
-        return padded;
-      }
-      return r;
-    });
+    return rows;
   }
 
   /**
@@ -283,12 +312,12 @@ class XlsxReader {
     return this.parseDelimitedTextWithMeta(text).rows;
   }
 
-  static async readTextFile(file) {
-    const buffer = await file.arrayBuffer();
+  static async readTextFile(file, buffer = null) {
+    buffer ??= await file.arrayBuffer();
     try {
       return { text: new TextDecoder('utf-8', { fatal: true }).decode(buffer), encoding: 'UTF-8' };
     } catch (_) {
-      return { text: new TextDecoder('gbk').decode(buffer), encoding: 'GBK' };
+      return { text: new TextDecoder('gbk', { fatal: true }).decode(buffer), encoding: 'GBK' };
     }
   }
 
@@ -323,12 +352,15 @@ class XlsxReader {
     }
 
     const sorted = [...fileItems].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+      a.name.localeCompare(b.name, 'en', { numeric: true, sensitivity: 'base' }) || (a.name < b.name ? -1 : Number(a.name > b.name))
     );
     const parsedList = sorted.map(item => {
       const { rows, meta } = this.parseDelimitedTextWithMeta(item.text);
       const numericRows = rows.filter(r => r.some(v => typeof v === 'number' && Number.isFinite(v)));
-      const colCounts = numericRows.slice(0, 5).map(r => r.filter(v => typeof v === 'number' && Number.isFinite(v)).length);
+      const malformed = rows.findIndex((row, index) => index > 0 && row.some(v => String(v ?? '').trim()) &&
+        !row.some(v => typeof v === 'number' && Number.isFinite(v)));
+      if (malformed >= 0) throw new Error(item.name + ' 第 ' + (malformed + 1) + ' 行没有有效数值。');
+      const colCounts = numericRows.map(r => r.filter(v => typeof v === 'number' && Number.isFinite(v)).length);
       const typicalCols = colCounts.length ? Math.max(...colCounts) : 0;
       return { name: item.name, rows, numericRows, typicalCols, meta };
     });
@@ -345,8 +377,13 @@ class XlsxReader {
         }
         const combinedRows = [];
         for (let i = 0; i < n; i++) {
-          const xVal = xFile.numericRows[i].find(v => typeof v === 'number' && Number.isFinite(v));
+          const xRow = xFile.numericRows[i];
           const yVals = yFile.numericRows[i];
+          if (xRow.length !== 1 || !Number.isFinite(xRow[0]) || yVals.length !== yFile.numericRows[0].length ||
+            !yVals.every(Number.isFinite)) {
+            throw new Error('X-Axis / Y-Axis 第 ' + (i + 1) + ' 行的列数或数值无效。');
+          }
+          const xVal = xRow[0];
           combinedRows.push([xVal, ...yVals]);
         }
         const matrix = this.buildSpectralMatrix(combinedRows, `${xFile.name} + ${yFile.name}`);
@@ -358,7 +395,9 @@ class XlsxReader {
     }
 
     // Case B: Multiple single-spectrum (2+ column) files -> take col0 as shift, col1 as intensity
-    const matrices = parsedList.map(p => this.buildSpectralMatrix(p.rows, p.name));
+    const matrices = parsedList.map(p => this.buildSpectralMatrix(p.rows, p.name, p.meta));
+    const knownUnits = new Set(matrices.map(m => this.axisUnitFromHeader(m.xAxisHeader)).filter(Boolean));
+    if (knownUnits.size > 1) throw new Error('批量文件的横轴单位不同，无法合并。');
     const baseShift = matrices[0].shiftAxis;
     const nRows = baseShift.length;
     const interpY = (shiftArr, yArr, targetX) => {
@@ -370,7 +409,7 @@ class XlsxReader {
         if (shiftArr[mid] <= targetX) lo = mid;
         else hi = mid;
       }
-      const dx = Math.max(1e-9, shiftArr[hi] - shiftArr[lo]);
+      const dx = shiftArr[hi] - shiftArr[lo];
       const t = (targetX - shiftArr[lo]) / dx;
       return yArr[lo] + t * (yArr[hi] - yArr[lo]);
     };
@@ -380,8 +419,13 @@ class XlsxReader {
     const interpolatedFiles = [];
     for (let mIdx = 0; mIdx < matrices.length; mIdx++) {
       const m = matrices[mIdx];
-      const sameGrid = m.rowCount === nRows && m.shiftAxis.every((x, index) => Math.abs(x - baseShift[index]) < 1e-3);
-      if (!sameGrid) interpolatedFiles.push(m.fileName);
+      const sameGrid = m.rowCount === nRows && m.shiftAxis.every((x, index) => x === baseShift[index]);
+      if (!sameGrid) {
+        if (baseShift[0] < m.shiftMin || baseShift[nRows - 1] > m.shiftMax) {
+          throw new Error(m.fileName + ' 的横轴未覆盖基准文件的范围，需要外推，已停止合并。');
+        }
+        interpolatedFiles.push(m.fileName);
+      }
       for (let s = 0; s < m.spectra.length; s++) {
         if (sameGrid) {
           mergedSpectra.push(Float64Array.from(m.spectra[s]));
@@ -399,6 +443,7 @@ class XlsxReader {
       sourceFiles: matrices.map(matrix => matrix.fileName),
       mergeMethod: 'stacked_spectra',
       interpolatedFiles,
+      interpolationGridSource: matrices[0].fileName,
       hasHeader: false,
       xAxisHeader: matrices[0]?.xAxisHeader || '',
       rowCount: nRows,
@@ -416,7 +461,15 @@ class XlsxReader {
   /**
    * Convert a 2D table (rows x cols) into a structured spectral dataset (Raman / PL).
    */
-  static buildSpectralMatrix(rows, fileName = 'dataset', witecMeta = {}) {
+  static axisUnitFromHeader(header) {
+    const label = String(header || '').replace(/_/g, ' ');
+    if (/cm[⁻−-]?[¹1]|cm\^-1|1\/cm|raman\s*shift|wavenumber|拉曼/i.test(label)) return 'raman_cm';
+    if (/\bev\b|photon\s*energy|能量/i.test(label)) return 'pl_ev';
+    if (/\bnm\b|wavelength|波长/i.test(label)) return 'pl_nm';
+    return null;
+  }
+
+  static buildSpectralMatrix(rows, fileName = 'dataset', witecMeta = {}, { allowRepeatedAxis = false } = {}) {
     if (!Array.isArray(rows) || rows.length < 3) {
       throw new Error('数据行数不足（至少需要 3 行光谱数据）');
     }
@@ -425,11 +478,13 @@ class XlsxReader {
     const firstIndex = rows.findIndex(row => row.some(cell => cell != null && String(cell).trim() !== ''));
     if (firstIndex < 0) throw new Error('数据表为空。');
     const firstRow = rows[firstIndex];
-    const hasHeader = firstRow.some(cell => typeof cell === 'string' && cell.trim() !== '' && !Number.isFinite(Number(cell)));
+    const hasHeader = !Number.isFinite(this.numericCell(firstRow[0])) &&
+      firstRow.some(cell => typeof cell === 'string' && cell.trim() !== '' && !Number.isFinite(Number(cell)));
     const xAxisHeader = hasHeader && firstRow[0] !== null && firstRow[0] !== undefined ? String(firstRow[0]).trim() : '';
     const dataStart = firstIndex + Number(hasHeader);
     const dataRows = rows.slice(dataStart);
     const numCols = dataRows.reduce((max, row) => Math.max(max, row.length), 0);
+    if (dataRows.length * numCols > 3000000) throw new Error('光谱矩阵超过 300 万个单元格，请拆分后导入。');
     if (numCols < 2) throw new Error('至少需要 2 列（第 1 列为光谱横轴，第 2 列起为光谱强度）');
 
     const pairs = [];
@@ -438,7 +493,11 @@ class XlsxReader {
     for (let r = 0; r < dataRows.length; r++) {
       const row = dataRows[r];
       const x = this.numericCell(row[0]);
-      if (!Number.isFinite(x)) continue;
+      if (!Number.isFinite(x)) {
+        if (!row.some(cell => String(cell ?? '').trim())) continue;
+        if (hasHeader && r === 0 && /^Angle_deg$/i.test(String(row[0]))) continue;
+        throw new Error('数据表第 ' + (dataStart + r + 1) + ' 行的横轴无效。');
+      }
       const vals = [];
       for (let c = 1; c < numCols; c++) {
         const y = this.numericCell(row[c]);
@@ -473,6 +532,11 @@ class XlsxReader {
       pairs.sort((a, b) => a.x - b.x);
     }
 
+    for (let i = 1; i < pairs.length; i++) {
+      if (!allowRepeatedAxis && pairs[i].x === pairs[i - 1].x) {
+        throw new Error('检测到重复横轴 ' + pairs[i].x + '（数据表第 ' + pairs[i - 1].line + ' 与 ' + pairs[i].line + ' 行）。');
+      }
+    }
     const shiftList = pairs.map(p => p.x);
     const shiftAxis = Float64Array.from(shiftList);
     const spectra = validColIndices.map(c => Float64Array.from(pairs.map(p => p.vals[c])));
@@ -487,6 +551,7 @@ class XlsxReader {
       fileName,
       hasHeader,
       xAxisHeader,
+      importDiagnostics: { axisReordered: needsSort, retainedIntensityColumns: validColIndices.map(i => i + 2) },
       rowCount: shiftAxis.length,
       spectrumCount: spectra.length,
       isSingleSpectrum: spectra.length === 1,

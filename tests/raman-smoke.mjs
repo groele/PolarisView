@@ -139,6 +139,36 @@ const shiftedInterior = XlsxReader.mergeTextFiles([
 ]);
 assert.equal(shiftedInterior.spectra[1][1], 150);
 
+assert.throws(() => XlsxReader.buildSpectralMatrix([[100, 1], [110, 2], [110, 3], [120, 5]]), /重复横轴/);
+assert.throws(() => XlsxReader.buildSpectralMatrix([[100, 1], ['bad', 2], [110, 3], [120, 4]]), /第 2 行的横轴无效/);
+assert.throws(() => XlsxReader.mergeTextFiles([
+  { name: '0.txt', text: '100,0\n150,0\n200,0' },
+  { name: '1.txt', text: '120,120\n160,160\n200,200' }
+]), /需要外推/);
+assert.deepEqual(XlsxReader.parseWorksheetXml(
+  '<row r="1"><c r="A1"/><c r="B1"><v>2</v></c></row>', []
+), [[null, 2]]);
+assert.throws(() => XlsxReader.parseWorksheetXml('<row r="1048577"></row>', []), /行号无效/);
+assert.throws(() => XlsxReader.parseWorksheetXml('<row r="1"><c r="XFE1"><v>1</v></c></row>', []), /单元格位置无效/);
+
+const invalidWindow = RamanEngine.extractPeakWindow(demo,
+  { center: demo.shiftMax + 100, halfWidth: 1, method: 'area_raw' }, {}, MalusFitter);
+assert.equal(invalidWindow.window.valid, false);
+assert.equal(invalidWindow.fit, null);
+assert.equal(invalidWindow.rawSeries.length, 0);
+const maskedWindow = RamanEngine.extractPeakWindow(demo,
+  { center: 152, halfWidth: 5, method: 'area_raw' },
+  { spectralMask: { enabled: true, min: 150, max: 156 } }, MalusFitter);
+assert.match(maskedWindow.window.reason, /屏蔽区间重叠/);
+const overlapMatrix = {
+  shiftAxis: [100, 101, 102, 103, 104],
+  spectra: Array.from({ length: 9 }, (_, i) => [0, i === 4 ? 400 : 0, i === 4 ? 400 : 0, i === 4 ? 400 : 0, 0])
+};
+const period = RamanEngine.extractPeakWindow(overlapMatrix, { center: 102, halfWidth: 2, method: 'area_raw' },
+  { opticalFactor: 1, stepAngle: 90 }, MalusFitter);
+assert.equal(period.cycles[0].points.at(-1).index, period.cycles[1].points[0].index);
+assert.equal(period.meanCycle.find(pt => pt.angle === 0).y, 300);
+
 // 3f. Test non-destructive cosmic ray removal + Si 520.7 calibration + CW rotation direction
 const spikedSpectra = demo.spectra.map(col => Float64Array.from(col));
 const spikeSpecIdx = 12;

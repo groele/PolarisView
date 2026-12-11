@@ -105,7 +105,8 @@ class RamanEngine {
     if (!matrix || !matrix.shiftAxis || matrix.shiftAxis.length === 0) return 'raman_cm';
     const xMin = matrix.shiftMin;
     const xMax = matrix.shiftMax;
-    const xHeader = String(matrix.xAxisHeader || '').toLowerCase();
+    if (Object.hasOwn(this.SPECTRAL_MODES, matrix.nativeSpectralMode)) return matrix.nativeSpectralMode;
+    const xHeader = String(matrix.xAxisHeader || '').toLowerCase().replace(/_/g, ' ');
     const fileName = String(matrix.fileName || '').toLowerCase();
     const metaText = Object.entries(matrix.witecMeta || {})
       .map(([k, v]) => `${k}:${v}`)
@@ -120,7 +121,7 @@ class RamanEngine {
     if (/\bnm\b|wavelength|波长/.test(xHeader) && !/cm-?1|1\/cm/.test(xHeader) && xMin > 100 && xMax <= 3500) {
       return 'pl_nm';
     }
-    if (/cm-?1|cm\^-1|1\/cm|raman\s*shift|wavenumber|拉曼/.test(xHeader)) {
+    if (/cm[⁻−-]?[¹1]|cm\^-1|1\/cm|raman\s*shift|wavenumber|拉曼/.test(xHeader)) {
       return 'raman_cm';
     }
 
@@ -744,7 +745,7 @@ class RamanEngine {
   static extractPeakWindow(matrix, windowCfg, polarCfg = {}, fitterClass = null) {
     const { shiftAxis, spectra } = matrix;
     const center = Number(windowCfg.center);
-    const halfWidth = Math.max(1e-4, Number(windowCfg.halfWidth) || 5);
+    const halfWidth = Number(windowCfg.halfWidth ?? 5);
     const method = windowCfg.method || 'area_local_bg';
     const xLow = center - halfWidth;
     const xHigh = center + halfWidth;
@@ -756,18 +757,13 @@ class RamanEngine {
       }
     }
 
-    if (indices.length === 0) {
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < shiftAxis.length; i++) {
-        const d = Math.abs(shiftAxis[i] - center);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-        }
-      }
-      indices.push(bestIdx);
-    }
+    const mask = polarCfg.spectralMask;
+    let reason = '';
+    if (!Number.isFinite(center) || !Number.isFinite(halfWidth) || halfWidth <= 0) reason = '窗口参数无效';
+    else if (xLow < shiftAxis[0] || xHigh > shiftAxis[shiftAxis.length - 1]) reason = '窗口超出实测横轴范围';
+    else if (mask?.enabled && !(mask.min < mask.max)) reason = '光谱屏蔽区间无效';
+    else if (mask?.enabled && xHigh >= mask.min && xLow <= mask.max) reason = '窗口与屏蔽区间重叠';
+    else if (indices.length < (method === 'area_raw' ? 2 : 3)) reason = '窗口内有效采样点不足';
 
     const startAngle = Number.isFinite(Number(polarCfg.startAngle)) ? Number(polarCfg.startAngle) : 0;
     const stepAngle = Number.isFinite(Number(polarCfg.stepAngle)) && Number(polarCfg.stepAngle) > 0 ? Number(polarCfg.stepAngle) : 5;
@@ -779,80 +775,81 @@ class RamanEngine {
 
     const rawSeries = [];
     let negativeOvershootCount = 0;
-    for (let s = 0; s < spectra.length; s++) {
+    for (let s = 0; !reason && s < spectra.length; s++) {
       const spec = spectra[s];
       let val = 0;
 
-      if (indices.length === 1) {
-        val = spec[indices[0]];
-      } else {
-        const i0 = indices[0];
-        const iN = indices[indices.length - 1];
-        const x0 = shiftAxis[i0];
-        const xN = shiftAxis[iN];
-        const yLeft = i0 > 0 ? 0.5 * (spec[i0] + spec[i0 - 1]) : spec[i0];
-        const yRight = iN < spec.length - 1 ? 0.5 * (spec[iN] + spec[iN + 1]) : spec[iN];
-        const dxSpan = Math.max(1e-9, xN - x0);
+      const i0 = indices[0];
+      const iN = indices[indices.length - 1];
+      const x0 = shiftAxis[i0];
+      const xN = shiftAxis[iN];
+      const yLeft = i0 > 0 ? 0.5 * (spec[i0] + spec[i0 - 1]) : spec[i0];
+      const yRight = iN < spec.length - 1 ? 0.5 * (spec[iN] + spec[iN + 1]) : spec[iN];
+      const dxSpan = xN - x0;
 
-        let minWindowY = Infinity;
-        if (method === 'area_min_bg') {
-          minWindowY = Math.min(yLeft, yRight);
-          for (const idx of indices) {
-            if (spec[idx] < minWindowY) minWindowY = spec[idx];
-          }
-        }
-
-        const bgAt = (x) => {
-          if (method === 'area_raw') return 0;
-          if (method === 'area_min_bg') return minWindowY;
-          const t = (x - x0) / dxSpan;
-          return yLeft + t * (yRight - yLeft);
-        };
-
-        if (method === 'peak_local_bg') {
-          let maxNet = -Infinity;
-          for (const idx of indices) {
-            const net = spec[idx] - bgAt(shiftAxis[idx]);
-            if (net > maxNet) maxNet = net;
-          }
-          if (maxNet < 0) {
-            negativeOvershootCount++;
-            val = 0;
-          } else {
-            val = maxNet;
-          }
-        } else if (method === 'area_local_bg') {
-          let signedArea = 0;
-          let posArea = 0;
-          for (let k = 0; k < indices.length - 1; k++) {
-            const idxA = indices[k];
-            const idxB = indices[k + 1];
-            const w = shiftAxis[idxB] - shiftAxis[idxA];
-            const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
-            const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
-            signedArea += 0.5 * (netA + netB) * w;
-            posArea += 0.5 * (Math.max(0, netA) + Math.max(0, netB)) * w;
-          }
-          if (signedArea < 0) {
-            negativeOvershootCount++;
-            val = posArea;
-          } else {
-            val = signedArea;
-          }
-        } else {
-          let area = 0;
-          for (let k = 0; k < indices.length - 1; k++) {
-            const idxA = indices[k];
-            const idxB = indices[k + 1];
-            const w = shiftAxis[idxB] - shiftAxis[idxA];
-            const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
-            const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
-            area += 0.5 * (netA + netB) * w;
-          }
-          val = area;
+      let minWindowY = Infinity;
+      if (method === 'area_min_bg') {
+        minWindowY = Math.min(yLeft, yRight);
+        for (const idx of indices) {
+          if (spec[idx] < minWindowY) minWindowY = spec[idx];
         }
       }
 
+      const bgAt = (x) => {
+        if (method === 'area_raw') return 0;
+        if (method === 'area_min_bg') return minWindowY;
+        const t = (x - x0) / dxSpan;
+        return yLeft + t * (yRight - yLeft);
+      };
+
+      if (method === 'peak_local_bg') {
+        let maxNet = -Infinity;
+        for (const idx of indices) {
+          const net = spec[idx] - bgAt(shiftAxis[idx]);
+          if (net > maxNet) maxNet = net;
+        }
+        if (maxNet < 0) {
+          negativeOvershootCount++;
+          val = 0;
+        } else {
+          val = maxNet;
+        }
+      } else if (method === 'area_local_bg') {
+        let signedArea = 0;
+        let posArea = 0;
+        for (let k = 0; k < indices.length - 1; k++) {
+          const idxA = indices[k];
+          const idxB = indices[k + 1];
+          const w = shiftAxis[idxB] - shiftAxis[idxA];
+          const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
+          const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
+          signedArea += 0.5 * (netA + netB) * w;
+          posArea += 0.5 * (Math.max(0, netA) + Math.max(0, netB)) * w;
+        }
+        if (signedArea < 0) {
+          negativeOvershootCount++;
+          val = posArea;
+        } else {
+          val = signedArea;
+        }
+      } else {
+        let area = 0;
+        for (let k = 0; k < indices.length - 1; k++) {
+          const idxA = indices[k];
+          const idxB = indices[k + 1];
+          const w = shiftAxis[idxB] - shiftAxis[idxA];
+          const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
+          const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
+          area += 0.5 * (netA + netB) * w;
+        }
+        val = area;
+      }
+
+      if (!Number.isFinite(val)) {
+        reason = '窗口计算超出可表示数值范围';
+        rawSeries.length = 0;
+        break;
+      }
       const mechAngle = startAngle + s * stepAngle;
       const rawOpticalAngle = mechAngle * opticalFactor;
       const rawRel = rawOpticalAngle - startAngle * opticalFactor;
@@ -864,7 +861,7 @@ class RamanEngine {
       rawSeries.push({
         index: s + 1,
         mechAngle,
-        rawOpticalAngle: Number((rotationDir * rawOpticalAngle).toFixed(4)),
+        rawOpticalAngle: rotationDir * rawOpticalAngle,
         opticalAngle,
         rawRel,
         wrappedAngle,
@@ -876,7 +873,7 @@ class RamanEngine {
 
     // Build 360° groups: independent cycles (0~360, 360~720, ...) plus the 180~540° middle cross-group when span >= 540°
     const maxRel = rawSeries.length > 0 ? rawSeries[rawSeries.length - 1].rawRel : 0;
-    const indepCount = Math.max(1, Math.floor((maxRel + 1e-6) / 360));
+    const indepCount = Math.max(1, Math.min(rawSeries.length, Math.floor((maxRel + 1e-6) / 360)));
     const sliceWindow = (cycleIndex, label, startRel, endRel, isOverlap = false) => {
       const pts = rawSeries
         .filter(pt => pt.rawRel >= startRel - 1e-6 && pt.rawRel <= endRel + 1e-6)
@@ -891,18 +888,24 @@ class RamanEngine {
           };
         });
 
-      const uniqBuckets = new Map();
-      for (const pt of pts) {
-        const key = pt.wrappedAngle.toFixed(3);
-        if (!uniqBuckets.has(key)) uniqBuckets.set(key, { angle: pt.wrappedAngle, values: [] });
-        uniqBuckets.get(key).values.push(pt.y);
-      }
-      const uniquePoints = [...uniqBuckets.values()]
-        .sort((a, b) => a.angle - b.angle)
-        .map(b => ({
-          angle: b.angle,
-          y: b.values.reduce((acc, v) => acc + v, 0) / b.values.length
-        }));
+      const aggregateUniqueAngles = points => {
+        const buckets = new Map();
+        for (const pt of points) {
+          const key = pt.wrappedAngle.toFixed(3);
+          if (!buckets.has(key)) buckets.set(key, { angle: pt.wrappedAngle, count: 0, sum: 0 });
+          const bucket = buckets.get(key);
+          bucket.count++;
+          bucket.sum += pt.y;
+        }
+        return [...buckets.values()]
+          .sort((a, b) => a.angle - b.angle)
+          .map(b => ({ angle: b.angle, y: b.sum / b.count }));
+      };
+      const uniquePoints = aggregateUniqueAngles(pts);
+      // The closing endpoint may be drawn in both groups, but only one independent group uses it.
+      const analysisPoints = !isOverlap && cycleIndex < indepCount
+        ? aggregateUniqueAngles(pts.filter(pt => pt.rawRel < endRel - 1e-6))
+        : uniquePoints;
 
       let closingRawY = null;
       if (!isOverlap && Math.abs(angleOffset) < 1e-6 && rotationDir === 1) {
@@ -910,7 +913,7 @@ class RamanEngine {
         if (endPt) closingRawY = endPt.y;
       }
 
-      return { cycleIndex, label, startRel, endRel, isOverlap, points: pts, uniquePoints, closingRawY };
+      return { cycleIndex, label, startRel, endRel, isOverlap, points: pts, uniquePoints, analysisPoints, closingRawY };
     };
 
     const cycles = [];
@@ -923,10 +926,10 @@ class RamanEngine {
       cycles.push(sliceWindow(cycles.length + 1, `第 ${cycles.length + 1} 组 (180°~540° 跨组)`, 180, 540, true));
     }
 
-    const computeGroupMean = (targetCycles) => {
+    const computeGroupMean = (targetCycles, includeShared = false) => {
       const buckets = new Map();
       for (const cyc of targetCycles) {
-        for (const up of cyc.uniquePoints) {
+        for (const up of includeShared ? cyc.uniquePoints : cyc.analysisPoints) {
           const key = up.angle.toFixed(3);
           if (!buckets.has(key)) buckets.set(key, { angle: up.angle, values: [] });
           buckets.get(key).values.push(up.y);
@@ -946,14 +949,14 @@ class RamanEngine {
 
     const indepCycles = cycles.filter(c => !c.isOverlap);
     const meanCycle = computeGroupMean(indepCycles.length > 0 ? indepCycles : cycles);
-    const meanAll3Cycle = computeGroupMean(cycles);
+    const meanAll3Cycle = computeGroupMean(cycles, true);
 
     // Compute Pearson correlation r and decay ratio (G2 / G1) between independent Cycle 1 and Cycle 2
     let cycleCoherence = null;
     let decayRatioPercent = null;
     if (indepCycles.length >= 2) {
-      const c1 = indepCycles[0].uniquePoints;
-      const c2 = indepCycles[1].uniquePoints;
+      const c1 = indepCycles[0].analysisPoints;
+      const c2 = indepCycles[1].analysisPoints;
       const pairs = [];
       for (const p1 of c1) {
         const p2 = c2.find(p => Math.abs(p.angle - p1.angle) < 1e-2);
@@ -976,7 +979,7 @@ class RamanEngine {
       }
     }
 
-    const maxRawY = Math.max(...rawSeries.map(p => p.y), 1e-9);
+    const maxRawY = rawSeries.reduce((max, pt) => Math.max(max, pt.y), 1e-9);
     const normFactor = normalize && maxRawY > 0 ? maxRawY : 1;
 
     const normalizedSeries = rawSeries.map(p => ({ ...p, yNorm: p.y / normFactor }));
@@ -1048,12 +1051,12 @@ class RamanEngine {
     }
 
     const ys = activePoints.map(p => p.yNorm);
-    const yMin = Math.min(...ys);
-    const yMax = Math.max(...ys);
+    const yMin = ys.length ? ys.reduce((lo, y) => Math.min(lo, y), Infinity) : null;
+    const yMax = ys.length ? ys.reduce((hi, y) => Math.max(hi, y), -Infinity) : null;
     const fitMax = fit ? fit.params.fitMaxIntensity : yMax;
     const fitMin = fit ? fit.params.fitMinIntensity : yMin;
-    const er = fitMin > 1e-6 ? fitMax / fitMin : (yMin > 1e-6 ? yMax / yMin : null);
-    const dolpPct = (fitMax + fitMin) > 1e-9 ? ((fitMax - fitMin) / (fitMax + fitMin)) * 100 : null;
+    const er = fitMin > 0 && fitMax >= fitMin ? fitMax / fitMin : null;
+    const dolpPct = fitMin !== null && fitMin >= 0 && fitMax + fitMin > 0 ? ((fitMax - fitMin) / (fitMax + fitMin)) * 100 : null;
 
     // 离散实测极值角度（仅供参考，定量分析以谐波拟合主值 thetaMax 为准）
     let measuredThetaMax = null;
@@ -1070,7 +1073,7 @@ class RamanEngine {
     }
 
     return {
-      window: { ...windowCfg, xLow, xHigh, pointCount: indices.length },
+      window: { ...windowCfg, xLow, xHigh, pointCount: indices.length, valid: !reason, reason },
       rawSeries: normalizedSeries,
       cycles: normalizedCycles,
       meanCycle: normalizedMean,

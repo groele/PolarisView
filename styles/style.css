@@ -1,0 +1,110 @@
+
+/* Project Archive & History Modal */
+.archive-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 999px;
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.archive-item-card {
+  padding: 0.6rem 0.72rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card, var(--surface));
+  transition: border-color 0.15s ease;
+}
+
+.archive-item-card:hover {
+  border-color: var(--primary, #2563eb);
+}
+
+.archive-count-badge[hidden], .archive-panel [hidden] { display: none !important; }
+
+#projectArchiveDialog {
+  width: min(820px, calc(100% - 1.25rem));
+  max-height: calc(100dvh - 1.25rem);
+  overflow: auto;
+}
+
+.archive-panel {
+  border-top: 4px solid var(--primary-600);
+  padding: clamp(.7rem, 2.2vw, 1.3rem);
+  gap: .8rem;
+}
+
+.archive-heading, .archive-actions, .archive-filters, .archive-row-actions {
+  display: flex;
+  gap: .45rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.archive-heading { justify-content: space-between; }
+.archive-heading h2 { font-size: 1.12rem; margin: 0; }
+.archive-section {
+  display: grid;
+  gap: .48rem;
+  padding: .7rem .85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: .55rem;
+  background: var(--bg-sidebar);
+}
+
+.archive-section h3 { font-size: .85rem; margin: 0; }
+.archive-section p { margin: 0; color: var(--text-muted); font-size: .75rem; overflow-wrap: anywhere; }
+.archive-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
+.archive-fields label { display: grid; gap: .22rem; min-width: 0; font-size: .76rem; font-weight: 600; }
+.archive-filters input { flex: 1; min-width: 10rem; }
+.archive-filters select { width: auto; }
+.archive-section input, .archive-section select { box-sizing: border-box; }
+.archive-status {
+  padding: .45rem .65rem;
+  border-inline-start: 3px solid var(--primary-600);
+  background: var(--bg-sidebar);
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+}
+.archive-status[data-error="true"] { border-inline-start-color: var(--danger); color: var(--danger); }
+.archive-list { display: grid; gap: .45rem; max-height: 38dvh; overflow: auto; }
+.archive-item-card > div { flex-wrap: wrap; }
+.archive-item-card > div > div:first-child { overflow-wrap: anywhere; }
+.archive-row-actions { margin-inline-start: auto; }
+.archive-panel :focus-visible { outline: 2px solid var(--primary-600); outline-offset: 2px; }
+
+@media (max-width: 570px) {
+  .archive-fields { grid-template-columns: 1fr; }
+  .archive-list { max-height: none; }
+  .archive-item-card > div { flex-direction: column; }
+  .archive-row-actions { margin-inline-start: 0; }
+}
+
+.archive-item-details {
+  margin-top: .35rem;
+  color: var(--text-muted);
+  font-size: .73rem;
+  overflow-wrap: anywhere;
+}
+
+.archive-item-details summary { cursor: pointer; }
+.archive-item-details div { margin: .2rem .3rem; }
+
+.project-file-actions, .archive-history-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+
+.archive-history-restore label { font-size: .76rem; font-weight: 600; }
+.archive-history-restore select { width: auto; max-width: 100%; }
+.project-file-actions button { white-space: nowrap; }

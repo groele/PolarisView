@@ -82,7 +82,7 @@ class RamanCalibrationController {
     s.lastSiCalibInfo = this.lastSiCalibInfo;
 
     for (const w of s.windows) {
-      w.center = Number((w.center + delta).toFixed(2));
+      w.center += delta;
       s.syncAutoWindowName(w);
     }
 
@@ -108,7 +108,7 @@ class RamanCalibrationController {
     s.lastSiCalibInfo = null;
     if (Math.abs(prevOffset) > 1e-6) {
       for (const w of s.windows) {
-        w.center = Number((w.center - prevOffset).toFixed(2));
+        w.center -= prevOffset;
         s.syncAutoWindowName(w);
       }
     }

@@ -9,7 +9,7 @@ class XlsxExporter {
     const angleOffsetDeg = Number.isFinite(Number(cfg.angleOffsetDeg)) ? Number(cfg.angleOffsetDeg) : 0;
     const rawRows = [['Index', 'Raw_X', 'Raw_Angle_deg', 'Angle_Offset_DeltaTheta_deg', 'Calibrated_Angle_deg', 'Raw_Intensity', 'Baseline', 'Net_Unclamped', 'Net_Displayed']];
     rawPoints.forEach((p, i) => {
-      const calAngle = Number.isFinite(p.angle) ? Number((p.angle + angleOffsetDeg).toFixed(4)) : '';
+      const calAngle = Number.isFinite(p.angle) ? p.angle + angleOffsetDeg : '';
       rawRows.push([i + 1, p.rawX, p.angle, angleOffsetDeg, calAngle, p.y, baseline[i], (unboundedSubtracted || subtracted)[i], subtracted[i]]);
     });
 
@@ -108,11 +108,11 @@ class XlsxExporter {
   }
 
   static buildRamanMultiPeakWorkbook(payload) {
-    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode } = payload || {};
-    const enabled = (extractedList || []).filter(e => e.win?.enabled);
+    const { matrix, refMatrix, extractedList, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode, provenance, exportScope, maskRemovedRows } = payload || {};
+    const enabled = (extractedList || []).filter(e => e.win?.enabled && e.result?.window?.valid !== false);
     if (!matrix || enabled.length === 0) return null;
 
-    const hasRef = enabled.some(e => Boolean(e.refResult));
+    const hasRef = enabled.some(e => e.refResult && e.refResult.window?.valid !== false);
     const modeId = spectralMode || 'raman_cm';
     const unitTag = modeId === 'pl_nm' ? 'nm' : (modeId === 'pl_ev' ? 'eV' : 'cm-1');
     const axisPrec = modeId === 'pl_ev' ? 4 : 2;
@@ -242,7 +242,7 @@ class XlsxExporter {
       const row = [b.index, b.mechAngle, rawOpt, angleOffNum, b.opticalAngle, Number(b.wrappedAngle.toFixed(2)), b.cycleIndex];
       for (const { result } of enabled) {
         const pt = result.rawSeries[i];
-        row.push(pt ? Number(pt.y.toFixed(4)) : '', pt ? Number(pt.yNorm.toFixed(4)) : '');
+        row.push(pt?.y ?? '', pt?.yNorm ?? '');
       }
       rawRows.push(row);
     }
@@ -279,7 +279,8 @@ class XlsxExporter {
       ['Spectral_Mode', modeId],
       ['X_Axis_Unit', unitTag],
       ['Reference_Config_File', refMatrix?.fileName || 'none'],
-      ['Exported_UTC', new Date().toISOString()],
+      ['Exported_UTC', provenance?.exportedAt || new Date().toISOString()],
+      ['Provenance_JSON', provenance ? JSON.stringify(provenance) : ''],
       ['Spectrum_Rows', matrix.rowCount],
       ['Spectrum_Count', matrix.spectrumCount],
       [`Axis_Range_${unitTag}`, `${matrix.shiftMin.toFixed(axisPrec)} to ${matrix.shiftMax.toFixed(axisPrec)}`],
@@ -331,7 +332,7 @@ class XlsxExporter {
    * (after cosmic ray removal, wavenumber/eV calibration, and matrix baseline subtraction).
    */
   static buildProcessedMatrixWorkbook(payload) {
-    const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode } = payload || {};
+    const { matrix, polarCfg, rayleighCfg, stokesOnly, despikeEnabled, despikeInfo, shiftOffset, siCalibInfo, baselineInfo, cropRange, spectralMode, provenance, exportScope, maskRemovedRows } = payload || {};
     if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) return null;
 
     const modeId = spectralMode || 'raman_cm';
@@ -358,7 +359,7 @@ class XlsxExporter {
     if (hasAngleCalib) opsSummary.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
 
     const notice = isCalibrated
-      ? `【重要提示】数据 ${dataLabel} 经过校对（${opsSummary.join('；')}）。本工作簿 Processed_Spectrum_Matrix 为处理后的完整光谱矩阵。`
+      ? `【重要提示】数据 ${dataLabel} 经过校对（${opsSummary.join('；')}）。本工作簿 Processed_Spectrum_Matrix 为处理后光谱矩阵。`
       : opsSummary.length
         ? `【已预处理】数据 ${dataLabel} 已执行预处理（${opsSummary.join('；')}），未施加波数/角度校对偏移。`
         : `数据 ${dataLabel} 为未修改的原始光谱矩阵导出（Δω = 0, Δθ = 0°, 未扣背底）。`;
@@ -376,11 +377,13 @@ class XlsxExporter {
       ['Field', 'Value'],
       ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (opsSummary.length ? '已预处理 (未校对角度/波数)' : '未校对 (RAW)')],
       ['Calibration_Notice', notice],
-      ['Export_Type', 'Processed_Full_Spectral_Matrix'],
+      ['Export_Type', exportScope === 'cropped' ? 'Processed_Cropped_Spectral_Matrix' : 'Processed_Full_Spectral_Matrix'],
+      ['Masked_Rows_Removed', maskRemovedRows ?? 0],
       ['Source_File', matrix.fileName || ''],
       ['Spectral_Mode', modeId],
       ['X_Axis_Unit', unitTag],
-      ['Exported_UTC', new Date().toISOString()],
+      ['Exported_UTC', provenance?.exportedAt || new Date().toISOString()],
+      ['Provenance_JSON', provenance ? JSON.stringify(provenance) : ''],
       ['Spectrum_Rows', matrix.rowCount],
       ['Spectrum_Count', matrix.spectrumCount],
       [`Axis_Range_${unitTag}`, `${matrix.shiftMin.toFixed(axisPrec)} to ${matrix.shiftMax.toFixed(axisPrec)}`],
@@ -410,7 +413,7 @@ class XlsxExporter {
       const optDeg = rawOpt + angleOffNum;
       const relDeg = Math.abs(rawOpt - (rotDir * startAngle * optFactor));
       const wrappedDeg = Number((((optDeg % 360) + 360) % 360).toFixed(2));
-      const cleanOpt = Number(optDeg.toFixed(2));
+      const cleanOpt = optDeg;
       specMeta.push({ s, optDeg: cleanOpt, relDeg, wrappedDeg });
       matrixHeader.push(`Spec_${s + 1}_${Number(optDeg.toFixed(1))}deg`);
       matrixAngleRow.push(cleanOpt);
@@ -420,22 +423,22 @@ class XlsxExporter {
     const baseMean = matrix.baselineMean || null;
 
     for (let i = 0; i < nRows; i++) {
-      const xVal = Number(matrix.shiftAxis[i].toFixed(axisPrec));
+      const xVal = matrix.shiftAxis[i];
       const row = [xVal];
       let sum = 0;
       let maxV = -Infinity;
       for (let s = 0; s < nSpec; s++) {
         const v = matrix.spectra[s][i];
-        row.push(Number(v.toFixed(4)));
+        row.push(v);
         sum += v;
         if (v > maxV) maxV = v;
       }
       matrixRows.push(row);
       meanRows.push([
         xVal,
-        Number((sum / nSpec).toFixed(4)),
-        Number(maxV.toFixed(4)),
-        baseMean ? Number(baseMean[i].toFixed(4)) : 0
+        sum / nSpec,
+        maxV,
+        baseMean ? baseMean[i] : 0
       ]);
     }
 
@@ -477,8 +480,8 @@ class XlsxExporter {
       const angRow = ['Angle_deg', ...cols.map(c => c.deg)];
       const rows = [hdr, angRow];
       for (let i = 0; i < nRows; i++) {
-        const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
-        for (const c of cols) r.push(Number(matrix.spectra[c.s][i].toFixed(4)));
+        const r = [matrix.shiftAxis[i]];
+        for (const c of cols) r.push(matrix.spectra[c.s][i]);
         rows.push(r);
       }
       return rows;
@@ -510,13 +513,13 @@ class XlsxExporter {
       const meanAngleRow = ['Angle_deg', ...displayAngles.map(a => Number(a))];
       const meanMatRows = [meanMatHeader, meanAngleRow];
       for (let i = 0; i < nRows; i++) {
-        const r = [Number(matrix.shiftAxis[i].toFixed(axisPrec))];
+        const r = [matrix.shiftAxis[i]];
         for (const ang of displayAngles) {
           const lookupKey = Math.abs(ang - 360) < 1e-2 && !angleBuckets.has(360) ? sortedAngles[0] : ang;
           const idxs = angleBuckets.get(lookupKey);
           let acc = 0;
           for (const sIdx of idxs) acc += matrix.spectra[sIdx][i];
-          r.push(Number((acc / idxs.length).toFixed(4)));
+          r.push(acc / idxs.length);
         }
         meanMatRows.push(r);
       }
@@ -548,8 +551,22 @@ class XlsxExporter {
   }
 
   static sheetXml(rows, headerRows = 1) {
+    if (rows.length > 1048576 || rows.some(row => row.length > 16384)) {
+      throw new Error('工作表超过 XLSX 行列限制，请导出 CSV 或缩小范围。');
+    }
+    rows = rows.flatMap(row => {
+      if (row[0] !== 'Provenance_JSON' || typeof row[1] !== 'string' || row[1].length <= 30000) return [row];
+      const chunks = [];
+      for (let offset = 0; offset < row[1].length;) {
+        let end = Math.min(offset + 30000, row[1].length);
+        if (end < row[1].length && /[\uD800-\uDBFF]/.test(row[1][end - 1])) end--;
+        chunks.push(['Provenance_JSON_' + (chunks.length + 1), row[1].slice(offset, end)]);
+        offset = end;
+      }
+      return chunks;
+    });
     const rowXml = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows)).join('')}</row>`).join('');
-    const count = Math.max(...rows.map(r => r.length), 1);
+    const count = rows.reduce((max, row) => Math.max(max, row.length), 1);
     const isKeyValSheet = rows[0]?.[0] === 'Field' && rows[0]?.[1] === 'Value';
     const cols = Array.from({ length: count }, (_, i) => {
       const width = isKeyValSheet ? (i === 0 ? 36 : 84) : (i === 0 ? 14 : 18);

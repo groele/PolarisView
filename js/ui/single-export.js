@@ -64,7 +64,7 @@ class SingleExportController {
     const reportable = audit.claimLevel !== 'blocked';
     const angleOffsetDeg = Number.isFinite(Number(provenance.angleOffsetDeg)) ? Number(provenance.angleOffsetDeg) : 0;
     const isCalibrated = Math.abs(angleOffsetDeg) > 1e-6;
-    const dataLabel = provenance.source?.fileName || provenance.source?.label || provenance.source?.sourceType || '单通道偏振数据';
+    const dataLabel = String(provenance.source?.fileName || provenance.source?.label || provenance.source?.sourceType || '单通道偏振数据').replace(/[\r\n\t]/g, ' ');
 
     let measuredThetaMax = summary.maxAngle ?? '';
     if (stepStats.length > 0) {
@@ -88,7 +88,7 @@ class SingleExportController {
     csv += `# 校对声明: ${isCalibrated ? `数据 ${dataLabel} 经过校对，下表统计与拟合采用 Calibrated_Angle(deg)，原始未校对角度保留于 Raw_Angle(deg)` : `数据 ${dataLabel} 未施加偏振角偏置`}\n`;
     csv += `# 处理操作链: ${opSteps.join(' | ')}\n`;
     csv += `# Analysis ID: ${provenance.analysisId || '-'}; PolarisView: ${provenance.appVersion || '-'}\n`;
-    csv += `# 数据来源: ${provenance.source?.fileName || provenance.source?.sourceType || '-'}; SHA-256: ${provenance.source?.sha256 || '-'}; 编码: ${provenance.source?.encoding || '-'}\n`;
+    csv += `# 数据来源: ${dataLabel || '-'}; SHA-256: ${provenance.source?.sha256 || '-'}; 编码: ${provenance.source?.encoding || '-'}\n`;
     csv += `# 数据来源记录: ${JSON.stringify(provenance.source || {})}\n`;
     csv += `# 处理时间(UTC): ${provenance.processedAt || '-'}\n`;
     csv += `# 原始数据点: ${audit.pointCount || 0}; 角度覆盖: ${audit.angleSpan || 0} deg; 重复x: ${audit.duplicateX || 0}; 拒绝行: ${provenance.parserDiagnostics?.rejectedLines || 0}\n`;
@@ -108,7 +108,7 @@ class SingleExportController {
     csv += 'Index_X,Raw_Angle(deg),Angle_Offset_DeltaTheta(deg),Calibrated_Angle(deg),Raw_Y,Baseline_Y,Unclamped_Subtracted_Y,Displayed_Subtracted_Y\n';
     rawPoints.forEach((pt, i) => {
       const unbounded = parsedState.rawBaselineResult.unboundedSubtracted || subtracted;
-      const calAngle = Number.isFinite(pt.angle) ? Number((pt.angle + angleOffsetDeg).toFixed(4)) : '';
+      const calAngle = Number.isFinite(pt.angle) ? pt.angle + angleOffsetDeg : '';
       csv += `${pt.rawX},${pt.angle},${angleOffsetDeg},${calAngle},${pt.y},${baseline[i] ?? 0},${unbounded[i] ?? pt.y},${subtracted[i] ?? pt.y}\n`;
     });
 
@@ -125,7 +125,7 @@ class SingleExportController {
     link.href = url;
     link.download = 'polarization_comprehensive_analysis.csv';
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   exportXlsx() {

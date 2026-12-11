@@ -484,3 +484,9 @@
     overflow: visible;
   }
 }
+
+.raman-peak-warning {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  font-size: .72rem;
+}

@@ -168,17 +168,27 @@ frame.addEventListener('load',async()=>{
   const failedFilePreserved=w.app.sourceMetadata.fileName==='latest.csv' && el('ramanToast').dataset.error==='true';
   const importCheck={pickerOpened,pasteFocused,invalidPastePreserved,pasteFocusRestored,singleScan,matrixPaste,mergedFromStage,failedSheetPreserved,sheetNameStable,latestImportWins,failedFilePreserved};
 
-  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck,importCheck,errors}); document.title='POLARISVIEW_TEST_DONE';
+  document.getElementById('result').textContent=JSON.stringify({blank,analysed,ramanCheck,plCheck,importCheck,errors}); await fetch('/__test_result', { method: 'POST', body: document.getElementById('result').textContent });
   } catch (err) {
     document.getElementById('result').textContent=JSON.stringify({fatal:String(err && err.stack || err)});
-    document.title='POLARISVIEW_TEST_DONE';
+    await fetch('/__test_result', { method: 'POST', body: document.getElementById('result').textContent });
   }
 });
 </script>`;
 
+let complete;
+const report = new Promise(resolve => { complete = resolve; });
 const server = createServer(async (request, response) => {
   try {
     const urlPath = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+    if (urlPath === '/__test_result' && request.method === 'POST') {
+      const chunks = [];
+      for await (const content of request) chunks.push(content);
+      complete(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      response.writeHead(204);
+      response.end();
+      return;
+    }
     if (urlPath === '/__browser_test__.html') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); response.end(runner); return;
     }
@@ -192,22 +202,25 @@ const server = createServer(async (request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 
+let chrome;
+let deadline;
 try {
-  const chrome = spawn(chromePath, [
-    '--headless=new', '--disable-gpu', '--disable-software-rasterizer',
+  chrome = spawn(chromePath, [
+    '--headless=new', '--disable-gpu',
     ...(process.env.POLARISVIEW_TEST_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-breakpad'] : []),
-    '--disable-extensions', '--disable-gpu-shader-disk-cache',
-    '--no-first-run', '--no-default-browser-check', '--dump-dom',
-    '--virtual-time-budget=8000', `http://127.0.0.1:${port}/__browser_test__.html`
-  ], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let stdout = '', stderr = '';
-  chrome.stdout.setEncoding('utf8'); chrome.stderr.setEncoding('utf8');
-  chrome.stdout.on('data', chunk => { stdout += chunk; }); chrome.stderr.on('data', chunk => { stderr += chunk; });
-  const exitCode = await new Promise((resolve, reject) => { chrome.on('error', reject); chrome.on('close', resolve); });
-  assert.equal(exitCode, 0, stderr);
-  const match = stdout.match(/<pre id="result">([^<]+)<\/pre>/);
-  assert.ok(match, `Browser test result not found. ${stderr}`);
-  const result = JSON.parse(match[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+    '--incognito', '--disable-extensions', '--no-first-run', '--remote-debugging-pipe',
+    'http://127.0.0.1:' + port + '/__browser_test__.html'
+  ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  chrome.stderr.on('data', chunk => { stderr += chunk; });
+  const result = await Promise.race([
+    report,
+    new Promise((_, reject) => {
+      chrome.once('error', reject);
+      chrome.once('close', code => reject(new Error('Browser exited ' + code + ': ' + stderr)));
+      deadline = setTimeout(() => reject(new Error('Timed out waiting for browser-smoke: ' + stderr)), 45000);
+    })
+  ]);
   assert.ok(!result.fatal, `Browser runner fatal error: ${result.fatal}`);
   assert.deepEqual(result.blank.values, Array(7).fill('—'));
   assert.equal(result.blank.disabled, true);
@@ -241,5 +254,7 @@ try {
   for (const [name, passed] of Object.entries(result.importCheck)) assert.equal(passed, true, name);
   console.log('PASS browser: single-channel analysis, overlay, Raman/PL, keyboard import, Excel sheets, WITec drop, and failed or stale imports');
 } finally {
+  chrome?.kill();
+  clearTimeout(deadline);
   server.close();
 }

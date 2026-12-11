@@ -140,6 +140,34 @@ function waitLoad(fr, expectedPath) {
     dispSel.value = 'mean';
     dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
   }
+  let projectArchiveOk = false;
+  if (w.ProjectArchive) {
+    w.ramanStudio.hwLocked = true;
+    d.getElementById('ramanSelectClickAction').value = 'create';
+    d.getElementById('ramanPillLine')?.click();
+    d.getElementById('btnOpenProjectArchive')?.click();
+    const savedRec = await w.ProjectArchive.saveCurrentProject('Smoke_Archive_Raman_Test', '1.65K 0T test');
+    const listCount = d.querySelectorAll('#projectArchiveList .archive-item-card').length;
+    // Mutate state and restore to verify full parameter round-trip & selective params_only fidelity
+    w.ramanStudio.hwLocked = false;
+    d.getElementById('ramanSelectClickAction').value = 'move';
+    d.getElementById('ramanPillPolar')?.click();
+    await w.ProjectArchive.openRecord(savedRec, 'params_only');
+    const selectiveParamsOk = w.ramanStudio.hwLocked === false &&
+      d.getElementById('ramanSelectClickAction').value === 'move' &&
+      w.ramanStudio.plotType === 'polar';
+    await w.ProjectArchive.openRecord(savedRec, 'full');
+    const restoredOk = selectiveParamsOk && w.ramanStudio.hwLocked === true &&
+      d.getElementById('ramanSelectClickAction').value === 'create' &&
+      w.ramanStudio.plotType === 'line';
+    // Reset test UI state cleanly for subsequent checks
+    w.ramanStudio.hwLocked = false;
+    d.getElementById('ramanSelectClickAction').value = 'move';
+    d.getElementById('ramanPillPolar')?.click();
+    d.getElementById('btnCloseProjectArchive')?.click();
+    projectArchiveOk = Boolean(savedRec?.id) && listCount >= 1 && restoredOk &&
+      d.getElementById('projectArchiveCountBadge')?.textContent === String(listCount);
+  }
   for (const [id, value] of [['ramanSelectRotationDir', '-1'], ['ramanInputAngleOffset', '12']]) {
     const field = d.getElementById(id);
     field.value = value;
@@ -277,6 +305,245 @@ function waitLoad(fr, expectedPath) {
   const deepOpticsVisible = getComputedStyle(dd.getElementById('opticsLabStage')).display !== 'none';
   const deepOpticsCanvasOk = [...dd.querySelectorAll('#opticsLabStage canvas')].every(c => c.width > 0 && c.height > 0);
 
+  const archive = w.ProjectArchive;
+  const studio = w.ramanStudio;
+  w.workspaceRouter.setMode('raman');
+  const highPrecision = new w.File([
+    'Wavelength_nm,Spec A,Spec B\n600.00001234567,0.0000123456789,-0.0153456789\n601.00002345678,2.345678901234,3\n602.00003456789,4,5\n603.00004567891,6,7'
+  ], 'unnamed-scan.csv', { type: 'text/csv' });
+  const accepted = await studio.loadFiles([highPrecision]);
+  d.getElementById('ramanChkNormalize').checked = true;
+  studio.windows = [];
+  studio.activeWindowId = null;
+  studio.recomputeAndRender();
+  const savedPl = await archive.saveCurrentProject('Verified PL', 'source and processing');
+  const initialRows = await archive.store.list();
+  const portable = await archive.buildPortableRecord(savedPl);
+  const safeId = savedPl.id;
+  const main = studio.rawMatrix;
+  const sourceHash = await archive.sha256(await highPrecision.arrayBuffer());
+  const snapshotsKeepSource = savedPl.payload.rawMatrix.provenance.sources[0].sha256 === sourceHash;
+  const validMatrixFile = new w.File([JSON.stringify(portable)], 'verified.polaris.json');
+  const tamperedFile = new w.File([JSON.stringify({ ...portable, spectralMode: 'pl_nm' })], 'tampered.polaris.json');
+  let allOrNothing = false;
+  try { await archive.importArchiveFiles([validMatrixFile, tamperedFile]); }
+  catch (error) {
+    allOrNothing = error.message.includes('SHA-256') && (await archive.store.list()).length === initialRows.length && studio.rawMatrix === main;
+  }
+  const refWrongUnit = { ...main, fileName: 'Raman ref', xAxisHeader: 'Raman shift (cm-1)' };
+  let incompatibleRef = false;
+  try { studio.applyRefMatrix(refWrongUnit); } catch { incompatibleRef = !studio.refRawMatrix; }
+  const malformed = structuredClone(savedPl.payload);
+  malformed.rawMatrix.spectra[0][0] = null;
+  const invalidUnchanged = !await archive.openRecord({ ...savedPl, payloadSha256: undefined, payload: malformed }) && studio.rawMatrix === main;
+  const revision = await archive.saveCurrentProject('PL rev2', '', false, safeId);
+  const revisionRows = await archive.store.list();
+  const keepsOldRevision = revision.id !== safeId && revision.parentId === safeId && revisionRows.some(row => row.id === safeId);
+  let transactionAbort = false;
+  const duplicate = { ...revision, id: w.crypto.randomUUID() };
+  try { await archive.store.addAll([duplicate, revision]); }
+  catch { transactionAbort = !(await archive.store.list()).some(row => row.id === duplicate.id); }
+
+  const backup = { app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1, count: 2, records: [savedPl, revision] };
+  const restoredCount = await archive.importArchiveFile(new w.File([JSON.stringify(backup)], 'legacy.polaris-bundle.json'));
+  const allCopies = await archive.store.list();
+  const importedA = allCopies.find(row => row.originId === safeId);
+  const importedB = allCopies.find(row => row.originId === revision.id);
+  const separateCopies = restoredCount === 2 && importedA && importedB &&
+    importedA.id !== safeId && importedB.parentId === importedA.id && allCopies.some(row => row.id === safeId);
+
+  const savedX = savedPl.payload.rawMatrix.shiftAxis.slice();
+  d.getElementById('ramanBtnLoadDemo').click();
+  const wrongUnitData = studio.rawMatrix;
+  const unitMismatch = !await archive.openRecord(savedPl, 'params_only') && studio.rawMatrix === wrongUnitData;
+  const opened = await archive.openRecord(savedPl, 'full');
+  const exactRoundTrip = opened && studio.nativeSpectralMode === 'pl_nm' && studio.spectralMode === 'pl_ev' &&
+    studio.rawMatrix.shiftAxis.every((x, i) => x === savedX[i]) && studio.rawMatrix.spectra[0][0] === 0.0000123456789 &&
+    studio.windows.length === 0 && d.getElementById('ramanChkNormalize').checked;
+  const cMin = d.getElementById('ramanInputCropMin');
+  const cMax = d.getElementById('ramanInputCropMax');
+  cMin.value = String(studio.matrix.shiftAxis[0]);
+  cMax.value = String((studio.matrix.shiftAxis[0] + studio.matrix.shiftAxis[1]) / 2);
+  let cropFailsClosed = false;
+  try { studio.io.getCroppedMatrixForExport(); } catch {
+    cropFailsClosed = studio.io.getCroppedMatrixForExport(false).matrix.shiftAxis.length === 4;
+  }
+  let csvLines;
+  const downloadCsv = studio.io.downloadCsv;
+  studio.io.downloadCsv = lines => { csvLines = lines; };
+  studio.io.exportProcessedMatrixCsv(false);
+  studio.io.downloadCsv = downloadCsv;
+  const exactCsv = csvLines?.[0].includes(sourceHash) &&
+    Number(csvLines.at(-1).split(',')[1]) === 0.0000123456789 &&
+    Number(csvLines.at(-1).split(',')[0]) === studio.matrix.shiftAxis.at(-1);
+  const projectSafety = { accepted, snapshotsKeepSource, allOrNothing, incompatibleRef, invalidUnchanged,
+    keepsOldRevision, transactionAbort, separateCopies, unitMismatch, exactRoundTrip, cropFailsClosed, exactCsv };
+
+  w.workspaceRouter.setMode('single');
+  const rawText = 'Angle,Y\n0,1.000000000123\n10,2\nwrong,row\n20,3';
+  w.app.ingestText(rawText, 1, { fileName: 'Single-source.csv' });
+  d.getElementById('angleMultiplier').value = '1';
+  d.getElementById('metaSampleId').value = 'sample 01';
+  w.app.switchToView('cartesian');
+  const singleRecord = await archive.saveCurrentProject('Single provenance');
+  w.app.ingestText('0,8\n10,9\n20,10', 1, { fileName: 'Different.csv' });
+  d.getElementById('metaSampleId').value = 'stale';
+  const singleOpened = await archive.openRecord(singleRecord, 'full');
+  const singleRoundTrip = singleOpened && w.app.currentRawPoints[0].y === 1.000000000123 &&
+    w.app.currentRawText === rawText && w.app.sourceMetadata.fileName === 'Single-source.csv' &&
+    w.app.parserDiagnostics.rejectedLines === singleRecord.payload.parserDiagnostics.rejectedLines &&
+    w.app.analysisId === singleRecord.payload.analysisId && w.app.activeView === 'cartesian' &&
+    d.getElementById('metaSampleId').value === 'sample 01';
+
+  const savedRows = await archive.store.list();
+  const plText = JSON.stringify(portable);
+  const singleText = JSON.stringify(await archive.buildPortableRecord(singleRecord));
+  const bundles = new w.File([JSON.stringify(backup)], 'library.polaris-bundle.json');
+  const makeHandle = (name, initial) => ({
+    name, text: initial, writes: 0, aborts: 0,
+    async getFile() { return new w.File([this.text], this.name); },
+    async requestPermission() { return 'granted'; },
+    async createWritable() {
+      let pending;
+      return {
+        write: async blob => { pending = await blob.text(); },
+        close: async () => { this.text = pending; this.writes++; },
+        abort: async () => { this.aborts++; }
+      };
+    }
+  });
+  const plFileHandle = makeHandle('project-from-another-folder.polaris.json', plText);
+  const singleFileHandle = makeHandle('single-from-another-folder.polaris.json', singleText);
+  const copyHandle = makeHandle('new-location.polaris.json', '');
+  const oldConfirm = w.confirm;
+  const oldOpenPicker = w.showOpenFilePicker;
+  const oldSavePicker = w.showSaveFilePicker;
+  const oldList = archive.store.list;
+  const oldAddAll = archive.store.addAll;
+  const status = () => d.getElementById('projectArchiveStatus').textContent;
+  const until = async predicate => {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    throw new Error('File operation did not finish: ' + status());
+  };
+  let confirmMessage = '';
+  w.confirm = message => { confirmMessage = message; return false; };
+  const previousMatrix = studio.rawMatrix;
+  const previousMode = w.workspaceRouter.mode;
+  const previousSingle = w.app.currentRawPoints;
+  const denied = await archive.openProjectFile(validMatrixFile) === false &&
+    studio.rawMatrix === previousMatrix && w.app.currentRawPoints === previousSingle &&
+    w.workspaceRouter.mode === previousMode && confirmMessage.includes(previousMatrix.fileName);
+  let invalidRejected = false, bundleRejected = false;
+  try { await archive.openProjectFile(tamperedFile); }
+  catch (error) { invalidRejected = error.message.includes('SHA-256') && studio.rawMatrix === previousMatrix; }
+  try { await archive.openProjectFile(bundles); }
+  catch (error) { bundleRejected = error.message.includes('导入到历史库') && studio.rawMatrix === previousMatrix; }
+
+  let storeCalls = 0;
+  archive.store.list = archive.store.addAll = async () => {
+    storeCalls++;
+    throw new Error('IndexedDB unavailable');
+  };
+  w.confirm = () => true;
+  w.showOpenFilePicker = async opts => {
+    if (opts.multiple) throw new Error('Opening a project must select one file.');
+    return [plFileHandle];
+  };
+  d.getElementById('projectArchiveImportScope').value = 'windows_only';
+  d.getElementById('btnOpenProjectFile').click();
+  await until(() => !archive.busy && status().includes(plFileHandle.name));
+  const openedOffline = storeCalls === 0 && w.workspaceRouter.mode === 'raman' && studio.rawMatrix !== previousMatrix &&
+    studio.rawMatrix.shiftAxis[0] === savedX[0] && studio.windows.length === 0 &&
+    studio.spectralMode === 'pl_ev' && d.getElementById('ramanChkNormalize').checked;
+  d.getElementById('ramanChkNormalize').checked = false;
+  d.getElementById('btnSaveProjectArchive').click();
+  await until(() => !archive.busy && plFileHandle.writes === 1);
+  const edited = JSON.parse(plFileHandle.text);
+  const savedInPlace = edited.settings.normalize === false && edited.projectMeta.title === portable.projectMeta.title &&
+    edited.projectMeta.note === portable.projectMeta.note && edited.projectMeta.recordId === portable.projectMeta.recordId;
+  await archive.checkArchiveEnvelope(edited);
+  await archive.saveWorkspaceFile();
+  const repeatedSave = plFileHandle.writes === 2 && JSON.parse(plFileHandle.text).projectMeta.recordId === edited.projectMeta.recordId;
+  plFileHandle.text += ' ';
+  let externalPreserved = false;
+  try { await archive.saveWorkspaceFile(); }
+  catch (error) { externalPreserved = error.message.includes('外部修改') && plFileHandle.text.endsWith(' ') && plFileHandle.writes === 2; }
+  w.showSaveFilePicker = async () => copyHandle;
+  d.getElementById('btnSaveProjectAs').click();
+  await until(() => !archive.busy && copyHandle.writes === 1);
+  const newCopy = JSON.parse(copyHandle.text);
+  const copied = newCopy.projectMeta.recordId !== edited.projectMeta.recordId && newCopy.projectMeta.parentId === edited.projectMeta.recordId &&
+    plFileHandle.writes === 2 && copyHandle.name === archive.getFileProject('raman').name;
+  const originalStream = copyHandle.createWritable;
+  copyHandle.createWritable = async function () {
+    const stream = await originalStream.call(this);
+    const bufferWrite = stream.write;
+    stream.write = async blob => {
+      await bufferWrite(blob);
+      this.text += 'external concurrent edit';
+    };
+    return stream;
+  };
+  let concurrentEditPreserved = false;
+  try { await archive.saveWorkspaceFile(); }
+  catch (error) {
+    concurrentEditPreserved = error.message.includes('外部修改') && copyHandle.text.endsWith('external concurrent edit') &&
+      copyHandle.writes === 1 && copyHandle.aborts === 1;
+  }
+  copyHandle.createWritable = originalStream;
+  w.showOpenFilePicker = async () => { throw new w.DOMException('Cancelled', 'AbortError'); };
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'o', ctrlKey: true, cancelable: true }));
+  await until(() => !archive.busy && status().includes('已取消打开'));
+  const cancelPicker = archive.getFileProject('raman').handle === copyHandle;
+  w.showSaveFilePicker = async () => { throw new w.DOMException('Cancelled', 'AbortError'); };
+  const cancelSaveAs = await archive.saveWorkspaceFile({ saveAs: true }) === false &&
+    archive.getFileProject('raman').handle === copyHandle && copyHandle.writes === 1;
+
+  const fallbackInput = d.getElementById('projectOpenFileInput');
+  w.showOpenFilePicker = undefined;
+  let chooserInvoked = false;
+  const originalClick = fallbackInput.click;
+  fallbackInput.click = () => { chooserInvoked = true; };
+  d.getElementById('btnOpenProjectFile').click();
+  fallbackInput.click = originalClick;
+  const transfer = new w.DataTransfer();
+  transfer.items.add(await singleFileHandle.getFile());
+  fallbackInput.files = transfer.files;
+  fallbackInput.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await until(() => !archive.busy && status().includes(singleFileHandle.name));
+  const fallbackOpened = chooserInvoked && !fallbackInput.value && w.workspaceRouter.mode === 'single' &&
+    w.app.currentRawText === rawText && archive.getFileProject('single').handle === null &&
+    archive.getFileProject('raman').handle === copyHandle;
+
+  archive.store.list = oldList;
+  archive.store.addAll = oldAddAll;
+  const noHistoryWrites = storeCalls === 0 && (await archive.store.list()).length === savedRows.length;
+  d.getElementById('btnOpenProjectArchive').click();
+  let archiveChooserInvoked = false;
+  fallbackInput.click = () => { archiveChooserInvoked = true; };
+  d.getElementById('btnArchiveOpenFile').click();
+  fallbackInput.click = originalClick;
+  const filesForArchive = new w.DataTransfer();
+  filesForArchive.items.add(validMatrixFile);
+  const archiveInput = d.getElementById('projectArchiveFileInput');
+  archiveInput.files = filesForArchive.files;
+  const singleBeforeArchive = w.app.currentRawPoints;
+  archiveInput.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await until(() => !archive.busy && status().includes('已导入历史库'));
+  const archiveOnly = archiveChooserInvoked && (await archive.store.list()).length === savedRows.length + 1 &&
+    w.app.currentRawPoints === singleBeforeArchive && w.workspaceRouter.mode === 'single';
+  d.getElementById('btnCloseProjectArchive').click();
+
+  w.confirm = oldConfirm;
+  w.showOpenFilePicker = oldOpenPicker;
+  w.showSaveFilePicker = oldSavePicker;
+  const portableFileFlow = { denied, invalidRejected, bundleRejected, openedOffline, savedInPlace,
+    repeatedSave, externalPreserved, copied, concurrentEditPreserved, cancelPicker, cancelSaveAs, fallbackOpened,
+    noHistoryWrites, archiveOnly };
+
   document.getElementById('result').textContent = JSON.stringify({
     errors,
     hwpVisible,
@@ -297,6 +564,10 @@ function waitLoad(fr, expectedPath) {
     ramanVisible,
     ramanBaselineCompareOk,
     ramanHeatmapOk,
+    projectArchiveOk,
+    projectSafety,
+    singleRoundTrip,
+    portableFileFlow,
     confirmationOffered,
     cancelledWithoutReplacement,
     ramanSentToOverlay,
@@ -320,17 +591,27 @@ function waitLoad(fr, expectedPath) {
     deepOpticsVisible,
     deepOpticsCanvasOk
   });
-  document.title = 'DONE';
+  await fetch('/__test-result', { method: 'POST', body: document.getElementById('result').textContent });
   } catch (err) {
     document.getElementById('result').textContent = JSON.stringify({ errors: ['fatal:' + (err && err.stack ? err.stack : String(err))] });
-    document.title = 'DONE';
+    await fetch('/__test-result', { method: 'POST', body: document.getElementById('result').textContent });
   }
 })();
 </script>`;
 
+let reportResult;
+const resultPromise = new Promise(resolve => { reportResult = resolve; });
 const server = createServer(async (req, res) => {
   try {
     const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    if (urlPath === '/__test-result' && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      res.writeHead(204);
+      res.end();
+      reportResult(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      return;
+    }
     if (urlPath === '/__runner.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(runner);
@@ -353,25 +634,32 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
 
-let stdout = '', stderr = '';
+let stderr = '';
 const chrome = spawn(candidate, [
-  '--headless=new',
-  '--disable-gpu',
-  '--no-sandbox',
+  '--headless=new', '--disable-gpu',
+  ...(process.env.POLARISVIEW_TEST_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-breakpad'] : []),
   '--window-size=1400,960',
-  '--virtual-time-budget=8000',
-  '--dump-dom',
-  `http://127.0.0.1:${port}/__runner.html`
-]);
-chrome.stdout.on('data', d => stdout += d);
+  '--remote-debugging-pipe',
+  '--incognito',
+  'http://127.0.0.1:' + port + '/__runner.html'
+], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
 chrome.stderr.on('data', d => stderr += d);
-const exitCode = await new Promise((resolve, reject) => { chrome.on('error', reject); chrome.on('close', resolve); });
-server.close();
-assert.equal(exitCode, 0, stderr);
-
-const match = stdout.match(/<pre id="result">([^<]+)<\/pre>/);
-assert.ok(match, 'Module smoke result not found in DOM');
-const res = JSON.parse(match[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+let deadline;
+let res;
+try {
+  res = await Promise.race([
+    resultPromise,
+    new Promise((_, reject) => {
+      chrome.once('error', reject);
+      chrome.once('close', code => reject(new Error('Browser exited ' + code + ': ' + stderr)));
+      deadline = setTimeout(() => reject(new Error('Timed out waiting for module smoke result: ' + stderr)), 45000);
+    })
+  ]);
+} finally {
+  clearTimeout(deadline);
+  chrome.kill();
+  server.close();
+}
 assert.deepEqual(res.errors, [], `Runtime errors: ${res.errors.join('; ')}`);
 assert.equal(res.hwpVisible, true);
 assert.equal(res.sidebarHiddenInHwp, true);
@@ -388,6 +676,10 @@ assert.equal(res.singleSidebarVisible, true);
 assert.equal(res.ramanVisible, true);
 assert.equal(res.ramanBaselineCompareOk, true);
 assert.equal(res.ramanHeatmapOk, true);
+assert.equal(res.projectArchiveOk, true);
+assert.ok(Object.values(res.projectSafety).every(Boolean), JSON.stringify(res.projectSafety));
+assert.equal(res.singleRoundTrip, true);
+assert.ok(Object.values(res.portableFileFlow).every(Boolean), JSON.stringify(res.portableFileFlow));
 assert.equal(res.confirmationOffered, true);
 assert.equal(res.cancelledWithoutReplacement, true);
 assert.equal(res.ramanSentToOverlay, true);
@@ -411,4 +703,4 @@ assert.equal(res.spectraLabMarkersOk, true);
 assert.equal(res.deepOpticsVisible, true);
 assert.equal(res.deepOpticsCanvasOk, true);
 
-console.log(`PASS modules-smoke: 8 workspaces, 2D heatmap, SpectraLab markers, multi-batch compare, dispersion/FWHM, 36-section KB & preserved analysis`);
+console.log(`PASS modules-smoke: 8 workspaces, 2D heatmap, SpectraLab markers, multi-batch compare, dispersion/FWHM, 36-section KB, real IndexedDB transactions, SHA-256, scoped recovery, CSV precision, Raman/PL and single-channel round-trips, offline open/save/copy and external-edit guards`);
