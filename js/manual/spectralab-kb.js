@@ -1152,7 +1152,9 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `PolarisView_SpectralAxis_${state.lambda.toFixed(1)}nm.svg`;
+    a.download = globalThis.ExportNames
+      ? ExportNames.file('PolarisView_SpectralAxis', `${state.lambda.toFixed(1)}nm`, 'svg')
+      : `PolarisView_SpectralAxis_${state.lambda.toFixed(1)}nm.svg`;
     document.body.appendChild(a);
     a.click();
     a.remove();

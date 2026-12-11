@@ -98,11 +98,12 @@ class XlsxExporter {
     ];
 
     const blob = this.createWorkbook([
-      { name: 'Processing_Notes', rows: notes },
-      { name: 'OriginPro_Data', rows: originRows, freezeAxis: true,
+      { name: 'Processing_Notes', rows: notes, tabRole: 'reference' },
+      { name: 'OriginPro_Data', rows: originRows, freezeAxis: true, tabRole: 'filtered',
         columnRoles: ['axis', 1, 2, 3, 'mean', 'support', 'support', 'support', 'support'] },
-      { name: 'Raw_Preprocessing', rows: rawRows },
-      { name: 'Analysis_Recipe', rows: recipeRows }
+      { name: 'Raw_Preprocessing', rows: rawRows, freezeAxis: true, tabRole: 'support',
+        columnRoles: ['axis', 'support', 'support', 'support', 'axis', 'support', 'baseline', 'filtered', 'filtered'] },
+      { name: 'Analysis_Recipe', rows: recipeRows, tabRole: 'support' }
     ]);
     this.download(blob, ExportNames.file(cfg.source?.fileName, 'polarization_originpro', 'xlsx', { simulated: cfg.source?.dataKind === 'simulation' }));
     return true;
@@ -314,10 +315,10 @@ class XlsxExporter {
     ];
 
     return this.createWorkbook([
-      { name: 'Acquisition_Metadata', rows: metaRows },
-      { name: 'Fit_Summary', rows: summaryRows },
-      { name: 'Polar_Mean_And_Fit', rows: meanRows, columnRoles, peakStarts, freezeAxis: true },
-      { name: 'Raw_Angle_Series', rows: rawRows },
+      { name: 'Acquisition_Metadata', rows: metaRows, tabRole: 'reference' },
+      { name: 'Fit_Summary', rows: summaryRows, tabRole: 'filtered' },
+      { name: 'Polar_Mean_And_Fit', rows: meanRows, columnRoles, peakStarts, freezeAxis: true, tabRole: 1 },
+      { name: 'Raw_Angle_Series', rows: rawRows, tabRole: 'support' },
       { name: 'Mean_Summary', rows: meanRows.map(row => meanColumnIndices.map(index => row[index])),
         columnRoles: meanColumnIndices.map(index => columnRoles[index]), tabRole: 'mean', freezeAxis: true }
     ]);
@@ -326,7 +327,8 @@ class XlsxExporter {
   static exportRamanMultiPeak(payload) {
     const blob = this.buildRamanMultiPeakWorkbook(payload);
     if (!blob) return false;
-    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), 'multipeak_polar', 'xlsx'));
+    const simulated = Boolean(payload?.matrix?.isDemo || payload?.provenance?.dataKind === 'simulation');
+    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), 'multipeak_polar', 'xlsx', { simulated }));
     return true;
   }
 
@@ -486,8 +488,15 @@ class XlsxExporter {
     };
 
     const sheets = [
-      { name: 'Acquisition_Metadata', rows: metaRows },
-      { name: 'Processed_Spectrum_Matrix', rows: matrixRows, headerRows: 2 }
+      { name: 'Acquisition_Metadata', rows: metaRows, tabRole: 'reference' },
+      {
+        name: 'Processed_Spectrum_Matrix',
+        rows: matrixRows,
+        headerRows: 2,
+        freezeAxis: true,
+        tabRole: 'filtered',
+        columnRoles: matrixHeader.map((_, c) => c === 0 ? 'axis' : 'filtered')
+      }
     ];
 
     for (const [groupId, group] of [[1, g1], [2, g2], [3, g3]]) {
@@ -532,7 +541,7 @@ class XlsxExporter {
         columnRoles: meanMatHeader.map((_, column) => column === 0 ? 'axis' : 'mean') });
     }
 
-    sheets.push({ name: 'Mean_Spectrum', rows: meanRows });
+    sheets.push({ name: 'Mean_Spectrum', rows: meanRows, freezeAxis: true, tabRole: 'mean', columnRoles: ['axis', 'mean', 'support', 'baseline'] });
     return sheets;
   }
 
@@ -540,7 +549,8 @@ class XlsxExporter {
     const blob = this.buildProcessedMatrixWorkbook(payload);
     if (!blob) return false;
     const suffix = payload.exportScope === 'cropped' ? 'processed_matrix_cropped' : 'processed_matrix_full';
-    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), suffix, 'xlsx'));
+    const simulated = Boolean(payload?.matrix?.isDemo || payload?.provenance?.dataKind === 'simulation');
+    this.download(blob, ExportNames.file(ExportNames.matrixSource(payload.matrix), suffix, 'xlsx', { simulated }));
     return true;
   }
 
@@ -578,6 +588,18 @@ class XlsxExporter {
     const count = rows.reduce((max, row) => Math.max(max, row.length), 1);
     const header = rows[0] || [];
     const isKeyValSheet = header[0] === 'Field' && header[1] === 'Value';
+    const coreIdentityFields = new Set([
+      'Exported_Group_Sheet', 'ProcessedGroupSheets', 'SourceSheet', 'SourceFile', 'Source_File', 'InputFile',
+      'Export_Type', 'Spectral_Mode', 'X_Axis_Unit',
+      'Data_Type', 'Analysis_mode', 'Fit_R_squared_percent', 'Modulation_proxy_percent',
+      'Extinction_ratio', 'Fit_Peak_thetaMax_deg_Primary', 'Axis_theta0_deg'
+    ]);
+    const coreProcessFields = new Set([
+      'OutlierMethod_Label', 'BackgroundMode_Label', 'SmoothType_Label', 'CropX',
+      'XUnitConversion', 'Baseline_algorithm', 'Polarization_angle_offset_DeltaTheta_deg',
+      'Processing_Operations_Log', 'Si_Calibration_Target_cm-1', 'Si_Calibration_Detected_SubPixel_cm-1',
+      'Cosmic_Ray_Removal', 'Matrix_Baseline_Method', 'Spectral_Crop_Range', 'Angle_Zero_Offset_deg'
+    ]);
     const dividers = new Set(peakStarts);
     const widths = Array.from({ length: count }, (_, i) => {
       if (isKeyValSheet) return i === 0 ? 36 : 84;
@@ -594,7 +616,13 @@ class XlsxExporter {
     })) : 0;
     const rowXml = rows.map((row, r) => {
       const height = r === 0 && headerHeight ? ` ht="${headerHeight}" customHeight="1"` : '';
-      const cells = row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows, columnFormats?.[c]));
+      let kvRole = null;
+      if (isKeyValSheet && r >= headerRows) {
+        const key = String(row[0] ?? '');
+        if (coreIdentityFields.has(key)) kvRole = 'identity';
+        else if (coreProcessFields.has(key)) kvRole = 'process';
+      }
+      const cells = row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows, columnFormats?.[c], kvRole));
       return `<row r="${r + 1}"${height}>${cells.join('')}</row>`;
     }).join('');
     const cols = widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('');
@@ -610,12 +638,14 @@ class XlsxExporter {
       `<cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
   }
 
-  static cellXml(value, col, row, headerRows = 1, columnFormat) {
+  static cellXml(value, col, row, headerRows = 1, columnFormat, kvRole = null) {
     const ref = `${this.columnName(col)}${row}`;
     const isHeaderRow = row <= headerRows;
-    const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【重要提示】'));
+    const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【已处理') || value.startsWith('【已预处理') || value.startsWith('【重要提示】'));
     const numeric = typeof value === 'number' && Number.isFinite(value);
     let styleId = isHeaderRow ? 1 : isHighlight ? 3 : numeric ? 2 : 0;
+    if (!isHeaderRow && !isHighlight && kvRole === 'identity') styleId = col === 1 ? 4 : 5;
+    else if (!isHeaderRow && !isHighlight && kvRole === 'process') styleId = col === 1 ? 6 : 7;
     if (columnFormat) styleId = isHeaderRow ? columnFormat.header : columnFormat.body;
     const style = styleId ? ' s="' + styleId + '"' : '';
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
@@ -638,17 +668,31 @@ class XlsxExporter {
 
   static buildStyles(roles) {
     const solidFill = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor indexed="64"/></patternFill></fill>`;
-    const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>',
-      solidFill('1F4E78'), solidFill('FEF3C7')];
+    const fills = [
+      '<fill><patternFill patternType="none"/></fill>',
+      '<fill><patternFill patternType="gray125"/></fill>',
+      solidFill('1F4E78'),
+      solidFill('FEF3C7'),
+      solidFill('DBEAFE'),
+      solidFill('EFF6FF'),
+      solidFill('D1FAE5'),
+      solidFill('ECFDF5')
+    ];
     const formats = [
       '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>',
       '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
       '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>',
-      '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>'
+      '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="4" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="5" fillId="6" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="5" fillId="7" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>'
     ];
     const primaryGroupColors = ['2156A1', '9C4018', '006B60', '594398', '8C345D', '465F16'];
     const roleColors = {
       axis: ['243A53', 'EEF3F8'],
+      filtered: ['0F766E', 'ECFDF5'],
+      baseline: ['B45309', 'FFFBEB'],
       mean: ['533476', 'F0E8F9'],
       reference: ['365868', 'EAF2F6'],
       support: ['56616E', 'F4F6F8']
@@ -678,9 +722,12 @@ class XlsxExporter {
     const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts>' +
-      '<fonts count="4"><font><sz val="10"/><name val="Aptos"/></font>' +
+      '<fonts count="6"><font><sz val="10"/><name val="Aptos"/></font>' +
       '<font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font>' +
-      '<font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FF243A53"/><sz val="10"/><name val="Aptos"/></font></fonts>' +
+      '<font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font>' +
+      '<font><b/><color rgb="FF243A53"/><sz val="10"/><name val="Aptos"/></font>' +
+      '<font><b/><color rgb="FF1E3A8A"/><sz val="10"/><name val="Aptos"/></font>' +
+      '<font><b/><color rgb="FF065F46"/><sz val="10"/><name val="Aptos"/></font></fonts>' +
       `<fills count="${fills.length}">${fills.join('')}</fills>` +
       '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' +
       '<border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +

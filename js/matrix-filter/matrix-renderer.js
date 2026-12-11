@@ -4,12 +4,26 @@
   const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
 
   const COLORMAPS = {
-    viridis: [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]],
-    plasma:  [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]],
-    inferno: [[0, 0, 4], [87, 16, 110], [188, 55, 84], [249, 142, 9], [252, 255, 164]],
-    turbo:   [[48, 18, 59], [40, 188, 235], [164, 252, 60], [251, 126, 33], [122, 4, 3]],
+    viridis:  [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]],
+    plasma:   [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]],
+    inferno:  [[0, 0, 4], [87, 16, 110], [188, 55, 84], [249, 142, 9], [252, 255, 164]],
+    magma:    [[0, 0, 4], [59, 15, 112], [140, 41, 129], [222, 73, 104], [254, 159, 109], [252, 253, 191]],
+    cividis:  [[0, 32, 77], [49, 68, 107], [102, 105, 112], [155, 147, 117], [213, 194, 100], [253, 234, 69]],
+    mako:     [[11, 4, 5], [46, 30, 59], [65, 61, 123], [53, 123, 162], [73, 193, 173], [222, 245, 229]],
+    rocket:   [[3, 5, 26], [63, 27, 67], [132, 30, 90], [203, 27, 79], [240, 96, 67], [246, 170, 130], [250, 235, 221]],
+    turbo:    [[48, 18, 59], [65, 104, 223], [40, 188, 235], [103, 252, 104], [234, 212, 40], [246, 107, 25], [122, 4, 3]],
+    parula:   [[53, 42, 135], [15, 92, 221], [18, 156, 219], [55, 184, 157], [165, 190, 106], [248, 206, 64], [249, 251, 14]],
+    jet:      [[0, 0, 131], [0, 60, 255], [0, 212, 255], [127, 255, 127], [255, 212, 0], [255, 60, 0], [128, 0, 0]],
+    hot:      [[10, 0, 0], [150, 0, 0], [255, 50, 0], [255, 180, 0], [255, 255, 120], [255, 255, 255]],
+    spectral: [[94, 79, 162], [50, 136, 189], [102, 194, 165], [230, 245, 152], [254, 224, 139], [244, 109, 67], [158, 1, 66]],
+    coolwarm: [[59, 76, 192], [124, 159, 249], [192, 212, 245], [242, 242, 242], [247, 184, 156], [231, 116, 91], [180, 4, 38]],
+    rdbu:     [[5, 48, 97], [42, 113, 178], [146, 197, 222], [247, 247, 247], [244, 165, 130], [202, 0, 32], [103, 0, 31]],
+    icefire:  [[169, 245, 255], [52, 162, 217], [38, 66, 142], [24, 24, 32], [145, 36, 36], [225, 104, 38], [255, 226, 138]],
+    blues:    [[247, 251, 255], [198, 219, 239], [107, 174, 214], [33, 113, 181], [8, 48, 107]],
+    ylorrd:   [[255, 255, 204], [254, 217, 118], [253, 141, 60], [227, 26, 28], [128, 0, 38]],
     residual: [[33, 102, 172], [146, 197, 222], [247, 247, 247], [244, 165, 130], [178, 24, 43]],
-    gray:    [[15, 23, 42], [100, 116, 139], [203, 213, 225], [248, 250, 252]]
+    gray:     [[15, 23, 42], [100, 116, 139], [203, 213, 225], [248, 250, 252]],
+    gray_r:   [[248, 250, 252], [203, 213, 225], [100, 116, 139], [15, 23, 42]]
   };
 
   function sampleColormap(name, t) {
@@ -24,6 +38,24 @@
       Math.round(a[1] + (b[1] - a[1]) * f),
       Math.round(a[2] + (b[2] - a[2]) * f)
     ];
+  }
+
+  const colormapLutCache = new Map();
+
+  function getColormapLut(name) {
+    const key = COLORMAPS[name] ? name : 'viridis';
+    let lut = colormapLutCache.get(key);
+    if (!lut) {
+      lut = new Uint8ClampedArray(256 * 3);
+      for (let i = 0; i < 256; i++) {
+        const [r, g, b] = sampleColormap(key, i / 255);
+        lut[i * 3] = r;
+        lut[i * 3 + 1] = g;
+        lut[i * 3 + 2] = b;
+      }
+      colormapLutCache.set(key, lut);
+    }
+    return lut;
   }
 
   function parseOptNum(id) {
@@ -143,18 +175,23 @@
     if (cached?.frame !== frame || cached.pW !== pW || cached.pH !== pH) {
       const img = ctx.createImageData(pW, pH);
       const data = img.data;
-      const xPixels = Array.from({ length: pW }, (_, px) => xIndices[xAxis.locate((px + .5) / pW)]);
-      const colors = Array.from({ length: 256 }, (_, i) => sampleColormap(cmap, i / 255));
+      const xPixels = new Int32Array(pW);
+      for (let px = 0; px < pW; px++) xPixels[px] = xIndices[xAxis.locate((px + .5) / pW)];
+      const lut = getColormapLut(cmap);
+      const scale = hi > lo ? 255 / (hi - lo) : 0;
       for (let py = 0; py < pH; py++) {
         const yPos = Math.min(nY - 1, Math.floor((1 - (py + .5) / pH) * nY));
         const col = cols[yIndices[yPos]];
+        const rowOff = py * pW * 4;
         for (let px = 0; px < pW; px++) {
           const val = col[xPixels[px]];
           if (!Number.isFinite(val)) continue;
-          const t = hi > lo ? ((useLog ? Math.log10(val) : val) - lo) / (hi - lo) : .5;
-          const [r, g, b] = colors[Math.max(0, Math.min(255, Math.round(255 * t)))];
-          const off = (py * pW + px) * 4;
-          data[off] = r; data[off + 1] = g; data[off + 2] = b; data[off + 3] = 255;
+          const mapped = useLog ? Math.log10(val) : val;
+          let idx = scale > 0 ? Math.round((mapped - lo) * scale) : 128;
+          if (idx < 0) idx = 0; else if (idx > 255) idx = 255;
+          const cOff = idx * 3;
+          const off = rowOff + px * 4;
+          data[off] = lut[cOff]; data[off + 1] = lut[cOff + 1]; data[off + 2] = lut[cOff + 2]; data[off + 3] = 255;
         }
       }
       cached = { frame, pW, pH, img };
@@ -276,9 +313,11 @@
     }
 
     const cbX = padL + pW + 9 * dpr, cbW = Math.round(9 * dpr);
+    const cbLut = getColormapLut(cmap);
+    const cbDenom = Math.max(1, pH - 1);
     for (let py = 0; py < pH; py++) {
-      const [r, g, b] = sampleColormap(cmap, 1 - py / (pH - 1 || 1));
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      const idx = Math.round((1 - py / cbDenom) * 255) * 3;
+      ctx.fillStyle = `rgb(${cbLut[idx]},${cbLut[idx + 1]},${cbLut[idx + 2]})`;
       ctx.fillRect(cbX, padT + py, cbW, 1);
     }
     ctx.strokeStyle = line;
@@ -313,6 +352,7 @@
       if (state.viewError && state.heatmapFrame) {
         document.getElementById('axisMsg').textContent = state.viewError;
         document.getElementById('btnExportPng').disabled = true;
+        MF.app?.syncParentExports?.();
         return;
       }
       if (!validZ) { boundsA = applyZBounds(...autoA, null, null); boundsB = applyZBounds(...autoB, null, null); }
@@ -339,6 +379,7 @@
           !xAxis.physical ? 'X 坐标含重复或折返，按当前数据行序号显示。' : '');
       const png = document.getElementById('btnExportPng');
       png.disabled = Boolean(state.viewError) || document.getElementById('matrixPhase').dataset.phase !== 'ready';
+      MF.app?.syncParentExports?.();
       state.heatmapFrame = { xAxis, yIndices, plots: {
         raw: { cols: state.Ywork, bounds: boundsA, showOutliers: document.getElementById('chkShowOutliers').checked, cmap, useLog },
         filt: { cols: residual ? state.Yresid : state.Yfilt, bounds: rightBounds, cmap: residual ? 'residual' : cmap,

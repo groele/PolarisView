@@ -43,8 +43,47 @@ class WorkspaceRouter {
     });
     for (const mode of ['tools', 'spectralab', 'knowledge', 'matrix']) this.registerDocument(mode);
     const exportsMenu = document.getElementById('workspaceExports');
+    const exportsSummary = exportsMenu.querySelector('summary');
+    let hoverCloseTimer = null;
+    let openedByHover = false;
+    const cancelHoverClose = () => {
+      if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = null; }
+    };
+    exportsMenu.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      cancelHoverClose();
+      if (!exportsMenu.open) {
+        exportsMenu.open = true;
+        openedByHover = true;
+      }
+    });
+    exportsMenu.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'touch') return;
+      cancelHoverClose();
+      hoverCloseTimer = setTimeout(() => {
+        exportsMenu.open = false;
+        openedByHover = false;
+      }, 160);
+    });
+    exportsSummary?.addEventListener('click', event => {
+      if (openedByHover && exportsMenu.open) {
+        event.preventDefault();
+        openedByHover = false;
+      }
+    });
+    exportsMenu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && exportsMenu.open) {
+        exportsMenu.open = false;
+        openedByHover = false;
+        exportsSummary?.focus();
+      }
+    });
     exportsMenu.addEventListener('click', event => {
-      if (event.target.closest('button')) exportsMenu.open = false;
+      if (event.target.closest('button')) {
+        cancelHoverClose();
+        exportsMenu.open = false;
+        openedByHover = false;
+      }
     });
     const applyLocation = () => {
       const params = new URLSearchParams(window.location.search);
@@ -145,10 +184,11 @@ class WorkspaceRouter {
       document.getElementById(id).style.display = this.mode === 'single' && id === activeTab ? 'block' : 'none';
     }
 
+    const hasExports = analysisMode || this.mode === 'matrix';
     const menu = document.getElementById('workspaceExports');
     menu.open = false;
-    menu.hidden = !analysisMode;
-    menu.inert = !analysisMode;
+    menu.hidden = !hasExports;
+    menu.inert = !hasExports;
     const guide = document.getElementById('workspaceGuide');
     guide.hidden = !this.activeNavLink()?.dataset.guide;
     guide.inert = guide.hidden;
@@ -221,6 +261,30 @@ class WorkspaceRouter {
       onThemeChange: syncTheme
     };
     if (mode === 'matrix') {
+      const exportMap = [
+        ['matrixBtnExportPng', 'btnExportPng'],
+        ['matrixBtnExportXlsx', 'btnExportXlsx'],
+        ['matrixBtnExportCsv', 'btnExportCsv'],
+        ['matrixBtnExportAllGroups', 'btnExportAllGroupsXlsx']
+      ];
+      for (const [hostId, childId] of exportMap) {
+        document.getElementById(hostId)?.addEventListener('click', () => {
+          const btn = frame.contentDocument?.getElementById(childId);
+          if (btn && !btn.disabled) btn.click();
+        });
+      }
+      this.syncMatrixExports = status => {
+        const s = status || {};
+        for (const [hostId, childId] of exportMap) {
+          const hostBtn = document.getElementById(hostId);
+          if (!hostBtn) continue;
+          const entry = s[childId];
+          hostBtn.disabled = entry ? Boolean(entry.disabled) : true;
+          if (hostId === 'matrixBtnExportAllGroups') {
+            hostBtn.hidden = entry ? Boolean(entry.hidden) : true;
+          }
+        }
+      };
       hooks.prepareTransfer = payload => {
         if (payload?.type !== 'spectralMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
           throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
@@ -290,6 +354,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '7.5.2';
+window.POLARISVIEW_VERSION = '7.7.0';
 window.workspaceRouter = new WorkspaceRouter();
 

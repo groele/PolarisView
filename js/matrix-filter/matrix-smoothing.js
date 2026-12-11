@@ -7,8 +7,7 @@
     const n = y.length;
     const d = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
     if (n <= d + 1 || lambda <= 0) return Float64Array.from(y);
-    const w = new Float64Array(n).fill(1);
-    return MF.baseline.weightedPenalizedSolve(y, w, lambda, d);
+    return MF.baseline.whittakerUnitSolve(y, lambda, d);
   }
 
   function bilateralSmooth(y, win, edgeSensitivity) {

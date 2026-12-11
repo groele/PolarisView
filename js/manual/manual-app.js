@@ -160,7 +160,7 @@ function exportNotes(){
   });
   const blob=new Blob([JSON.stringify(notes,null,2)],{type:'application/json'}),a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='偏振光谱手册_实验笔记.json';
+  a.download=globalThis.ExportNames ? ExportNames.file('偏振光谱手册', '实验笔记', 'json') : '偏振光谱手册_实验笔记.json';
   a.click();
   URL.revokeObjectURL(a.href);
 }

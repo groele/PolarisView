@@ -3,52 +3,105 @@
 
   const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
 
-  function weightedPenalizedSolve(y, w, lambda, diffOrder) {
-    const n = y.length;
-    const d = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
-    const stencils = { 1: [-1, 1], 2: [1, -2, 1], 3: [-1, 3, -3, 1] };
-    const c = stencils[d];
-    const bw = d;
-    const B = Array.from({ length: n }, () => new Float64Array(bw + 1));
-    for (let i = 0; i < n; i++) B[i][0] = w[i];
+  const STENCILS = { 1: [-1, 1], 2: [1, -2, 1], 3: [-1, 3, -3, 1] };
+
+  function buildPenaltyBand(n, lambda, d) {
+    const c = STENCILS[d];
+    const stride = d + 1;
+    const P = new Float64Array(n * stride);
     for (let r = 0; r < n - d; r++) {
       for (let p = 0; p <= d; p++) {
-        for (let q = p; q <= d; q++) B[r + p][q - p] += lambda * c[p] * c[q];
+        const base = (r + p) * stride;
+        const lcp = lambda * c[p];
+        for (let q = p; q <= d; q++) P[base + (q - p)] += lcp * c[q];
       }
     }
-    const U = Array.from({ length: n }, () => new Float64Array(bw + 1));
+    return P;
+  }
+
+  function factorBandedCholesky(P, w, U, n, bw) {
+    const stride = bw + 1;
     for (let i = 0; i < n; i++) {
-      let sum = B[i][0];
-      for (let k = 1; k <= Math.min(bw, i); k++) sum -= U[i - k][k] * U[i - k][k];
-      const diag = Math.sqrt(Math.max(1e-18, sum));
-      U[i][0] = diag;
-      for (let j = 1; j <= Math.min(bw, n - 1 - i); j++) {
-        let s = B[i][j];
-        for (let k = 1; k <= Math.min(bw - j, i); k++) s -= U[i - k][k] * U[i - k][k + j];
-        U[i][j] = s / diag;
+      const iBase = i * stride;
+      let sum = P[iBase] + (w ? w[i] : 1);
+      const kMax = i < bw ? i : bw;
+      for (let k = 1; k <= kMax; k++) {
+        const uk = U[(i - k) * stride + k];
+        sum -= uk * uk;
+      }
+      const diag = Math.sqrt(sum > 1e-18 ? sum : 1e-18);
+      U[iBase] = diag;
+      const invDiag = 1 / diag;
+      const jMax = n - 1 - i < bw ? n - 1 - i : bw;
+      for (let j = 1; j <= jMax; j++) {
+        let s = P[iBase + j];
+        const kjMax = bw - j < i ? bw - j : i;
+        for (let k = 1; k <= kjMax; k++) {
+          const base = (i - k) * stride;
+          s -= U[base + k] * U[base + k + j];
+        }
+        U[iBase + j] = s * invDiag;
       }
     }
-    const t = new Float64Array(n);
+  }
+
+  function solveBandedCholesky(U, y, w, t, z, n, bw) {
+    const stride = bw + 1;
     for (let i = 0; i < n; i++) {
-      let s = w[i] * y[i];
-      for (let k = 1; k <= Math.min(bw, i); k++) s -= U[i - k][k] * t[i - k];
-      t[i] = s / U[i][0];
+      let s = w ? w[i] * y[i] : y[i];
+      const kMax = i < bw ? i : bw;
+      for (let k = 1; k <= kMax; k++) s -= U[(i - k) * stride + k] * t[i - k];
+      t[i] = s / U[i * stride];
     }
-    const z = new Float64Array(n);
     for (let i = n - 1; i >= 0; i--) {
       let s = t[i];
-      for (let j = 1; j <= Math.min(bw, n - 1 - i); j++) s -= U[i][j] * z[i + j];
-      z[i] = s / U[i][0];
+      const iBase = i * stride;
+      const jMax = n - 1 - i < bw ? n - 1 - i : bw;
+      for (let j = 1; j <= jMax; j++) s -= U[iBase + j] * z[i + j];
+      z[i] = s / U[iBase];
     }
     return z;
+  }
+
+  function createPenalizedSolver(n, lambda, diffOrder) {
+    const bw = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
+    const P = buildPenaltyBand(n, lambda, bw);
+    const U = new Float64Array(n * (bw + 1));
+    const t = new Float64Array(n);
+    return {
+      solve(y, w, out) {
+        factorBandedCholesky(P, w, U, n, bw);
+        return solveBandedCholesky(U, y, w, t, out || new Float64Array(n), n, bw);
+      }
+    };
+  }
+
+  let whittakerCache = { key: '', U: null, t: null, bw: 2, n: 0 };
+
+  function whittakerUnitSolve(y, lambda, diffOrder) {
+    const n = y.length;
+    const bw = Math.max(1, Math.min(3, Math.round(diffOrder || 2)));
+    const key = `${n}|${lambda}|${bw}`;
+    if (whittakerCache.key !== key) {
+      const P = buildPenaltyBand(n, lambda, bw);
+      const U = new Float64Array(n * (bw + 1));
+      factorBandedCholesky(P, null, U, n, bw);
+      whittakerCache = { key, U, t: new Float64Array(n), bw, n };
+    }
+    return solveBandedCholesky(whittakerCache.U, y, null, whittakerCache.t, new Float64Array(n), n, bw);
+  }
+
+  function weightedPenalizedSolve(y, w, lambda, diffOrder) {
+    return createPenalizedSolver(y.length, lambda, diffOrder).solve(y, w);
   }
 
   function baselineAsLS(y, lambda, p, maxIter) {
     const n = y.length;
     const w = new Float64Array(n).fill(1);
-    let z = Float64Array.from(y);
+    const z = new Float64Array(n);
+    const solver = createPenalizedSolver(n, lambda, 2);
     for (let it = 0; it < (maxIter || 12); it++) {
-      z = weightedPenalizedSolve(y, w, lambda, 2);
+      solver.solve(y, w, z);
       let changed = 0;
       for (let i = 0; i < n; i++) {
         const nw = y[i] > z[i] ? p : 1 - p;
@@ -65,9 +118,10 @@
     const w = new Float64Array(n).fill(1);
     let absSum = 0;
     for (let i = 0; i < n; i++) absSum += Math.abs(y[i]);
-    let z = Float64Array.from(y);
+    const z = new Float64Array(n);
+    const solver = createPenalizedSolver(n, lambda, 2);
     for (let t = 1; t <= (maxIter || 15); t++) {
-      z = weightedPenalizedSolve(y, w, lambda, 2);
+      solver.solve(y, w, z);
       let negSum = 0;
       for (let i = 0; i < n; i++) {
         const d = y[i] - z[i];
@@ -87,9 +141,11 @@
   function baselineArPLS(y, lambda, maxIter) {
     const n = y.length;
     let w = new Float64Array(n).fill(1);
-    let z = Float64Array.from(y);
+    let nw = new Float64Array(n);
+    const z = new Float64Array(n);
+    const solver = createPenalizedSolver(n, lambda, 2);
     for (let it = 0; it < (maxIter || 20); it++) {
-      z = weightedPenalizedSolve(y, w, lambda, 2);
+      solver.solve(y, w, z);
       let s = 0, s2 = 0, cnt = 0;
       for (let i = 0; i < n; i++) {
         const d = y[i] - z[i];
@@ -98,15 +154,15 @@
       if (cnt < 2) break;
       const m = s / cnt;
       const sd = Math.sqrt(Math.max(1e-24, s2 / cnt - m * m));
-      const nw = new Float64Array(n);
       let num = 0, den = 0;
       for (let i = 0; i < n; i++) {
         const d = y[i] - z[i];
         nw[i] = 1 / (1 + Math.exp(Math.min(50, (2 * (d - (2 * sd - m))) / sd)));
-        num += (w[i] - nw[i]) ** 2;
-        den += w[i] ** 2;
+        const diff = w[i] - nw[i];
+        num += diff * diff;
+        den += w[i] * w[i];
       }
-      w = nw;
+      const tmp = w; w = nw; nw = tmp;
       if (Math.sqrt(num / Math.max(den, 1e-24)) < 1e-3) break;
     }
     return z;
@@ -284,6 +340,8 @@
     isCurveMode,
     estimateBaselineCurve,
     computeScalarBackgrounds,
-    weightedPenalizedSolve
+    weightedPenalizedSolve,
+    whittakerUnitSolve,
+    createPenalizedSolver
   };
 })();

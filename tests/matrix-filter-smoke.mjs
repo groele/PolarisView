@@ -139,14 +139,14 @@ try {
     const parameters = doc.getElementById('matrixParameters');
     const stage = doc.getElementById('matrixPreview');
     const rawCanvas = doc.getElementById('canvasRaw');
-    const cropLimit = doc.getElementById('cropMax');
+    const lastControl = doc.getElementById('sgOrder');
     const rawTopBefore = rawCanvas.getBoundingClientRect().top;
-    cropLimit.scrollIntoView({ block: 'end' });
+    lastControl.scrollIntoView({ block: 'end' });
     const rawRect = rawCanvas.getBoundingClientRect();
-    const cropRect = cropLimit.getBoundingClientRect();
+    const lastRect = lastControl.getBoundingClientRect();
     const parametersKeepPreview = parameters.scrollTop > 0 && win.scrollY === 0 &&
       rawRect.top === rawTopBefore && rawRect.bottom <= win.innerHeight &&
-      cropRect.top >= parameters.getBoundingClientRect().top && cropRect.bottom <= win.innerHeight;
+      lastRect.top >= parameters.getBoundingClientRect().top && lastRect.bottom <= win.innerHeight;
     const parametersPosition = parameters.scrollTop;
     const slice = doc.getElementById('canvasSlice');
     slice.scrollIntoView({ block: 'end' });
@@ -241,6 +241,33 @@ try {
     const sliceModeYActive = win.MatrixFilter.app.state.sliceMode === 'y';
     doc.getElementById('btnSliceModeX').click();
 
+    // 4b. Verify expanded colormaps, Enhance Contrast toggle on/off, and host top-bar Export menu
+    const cmapSel = doc.getElementById('colormapSelect');
+    const cmapCount = cmapSel.options.length;
+    cmapSel.value = 'magma';
+    cmapSel.dispatchEvent(new Event('change', { bubbles: true }));
+    const magmaApplied = win.MatrixFilter.app.state.heatmapFrame?.plots?.raw?.cmap === 'magma';
+    cmapSel.value = 'viridis';
+    cmapSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+    const zBtn = doc.getElementById('btnZPercentile');
+    const rangeBeforeContrast = doc.getElementById('filtRangeLabel').textContent;
+    zBtn.click();
+    const contrastOn = zBtn.getAttribute('aria-pressed') === 'true' &&
+      doc.getElementById('viewZMin').value !== '' &&
+      doc.getElementById('filtRangeLabel').textContent !== rangeBeforeContrast;
+    zBtn.click();
+    const contrastOff = zBtn.getAttribute('aria-pressed') === 'false' &&
+      doc.getElementById('viewZMin').value === '' &&
+      doc.getElementById('viewZMax').value === '' &&
+      doc.getElementById('filtRangeLabel').textContent === rangeBeforeContrast;
+
+    const hostExports = document.getElementById('workspaceExports');
+    const hostMatrixExportsOk = !hostExports.hidden && !hostExports.inert &&
+      !document.getElementById('matrixBtnExportXlsx').disabled &&
+      !document.getElementById('matrixBtnExportCsv').disabled &&
+      !document.getElementById('matrixBtnExportPng').disabled;
+
     // 5. Verify dark theme sync from PolarisView shell
     document.getElementById('themeToggle').click();
     await sleep(100);
@@ -325,7 +352,14 @@ try {
     doc.getElementById('btnExportCsv').click();
     doc.getElementById('btnExportXlsx').click();
     const csv = await exported[0].blob.text();
-    const wb = await win.MatrixFilter.io.parseXlsxWorkbook(await exported[1].blob.arrayBuffer());
+    const xlsxBuf = await exported[1].blob.arrayBuffer();
+    const xlsxText = new TextDecoder('latin1').decode(new Uint8Array(xlsxBuf));
+    const wb = await win.MatrixFilter.io.parseXlsxWorkbook(xlsxBuf);
+    const paramsRows = wb.readSheetRows('Processing_Params');
+    const xlsxStyledAndDescribed = xlsxText.includes('xl/styles.xml') &&
+      wb.sheetNames[0] === 'Processing_Params' &&
+      paramsRows.some(r => r[0] === 'Processing_Status' && String(r[1]).includes('已处理')) &&
+      paramsRows.some(r => r[0] === 'Processing_Summary' && String(r[1]).includes('平滑滤波'));
     const precisionKept = csv.includes(String(precise)) && wb.readSheetRows('Filtered_Data')[1][1] === precise;
     const namesMatch = exported[0].name === '样片.A  90 Deg_filtered.csv' && exported[1].name === '样片.A  90 Deg_filtered.xlsx';
     doc.getElementById('smoothType').value = 'sgolay';
@@ -410,6 +444,7 @@ try {
       pulledPlFile,
       pulledPlGroups,
       checks: { emptyIsClear, parametersKeepPreview, parametersKeepSlice, sliceStaysInView, rawTableInPreview, narrowPreview,
+        cmapExpanded: cmapCount >= 18 && magmaApplied, contrastOn, contrastOff, hostMatrixExportsOk, xlsxStyledAndDescribed,
         noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision,
         plottedPhysicalX, tinyLabels, rejectsSignedLog, residualCorrect, rejectsEmptyView, validViewRestored, pendingKeepsResult, readyAfterRun }
     };

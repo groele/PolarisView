@@ -36,6 +36,8 @@
     dragZoom: null,
     hover: null,
     plotRects: { raw: null, filt: null },
+    contrastEnhanced: false,
+    contrastSavedZ: null,
     _cropInitFor: null
   };
 
@@ -45,6 +47,7 @@
   let processedRows = null;
   let phase = 'empty';
   let processingTask = 0;
+  let isBatchExporting = false;
 
   const phaseLabels = { empty: '尚未载入', loading: '正在读取', loaded: '已载入', processing: '正在处理',
     pending: '参数待应用', ready: '结果已更新', error: '处理失败' };
@@ -53,6 +56,28 @@
   function processingKey() {
     const { chkShowBaseline, ...params } = inputCtrl.readParams();
     return JSON.stringify(params);
+  }
+
+  function syncParentExports() {
+    const sync = window.parent?.workspaceRouter?.syncMatrixExports;
+    if (typeof sync !== 'function') return;
+    const status = {};
+    for (const id of resultControls) {
+      const el = $(id);
+      if (!el) continue;
+      status[id] = {
+        disabled: Boolean(el.disabled),
+        hidden: id === 'btnExportAllGroupsXlsx' ? state.groupSheetNames.length < 2 : Boolean(el.hidden)
+      };
+    }
+    sync(status);
+  }
+
+  function syncRunButtonVisibility() {
+    const runBtn = $('btnRun');
+    if (!runBtn) return;
+    const autoRun = Boolean($('chkAutoRun')?.checked);
+    runBtn.hidden = autoRun && phase === 'ready';
   }
 
   function setPhase(next, detail = '') {
@@ -76,11 +101,13 @@
     $('dirtyNote').hidden = !detail;
     $('dirtyNote').textContent = detail;
     $('btnRun').disabled = !hasSource || next === 'loading' || next === 'processing';
+    syncRunButtonVisibility();
     for (const id of resultControls) $(id).disabled = next !== 'ready' || !hasResult;
     if (next === 'ready' && hasResult) {
       $('btnSendToSingle').disabled = state.Yfilt.length < 3 || !hasOpticalAngles();
       $('btnExportPng').disabled = Boolean(state.viewError);
     }
+    syncParentExports();
   }
 
   function outputName(suffix, extension) {
@@ -111,6 +138,15 @@
 
   const headerCount = () => Math.max(0, Math.min(5, Number($('headerRows').value || 2)));
 
+  function setContrastEnhanced(active) {
+    state.contrastEnhanced = Boolean(active);
+    const btn = $('btnZPercentile');
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(state.contrastEnhanced));
+      btn.classList.toggle('active', state.contrastEnhanced);
+    }
+  }
+
   function clearXYZInputs() {
     ['viewXMin', 'viewXMax', 'viewYMin', 'viewYMax', 'viewZMin', 'viewZMax'].forEach(id => {
       if ($(id)) { $(id).value = ''; $(id).classList.remove('invalid'); }
@@ -120,6 +156,8 @@
     state.viewError = '';
     state.viewIndexBounds = null;
     state.heatmapFrame = null;
+    state.contrastSavedZ = null;
+    setContrastEnhanced(false);
   }
 
   function detectHeaderRows(silent) {
@@ -187,64 +225,76 @@
     $('colEnd').placeholder = String(q.colsAll);
   }
 
-  const HC_EV_NM = 1239.841984332;
-  const X_UNIT_LABELS = {
-    ev: 'Photon_Energy (eV)',
-    nm: 'Wavelength (nm)',
-    cm: 'Raman_Shift (cm^-1)',
-    abs_cm: 'Absolute_Wavenumber (cm^-1)'
-  };
+  const X_UNIT_LABELS = MF.engine.X_UNIT_LABELS;
+  const declaredXUnit = MF.engine.declaredXUnit;
+  const detectSourceXUnit = MF.engine.detectSourceXUnit;
 
-  function convertXValue(val, fromUnit, toUnit, laserNm) {
-    if (!Number.isFinite(val) || toUnit === 'same' || fromUnit === toUnit) return val;
-    const ex = Number.isFinite(laserNm) && laserNm > 0 ? laserNm : 532;
-    let nm;
-    if (fromUnit === 'nm') {
-      nm = val;
-    } else if (fromUnit === 'ev') {
-      if (val <= 0) return NaN;
-      nm = HC_EV_NM / val;
-    } else if (fromUnit === 'abs_cm') {
-      if (val <= 0) return NaN;
-      nm = 1e7 / val;
-    } else if (fromUnit === 'cm') {
-      const nuEmit = 1e7 / ex - val;
-      if (nuEmit <= 0) return NaN;
-      nm = 1e7 / nuEmit;
-    } else {
-      return val;
-    }
-    if (!Number.isFinite(nm) || nm <= 0) return NaN;
-    if (toUnit === 'nm') return nm;
-    if (toUnit === 'ev') return HC_EV_NM / nm;
-    if (toUnit === 'abs_cm') return 1e7 / nm;
-    if (toUnit === 'cm') return 1e7 / ex - 1e7 / nm;
-    return val;
+  function readEngineOptions() {
+    return {
+      headerRows: headerCount(),
+      colStart: MF.renderer.parseOptNum('colStart'),
+      colEnd: MF.renderer.parseOptNum('colEnd'),
+      xUnitIn: $('xUnitIn')?.value || 'cm',
+      xUnitOut: $('xUnitOut')?.value || 'same',
+      xLaserNm: $('xExcitationNm').valueAsNumber,
+      sortAsc: $('sortAsc').value === '1',
+      cropEnabled: $('chkCropX').checked,
+      cropMin: Number($('cropMin').value),
+      cropMax: Number($('cropMax').value),
+      outMethod: $('outlierMethod').value,
+      outWin: Number($('outlierWindow').value) || 7,
+      outThresh: Number($('outlierThresh').value) || 3.5,
+      outPasses: Math.max(1, Math.min(4, Number($('outlierPasses').value) || 1)),
+      outFill: $('outlierFill').value,
+      bgMode: $('bgMode').value,
+      bgVal: Number($('bgVal').value),
+      bgParam2: Number($('bgParam2').value),
+      smType: $('smoothType').value,
+      smParam: Number($('smoothParam').value) || 9,
+      sgOrder: Number($('sgOrder').value) || 3
+    };
   }
 
-  function declaredXUnit(header) {
-    const h0 = String(header || '').toLowerCase();
-    if (/\bev\b|energy|能量/.test(h0)) return 'ev';
-    if (/\bnm\b|wavelength|波长/.test(h0)) return 'nm';
-    if (/abs.*(?:cm|wavenumber)|绝对波数/.test(h0)) return 'abs_cm';
-    if (/cm|raman|shift|拉曼|波数/.test(h0)) return 'cm';
-    return null;
+  function selectedOptionText(id) {
+    const el = $(id);
+    if (!el || el.selectedIndex < 0) return el?.value || '';
+    return el.options[el.selectedIndex]?.textContent?.trim() || el.value;
   }
 
-  function detectSourceXUnit(headerRows, dataRows) {
-    const declared = declaredXUnit(headerRows?.[0]?.[0]);
-    if (declared) return declared;
-    const xs = [];
-    for (let i = 0; i < Math.min(dataRows.length, 40); i++) {
-      const v = Number(dataRows[i]?.[0]);
-      if (Number.isFinite(v)) xs.push(v);
-    }
-    if (xs.length) {
-      const mn = Math.min(...xs), mx = Math.max(...xs);
-      if (mn > 0.2 && mx < 8) return 'ev';
-      if (mn > 280 && mx < 2600 && (mx - mn) < 800) return 'nm';
-    }
-    return 'cm';
+  function buildProcessingNarrative(opts) {
+    const outLabel = selectedOptionText('outlierMethod');
+    const fillLabel = selectedOptionText('outlierFill');
+    const bgLabel = selectedOptionText('bgMode');
+    const smLabel = selectedOptionText('smoothType');
+    const unitInLabel = selectedOptionText('xUnitIn');
+    const unitOutLabel = opts.xUnitOut === 'same' || opts.xUnitOut === opts.xUnitIn ? '保持原单位' : `${unitInLabel} -> ${selectedOptionText('xUnitOut')} (λ_ex=${opts.xLaserNm || ''} nm)`;
+    const outDesc = opts.outMethod === 'none'
+      ? '关闭 (保留原始尖峰)'
+      : `${outLabel}，窗长=${opts.outWin}，阈值=${opts.outThresh}σ，迭代=${opts.outPasses}轮，插值=${fillLabel}`;
+    const bgMeta = MF.baseline.BASELINE_META[opts.bgMode];
+    const bgParts = [];
+    if (bgMeta?.p1) bgParts.push(`${bgMeta.p1.lbl}=${opts.bgVal}`);
+    if (bgMeta?.p2) bgParts.push(`${bgMeta.p2.lbl}=${opts.bgParam2}`);
+    const bgDesc = opts.bgMode === 'off'
+      ? '关闭 (不扣除背景)'
+      : `${bgLabel}${bgParts.length ? ` (${bgParts.join('，')})` : ''}`;
+    const smMeta = MF.smoothing.SMOOTH_META[opts.smType];
+    const smDesc = opts.smType === 'none'
+      ? '关闭 (不执行平滑)'
+      : `${smLabel} (${smMeta?.pLbl || '参数'}=${opts.smParam}${!smMeta?.eOff ? `，${smMeta?.eLbl || '阶数'}=${opts.sgOrder}` : ''})`;
+    const cropDesc = opts.cropEnabled ? `已启用 (${opts.cropMin} ~ ${opts.cropMax})` : '关闭 (全谱范围)';
+    return {
+      outLabel, bgLabel, smLabel, unitOutLabel,
+      summary: `1) 横轴单位: ${unitOutLabel}；2) 异常点剔除: ${outDesc}；3) 背景扣除: ${bgDesc}；4) 平滑滤波: ${smDesc}；5) X轴裁剪: ${cropDesc}。`
+    };
+  }
+
+  function sheetRoleForGroup(name) {
+    if (/^Group_1$/i.test(name)) return 1;
+    if (/^Group_2$/i.test(name)) return 2;
+    if (/^Group_3$/i.test(name)) return 3;
+    if (/^Groups_Mean_Matrix$/i.test(name)) return 'mean';
+    return 'filtered';
   }
 
   function onDatasetLoaded() {
@@ -282,193 +332,21 @@
   }
 
   function processCurrentMatrix() {
-    if (state.rawRows.length < 3) { setPhase('error', '至少需要三行有效光谱数据。'); return; }
     const t0 = performance.now();
-    const hRows = headerCount();
-    const headerRowsAll = state.rawRows.slice(0, hRows);
-    const dataRowsAll = state.rawRows.slice(hRows);
-    const nColsAll = Math.max(headerRowsAll[0]?.length || 0, dataRowsAll[0]?.length || 0);
-    if (nColsAll < 2) {
-      setPhase('error', '数据列数不足。第 1 列应为 X，第 2 列起为强度。');
-      return;
-    }
+    const opts = readEngineOptions();
+    const res = MF.engine.processMatrix(state.rawRows, opts, true);
+    if (res.error) { setPhase('error', res.error); return; }
 
-    const nDataAll = nColsAll - 1;
-    let cS = MF.renderer.parseOptNum('colStart');
-    let cE = MF.renderer.parseOptNum('colEnd');
-    cS = cS === null ? 1 : Math.max(1, Math.min(nDataAll, Math.round(cS)));
-    cE = cE === null ? nDataAll : Math.max(1, Math.min(nDataAll, Math.round(cE)));
-    if (cS > cE) [cS, cE] = [cE, cS];
-    state.colRange = [cS, cE, nDataAll];
+    const { headerRows, colRange, xFullRange, quality, xUnitLabel, globalP1,
+      x, Ywork, Ydespiked, Ybase, Yfilt, Yresid, outlierMasks, outlierCounts,
+      totalOutliers, rmsResid } = res;
+    const nPts = x.length;
+    const nSeries = Ywork.length;
 
-    const pick = r => {
-      const o = [r?.[0] ?? ''];
-      for (let c = cS; c <= cE; c++) o.push(r?.[c] ?? '');
-      return o;
-    };
-    const headerRows = headerRowsAll.map(pick);
-    const colMap = [];
-    for (let c = cS; c <= cE; c++) colMap.push(c);
-
-    const xUnitIn = $('xUnitIn')?.value || 'cm';
-    const xUnitOut = $('xUnitOut')?.value || 'same';
-    const xLaserNm = $('xExcitationNm').valueAsNumber;
-    const doConvertX = xUnitOut !== 'same' && xUnitOut !== xUnitIn;
-    if (doConvertX && (xUnitIn === 'cm' || xUnitOut === 'cm') && !(xLaserNm > 0)) {
-      setPhase('error', '相对波数换算需要填写标定激发波长。');
-      return;
-    }
-
-    let parsed = [];
-    for (const r of dataRowsAll) {
-      const rawX = Number(r[0]);
-      if (r[0] === '' || r[0] === null || !Number.isFinite(rawX)) continue;
-      const xv = doConvertX ? convertXValue(rawX, xUnitIn, xUnitOut, xLaserNm) : rawX;
-      if (!Number.isFinite(xv)) continue;
-      const ys = new Float64Array(colMap.length);
-      for (let j = 0; j < colMap.length; j++) {
-        const cell = r[colMap[j]];
-        const v = (cell === '' || cell === null || cell === undefined) ? NaN : Number(cell);
-        ys[j] = Number.isFinite(v) ? v : NaN;
-      }
-      parsed.push({ x: xv, ys });
-    }
-    if (!headerRows.length) headerRows.push([X_UNIT_LABELS[xUnitIn], ...colMap.map(c => `Spec_${c}`)]);
-    if (doConvertX) {
-      headerRows[0][0] = X_UNIT_LABELS[xUnitOut] || headerRows[0][0];
-    }
-    if (parsed.length < 3 || (doConvertX && parsed.length !== dataRowsAll.length)) {
-      setPhase('error', '有效横轴点不足，或横轴换算会丢失数据行。请核对单位、激发波长和坐标。');
-      return;
-    }
-    if ($('sortAsc').value === '1') parsed.sort((a, b) => a.x - b.x);
-
-    // 质量诊断 (裁剪前)
-    {
-      let xmn = Infinity, xmx = -Infinity, nanCells = 0, dup = 0, descending = 0;
-      for (let i = 0; i < parsed.length; i++) {
-        const xv = parsed[i].x;
-        if (xv < xmn) xmn = xv;
-        if (xv > xmx) xmx = xv;
-        for (let j = 0; j < parsed[i].ys.length; j++) if (!Number.isFinite(parsed[i].ys[j])) nanCells++;
-        if (i > 0) {
-          if (xv === parsed[i - 1].x) dup++;
-          if (xv < parsed[i - 1].x) descending++;
-        }
-      }
-      const steps = [];
-      for (let i = 1; i < parsed.length; i++) steps.push(Math.abs(parsed[i].x - parsed[i - 1].x));
-      const meanStep = steps.length ? steps.reduce((s, v) => s + v, 0) / steps.length : 0;
-      const sdStep = steps.length ? Math.sqrt(steps.reduce((s, v) => s + (v - meanStep) ** 2, 0) / steps.length) : 0;
-      state.xFullRange = [xmn, xmx];
-      state.quality = {
-        rows: parsed.length, skipped: dataRowsAll.length - parsed.length, nanCells,
-        dup, descending, xmn, xmx, meanStep, cv: meanStep > 0 ? sdStep / meanStep : 0,
-        cols: colMap.length, colsAll: nDataAll
-      };
-    }
-
-    if ($('chkCropX').checked) {
-      const lo = Math.min(Number($('cropMin').value), Number($('cropMax').value)) - 1e-9;
-      const hi = Math.max(Number($('cropMin').value), Number($('cropMax').value)) + 1e-9;
-      const cropped = parsed.filter(p => p.x >= lo && p.x <= hi);
-      if (cropped.length < 3) { setPhase('error', '裁剪后至少需要三个有效横轴点。'); return; }
-      parsed = cropped;
-    }
-
-    const nPts = parsed.length;
-    const nSeries = colMap.length;
-    const x = new Float64Array(nPts);
-    for (let i = 0; i < nPts; i++) x[i] = parsed[i].x;
-
-    const bgMode = $('bgMode').value;
-    const bgVal = Number($('bgVal').value);
-    const bgParam2 = Number($('bgParam2').value);
-    const scalarBg = MF.baseline.computeScalarBackgrounds(parsed, nSeries, bgMode, bgVal);
-    state.globalP1 = scalarBg.globalP1;
-    const isCurveBg = MF.baseline.isCurveMode(bgMode);
-
-    const outMethod = $('outlierMethod').value;
-    const outWin = Number($('outlierWindow').value) || 7;
-    const outThresh = Number($('outlierThresh').value) || 3.5;
-    const outPasses = Math.max(1, Math.min(4, Number($('outlierPasses').value) || 1));
-    const outFill = $('outlierFill').value;
-    const smType = $('smoothType').value;
-    const smParam = Number($('smoothParam').value) || 9;
-    const sgOrder = Number($('sgOrder').value) || 3;
-
-    const Ywork = [], Ydespiked = [], Ybase = [], Yfilt = [], Yresid = [], outlierMasks = [], outlierCounts = [];
-    let totalOutliers = 0, sumSqResid = 0, totalCount = 0;
-
-    for (let j = 0; j < nSeries; j++) {
-      const col = new Float64Array(nPts);
-      let finiteCount = 0;
-      for (let i = 0; i < nPts; i++) {
-        const v = parsed[i].ys[j];
-        col[i] = v;
-        if (Number.isFinite(v)) finiteCount++;
-      }
-      Ywork.push(col);
-      if (finiteCount < 3) {
-        Ydespiked.push(Float64Array.from(col));
-        Ybase.push(null);
-        Yfilt.push(Float64Array.from(col));
-        Yresid.push(Float64Array.from(col, value => Number.isFinite(value) ? 0 : NaN));
-        outlierMasks.push(new Uint8Array(nPts));
-        outlierCounts.push(0);
-        continue;
-      }
-
-      // 1. 填补 NaN + 逐列异常值剔除
-      const nanMask = new Uint8Array(nPts);
-      for (let i = 0; i < nPts; i++) if (!Number.isFinite(col[i])) nanMask[i] = 1;
-      let clean = MF.outliers.fillMaskedValues(x, col, nanMask, outFill);
-      const totalMask = new Uint8Array(nPts);
-      for (let pass = 0; pass < outPasses; pass++) {
-        const mPass = MF.outliers.detectOutliersColumn(clean, outMethod, outWin, outThresh);
-        let hit = 0;
-        for (let i = 0; i < nPts; i++) if (mPass[i]) { totalMask[i] = 1; hit++; }
-        if (!hit) break;
-        clean = MF.outliers.fillMaskedValues(x, clean, mPass, outFill);
-      }
-      let cOut = 0;
-      for (let i = 0; i < nPts; i++) if (totalMask[i]) cOut++;
-      totalOutliers += cOut;
-
-      // 2. 多算法背景基线扣除
-      let baseCurve = null;
-      let bgSubtracted = clean;
-      if (isCurveBg) {
-        baseCurve = MF.baseline.estimateBaselineCurve(clean, x, bgMode, bgVal, bgParam2);
-        if (baseCurve) {
-          bgSubtracted = new Float64Array(nPts);
-          for (let i = 0; i < nPts; i++) bgSubtracted[i] = clean[i] - baseCurve[i];
-        }
-      } else if (bgMode !== 'off') {
-        const off = scalarBg.offsets[j];
-        baseCurve = new Float64Array(nPts).fill(off);
-        bgSubtracted = new Float64Array(nPts);
-        for (let i = 0; i < nPts; i++) bgSubtracted[i] = clean[i] - off;
-      }
-
-      // 3. 逐列平滑滤波
-      const filt = MF.smoothing.smoothColumn(bgSubtracted, x, smType, smParam, sgOrder);
-      for (let i = 0; i < nPts; i++) {
-        const d = bgSubtracted[i] - filt[i];
-        if (Number.isFinite(d)) { sumSqResid += d * d; totalCount++; }
-      }
-
-      const resid = new Float64Array(nPts);
-      for (let i = 0; i < nPts; i++) resid[i] = Number.isFinite(col[i]) && Number.isFinite(filt[i]) ? (col[i] - filt[i]) : NaN;
-
-      Ydespiked.push(clean);
-      Ybase.push(baseCurve);
-      Yfilt.push(filt);
-      Yresid.push(resid);
-      outlierMasks.push(totalMask);
-      outlierCounts.push(cOut);
-    }
-
+    state.colRange = colRange;
+    state.xFullRange = xFullRange;
+    state.quality = quality;
+    state.globalP1 = globalP1;
     state.headerRows = headerRows;
     state.x = x;
     state.Ywork = Ywork;
@@ -504,7 +382,7 @@
     const elapsed = performance.now() - t0;
     $('kpiDims').textContent = `${nPts} × ${nSeries}`;
     $('kpiOutliers').textContent = `${totalOutliers} 点`;
-    $('kpiRms').textContent = totalCount ? MF.renderer.formatNumber(Math.sqrt(sumSqResid / totalCount), 5) : '—';
+    $('kpiRms').textContent = Number.isFinite(rmsResid) ? MF.renderer.formatNumber(rmsResid, 5) : '—';
     $('kpiTime').textContent = `${elapsed.toFixed(1)} ms`;
 
     const sel = $('sliceColSelect');
@@ -532,7 +410,7 @@
       processedParams = processingKey();
     }
     processedRows = state.rawRows;
-    state.xUnitLabel = X_UNIT_LABELS[xUnitOut === 'same' ? xUnitIn : xUnitOut];
+    state.xUnitLabel = xUnitLabel;
     state.viewSelection = null;
     state.viewError = '';
     state.heatmapFrame = null;
@@ -577,6 +455,7 @@
     list.querySelectorAll('.group-pill').forEach(btn => {
       btn.addEventListener('click', () => switchToSheet(btn.dataset.sheet));
     });
+    syncParentExports();
   }
 
   function switchToSheet(sheetName) {
@@ -604,186 +483,107 @@
     runProcessing();
   }
 
-  function processRowsWithCurrentParams(rawRows) {
-    const hRows = headerCount();
-    const headerRowsAll = rawRows.slice(0, hRows);
-    const dataRowsAll = rawRows.slice(hRows);
-    const nColsAll = Math.max(headerRowsAll[0]?.length || 0, dataRowsAll[0]?.length || 0);
-    if (nColsAll < 2) return null;
-
-    const nDataAll = nColsAll - 1;
-    let cS = MF.renderer.parseOptNum('colStart');
-    let cE = MF.renderer.parseOptNum('colEnd');
-    cS = cS === null ? 1 : Math.max(1, Math.min(nDataAll, Math.round(cS)));
-    cE = cE === null ? nDataAll : Math.max(1, Math.min(nDataAll, Math.round(cE)));
-    if (cS > cE) [cS, cE] = [cE, cS];
-    const colMap = [];
-    for (let c = cS; c <= cE; c++) colMap.push(c);
-    const headerRows = headerRowsAll.map(r => {
-      const o = [r?.[0] ?? ''];
-      for (const c of colMap) o.push(r?.[c] ?? '');
-      return o;
-    });
-
-    const xUnitIn = $('xUnitIn')?.value || 'cm';
-    const xUnitOut = $('xUnitOut')?.value || 'same';
-    const xLaserNm = $('xExcitationNm').valueAsNumber;
-    const doConvertX = xUnitOut !== 'same' && xUnitOut !== xUnitIn;
-    if (doConvertX && (xUnitIn === 'cm' || xUnitOut === 'cm') && !(xLaserNm > 0)) return null;
-
-    let parsed = [];
-    for (const r of dataRowsAll) {
-      const rawX = Number(r[0]);
-      if (r[0] === '' || r[0] === null || !Number.isFinite(rawX)) continue;
-      const xv = doConvertX ? convertXValue(rawX, xUnitIn, xUnitOut, xLaserNm) : rawX;
-      if (!Number.isFinite(xv)) continue;
-      const ys = new Float64Array(colMap.length);
-      for (let j = 0; j < colMap.length; j++) {
-        const cell = r[colMap[j]];
-        const v = (cell === '' || cell === null || cell === undefined) ? NaN : Number(cell);
-        ys[j] = Number.isFinite(v) ? v : NaN;
-      }
-      parsed.push({ x: xv, ys });
-    }
-    if (parsed.length < 3 || (doConvertX && parsed.length !== dataRowsAll.length)) return null;
-    if (!headerRows.length) headerRows.push([X_UNIT_LABELS[xUnitIn], ...colMap.map(c => 'Spec_' + c)]);
-    if (doConvertX) {
-      headerRows[0][0] = X_UNIT_LABELS[xUnitOut] || headerRows[0][0];
-    }
-    if ($('sortAsc').value === '1') parsed.sort((a, b) => a.x - b.x);
-    if ($('chkCropX').checked) {
-      const lo = Math.min(Number($('cropMin').value), Number($('cropMax').value)) - 1e-9;
-      const hi = Math.max(Number($('cropMin').value), Number($('cropMax').value)) + 1e-9;
-      const cropped = parsed.filter(p => p.x >= lo && p.x <= hi);
-      if (cropped.length < 3) return null;
-      parsed = cropped;
-    }
-
-    const nPts = parsed.length;
-    const nSeries = colMap.length;
-    const x = new Float64Array(nPts);
-    for (let i = 0; i < nPts; i++) x[i] = parsed[i].x;
-
-    const bgMode = $('bgMode').value;
-    const bgVal = Number($('bgVal').value);
-    const bgParam2 = Number($('bgParam2').value);
-    const scalarBg = MF.baseline.computeScalarBackgrounds(parsed, nSeries, bgMode, bgVal);
-    const isCurveBg = MF.baseline.isCurveMode(bgMode);
-    const outMethod = $('outlierMethod').value;
-    const outWin = Number($('outlierWindow').value) || 7;
-    const outThresh = Number($('outlierThresh').value) || 3.5;
-    const outPasses = Math.max(1, Math.min(4, Number($('outlierPasses').value) || 1));
-    const outFill = $('outlierFill').value;
-    const smType = $('smoothType').value;
-    const smParam = Number($('smoothParam').value) || 9;
-    const sgOrder = Number($('sgOrder').value) || 3;
-
-    const Yfilt = [], outlierCounts = [];
-    for (let j = 0; j < nSeries; j++) {
-      const col = new Float64Array(nPts);
-      let finiteCount = 0;
-      for (let i = 0; i < nPts; i++) {
-        col[i] = parsed[i].ys[j];
-        if (Number.isFinite(col[i])) finiteCount++;
-      }
-      if (finiteCount < 3) {
-        Yfilt.push(Float64Array.from(col));
-        outlierCounts.push(0);
-        continue;
-      }
-      const nanMask = new Uint8Array(nPts);
-      for (let i = 0; i < nPts; i++) if (!Number.isFinite(col[i])) nanMask[i] = 1;
-      let clean = MF.outliers.fillMaskedValues(x, col, nanMask, outFill);
-      const totalMask = new Uint8Array(nPts);
-      for (let pass = 0; pass < outPasses; pass++) {
-        const mPass = MF.outliers.detectOutliersColumn(clean, outMethod, outWin, outThresh);
-        let hit = 0;
-        for (let i = 0; i < nPts; i++) if (mPass[i]) { totalMask[i] = 1; hit++; }
-        if (!hit) break;
-        clean = MF.outliers.fillMaskedValues(x, clean, mPass, outFill);
-      }
-      let cOut = 0;
-      for (let i = 0; i < nPts; i++) if (totalMask[i]) cOut++;
-      let bgSubtracted = clean;
-      if (isCurveBg) {
-        const baseCurve = MF.baseline.estimateBaselineCurve(clean, x, bgMode, bgVal, bgParam2);
-        if (baseCurve) {
-          bgSubtracted = new Float64Array(nPts);
-          for (let i = 0; i < nPts; i++) bgSubtracted[i] = clean[i] - baseCurve[i];
-        }
-      } else if (bgMode !== 'off') {
-        const off = scalarBg.offsets[j];
-        bgSubtracted = new Float64Array(nPts);
-        for (let i = 0; i < nPts; i++) bgSubtracted[i] = clean[i] - off;
-      }
-      Yfilt.push(MF.smoothing.smoothColumn(bgSubtracted, x, smType, smParam, sgOrder));
-      outlierCounts.push(cOut);
-    }
-    return { headerRows, x, Yfilt, outlierCounts };
-  }
-
-  function exportAllGroupsXlsx() {
+  async function exportAllGroupsXlsx() {
     if (!requireCurrentResult()) return;
     if (!state.workbook || state.groupSheetNames.length < 2) {
       exportXlsx();
       return;
     }
-    const sheets = [];
+    if (isBatchExporting) return;
+    const opts = readEngineOptions();
+    const narrative = buildProcessingNarrative(opts);
+    const groupSheets = [];
     const outSummary = [['SheetName', 'ColIndex', 'HeaderRow1', 'HeaderRow2', 'OutlierCount', 'OutlierPercent']];
     const units = new Set(state.groupSheetNames.map(name => declaredXUnit(state.workbook.readSheetRows(name)[0]?.[0])).filter(Boolean));
     if (units.size > 1) {
       inputCtrl?.toast('各工作表的横轴单位不同。请逐组处理或先统一单位。');
       return;
     }
-    for (const shName of state.groupSheetNames) {
-      const rows = state.workbook.readSheetRows(shName);
-      const res = processRowsWithCurrentParams(rows);
-      if (!res) {
-        inputCtrl?.toast('无法用当前参数处理工作表 ' + shName + '，没有导出部分结果。');
-        return;
+    isBatchExporting = true;
+    try {
+      const total = state.groupSheetNames.length;
+      for (let idx = 0; idx < total; idx++) {
+        const shName = state.groupSheetNames[idx];
+        inputCtrl?.toast(`正在处理 ${shName} (${idx + 1}/${total})...`);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const rows = state.workbook.readSheetRows(shName);
+        const res = MF.engine.processMatrix(rows, opts, false);
+        if (res.error) {
+          inputCtrl?.toast('无法用当前参数处理工作表 ' + shName + '，没有导出部分结果。');
+          return;
+        }
+        const outRows = [...res.headerRows];
+        for (let i = 0; i < res.x.length; i++) {
+          const row = [res.x[i]];
+          for (let j = 0; j < res.Yfilt.length; j++) row.push(Number.isFinite(res.Yfilt[j][i]) ? res.Yfilt[j][i] : '');
+          outRows.push(row);
+        }
+        const role = sheetRoleForGroup(shName);
+        groupSheets.push({
+          name: shName,
+          rows: outRows,
+          headerRows: res.headerRows.length || 1,
+          freezeAxis: true,
+          tabRole: role,
+          columnRoles: Array.from({ length: res.Yfilt.length + 1 }, (_, c) => c === 0 ? 'axis' : role)
+        });
+        for (let j = 0; j < res.Yfilt.length; j++) {
+          outSummary.push([
+            shName,
+            j + 1,
+            res.headerRows[0]?.[j + 1] ?? '',
+            res.headerRows[1]?.[j + 1] ?? '',
+            res.outlierCounts[j],
+            Number((100 * res.outlierCounts[j] / Math.max(1, res.x.length)).toFixed(3))
+          ]);
+        }
       }
-      const outRows = [...res.headerRows];
-      for (let i = 0; i < res.x.length; i++) {
-        const row = [res.x[i]];
-        for (let j = 0; j < res.Yfilt.length; j++) row.push(Number.isFinite(res.Yfilt[j][i]) ? res.Yfilt[j][i] : '');
-        outRows.push(row);
-      }
-      sheets.push({ name: shName, rows: outRows });
-      for (let j = 0; j < res.Yfilt.length; j++) {
-        outSummary.push([
-          shName,
-          j + 1,
-          res.headerRows[0]?.[j + 1] ?? '',
-          res.headerRows[1]?.[j + 1] ?? '',
-          res.outlierCounts[j],
-          Number((100 * res.outlierCounts[j] / Math.max(1, res.x.length)).toFixed(3))
-        ]);
-      }
+      if (!groupSheets.length) return;
+      const paramRows = [
+        ['Field', 'Value'],
+        ['Processing_Status', `【已处理 / BATCH FILTERED · ${state.groupSheetNames.join(', ')}】`],
+        ['Processing_Summary', `【重要提示】本工作簿包含全部周期分组 (${state.groupSheetNames.join(', ')}) 的二维滤波结果（源文件：${state.sourceFileName || state.fileName}）。处理流程：${narrative.summary}`],
+        ['ProcessedGroupSheets', state.groupSheetNames.join(', ')],
+        ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
+        ['Workbook_Sheet_Guide', 'Processing_Params [首表]: 处理方式、算法类型与参数溯源；Group_1 [蓝] / Group_2 [棕] / Group_3 [青] / Groups_Mean_Matrix [紫]: 各周期处理后矩阵 (首列灰蓝为 X 轴)；Outlier_Summary [灰]: 各列异常点统计。'],
+        ['Exported_UTC', new Date().toISOString()],
+        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.7.0'],
+        ['InputFile', state.fileName],
+        ['SourceFile', state.sourceFileName],
+        ['XUnitConversion', narrative.unitOutLabel],
+        ['OutlierMethod', opts.outMethod],
+        ['OutlierMethod_Label', narrative.outLabel],
+        ['OutlierWindow', opts.outWin],
+        ['OutlierThreshold', opts.outThresh],
+        ['OutlierPasses', opts.outPasses],
+        ['OutlierFill', opts.outFill],
+        ['BackgroundMode', opts.bgMode],
+        ['BackgroundMode_Label', narrative.bgLabel],
+        ['BackgroundParam1', opts.bgMode === 'off' || opts.bgMode === 'colMin' ? '' : opts.bgVal],
+        ['BackgroundParam2', MF.baseline.BASELINE_META[opts.bgMode]?.p2 ? opts.bgParam2 : ''],
+        ['SmoothType', opts.smType],
+        ['SmoothType_Label', narrative.smLabel],
+        ['SmoothParam', opts.smParam],
+        ['SmoothExtra', opts.sgOrder],
+        ['CropX', opts.cropEnabled ? `${opts.cropMin}..${opts.cropMax}` : 'off']
+      ];
+      const sheets = [
+        { name: 'Processing_Params', rows: paramRows, headerRows: 1, tabRole: 'reference' },
+        ...groupSheets,
+        {
+          name: 'Outlier_Summary',
+          rows: outSummary,
+          headerRows: 1,
+          tabRole: 'support',
+          columnRoles: outSummary[0].map((_, c) => c === 0 ? 'axis' : 'support')
+        }
+      ];
+      MF.io.downloadBlob(MF.io.buildXlsxBlob(sheets), ExportNames.file(state.sourceFileName || state.fileName,
+        'all_groups_filtered', 'xlsx', { simulated: state.dataKind === 'simulation' }));
+      if (inputCtrl) inputCtrl.toast(`已批量滤波并导出 ${state.groupSheetNames.length} 个 Group 工作表`);
+    } finally {
+      isBatchExporting = false;
     }
-    if (!sheets.length) return;
-    const paramRows = [
-      ['Parameter', 'Value'],
-      ['InputFile', state.fileName],
-      ['ProcessedGroupSheets', state.groupSheetNames.join(', ')],
-      ['XUnitConversion', ($('xUnitOut').value === 'same' || $('xUnitOut').value === $('xUnitIn').value) ? 'none' : `${$('xUnitIn').value} -> ${$('xUnitOut').value} (laser=${$('xExcitationNm').value}nm)`],
-      ['OutlierMethod', $('outlierMethod').value],
-      ['OutlierWindow', $('outlierWindow').value],
-      ['OutlierThreshold', $('outlierThresh').value],
-      ['OutlierPasses', $('outlierPasses').value],
-      ['OutlierFill', $('outlierFill').value],
-      ['BackgroundMode', $('bgMode').value],
-      ['BackgroundParam1', $('bgMode').value === 'off' || $('bgMode').value === 'colMin' ? '' : $('bgVal').value],
-      ['BackgroundParam2', MF.baseline.BASELINE_META[$('bgMode').value]?.p2 ? $('bgParam2').value : ''],
-      ['SmoothType', $('smoothType').value],
-      ['SmoothParam', $('smoothParam').value],
-      ['SmoothExtra', $('sgOrder').value],
-      ['CropX', $('chkCropX').checked ? `${$('cropMin').value}..${$('cropMax').value}` : 'off']
-    ];
-    sheets.push({ name: 'Outlier_Summary', rows: outSummary });
-    sheets.push({ name: 'Processing_Params', rows: paramRows });
-    MF.io.downloadBlob(MF.io.buildXlsxBlob(sheets), ExportNames.file(state.sourceFileName || state.fileName,
-      'all_groups_filtered', 'xlsx', { simulated: state.dataKind === 'simulation' }));
-    if (inputCtrl) inputCtrl.toast(`已批量滤波并导出 ${state.groupSheetNames.length} 个 Group 工作表`);
   }
 
   function syncRamanSourceStatus() {
@@ -815,6 +615,7 @@
 
   function onParentActivate() {
     syncRamanSourceStatus();
+    syncParentExports();
   }
 
   function acceptExternalMatrix(payload) {
@@ -1026,6 +827,9 @@
 
   function exportXlsx() {
     if (!requireCurrentResult()) return;
+    const opts = readEngineOptions();
+    const narrative = buildProcessingNarrative(opts);
+    const hasBaseline = state.Ybase.some(b => b !== null);
     const filtRows = [...state.headerRows];
     for (let i = 0; i < state.x.length; i++) {
       const row = [state.x[i]];
@@ -1042,8 +846,30 @@
         Number((100 * state.outlierCounts[j] / Math.max(1, state.x.length)).toFixed(3))
       ]);
     }
+    const dataRole = sheetRoleForGroup(state.activeSheetName);
+    const roleColorDesc = {
+      1: 'Group_1 蓝色底色',
+      2: 'Group_2 暖棕底色',
+      3: 'Group_3 青绿底色',
+      mean: 'Groups_Mean_Matrix 紫色底色',
+      filtered: '青绿底色'
+    }[dataRole] || '青绿底色';
+    const sheetTag = state.activeSheetName || '主矩阵 (单表)';
+    const sheetGuide = [
+      'Processing_Params [首表]: 本次二维滤波的处理方式、算法类型与完整参数溯源',
+      `Filtered_Data [${roleColorDesc} + 灰蓝 X 轴]: ${sheetTag} 经过异常点剔除、背景扣除与平滑后的光谱矩阵`,
+      hasBaseline ? 'Baseline_Curves [暖琥珀底色]: 算法拟合并扣除的逐列背景基线' : '',
+      'Outlier_Summary [浅灰底色]: 各列检测并插值替换的异常点统计'
+    ].filter(Boolean).join('；');
     const paramRows = [
-      ['Parameter', 'Value'],
+      ['Field', 'Value'],
+      ['Processing_Status', state.activeSheetName ? `【已处理 / FILTERED · ${state.activeSheetName}】` : '【已处理 / FILTERED】'],
+      ['Processing_Summary', `【重要提示】本工作簿为二维光谱矩阵滤波处理结果（导出分组/工作表：${sheetTag}，源文件：${state.sourceFileName || state.fileName}）。处理流程：${narrative.summary}`],
+      ['Exported_Group_Sheet', sheetTag],
+      ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
+      ['Workbook_Sheet_Guide', sheetGuide],
+      ['Exported_UTC', new Date().toISOString()],
+      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.7.0'],
       ['InputFile', state.fileName],
       ['SourceFile', state.sourceFileName],
       ['SourceSheet', state.activeSheetName],
@@ -1052,29 +878,33 @@
       ['Points', state.x.length],
       ['Columns', state.Yfilt.length],
       ['DataColumns', state.colRange ? `${state.colRange[0]}..${state.colRange[1]} of ${state.colRange[2]}` : 'all'],
-      ['XUnitConversion', ($('xUnitOut').value === 'same' || $('xUnitOut').value === $('xUnitIn').value) ? 'none' : `${$('xUnitIn').value} -> ${$('xUnitOut').value} (laser=${$('xExcitationNm').value}nm)`],
-      ['OutlierMethod', $('outlierMethod').value],
-      ['OutlierWindow', $('outlierWindow').value],
-      ['OutlierThreshold', $('outlierThresh').value],
-      ['OutlierPasses', $('outlierPasses').value],
-      ['OutlierFill', $('outlierFill').value],
-      ['BackgroundMode', $('bgMode').value],
-      ['BackgroundParam1', $('bgMode').value === 'off' || $('bgMode').value === 'colMin' ? '' : $('bgVal').value],
-      ['BackgroundParam2', MF.baseline.BASELINE_META[$('bgMode').value]?.p2 ? $('bgParam2').value : ''],
-      ['SmoothType', $('smoothType').value],
-      ['SmoothParam', $('smoothParam').value],
-      ['SmoothExtra', $('sgOrder').value],
-      ['CropX', $('chkCropX').checked ? `${$('cropMin').value}..${$('cropMax').value}` : 'off'],
+      ['XUnitConversion', narrative.unitOutLabel],
+      ['OutlierMethod', opts.outMethod],
+      ['OutlierMethod_Label', narrative.outLabel],
+      ['OutlierWindow', opts.outWin],
+      ['OutlierThreshold', opts.outThresh],
+      ['OutlierPasses', opts.outPasses],
+      ['OutlierFill', opts.outFill],
+      ['BackgroundMode', opts.bgMode],
+      ['BackgroundMode_Label', narrative.bgLabel],
+      ['BackgroundParam1', opts.bgMode === 'off' || opts.bgMode === 'colMin' ? '' : opts.bgVal],
+      ['BackgroundParam2', MF.baseline.BASELINE_META[opts.bgMode]?.p2 ? opts.bgParam2 : ''],
+      ['SmoothType', opts.smType],
+      ['SmoothType_Label', narrative.smLabel],
+      ['SmoothParam', opts.smParam],
+      ['SmoothExtra', opts.sgOrder],
+      ['CropX', opts.cropEnabled ? `${opts.cropMin}..${opts.cropMax}` : 'off'],
       ['ViewRangeX', `${$('viewXMin').value || 'auto'}..${$('viewXMax').value || 'auto'}`],
       ['ViewRangeY', `${$('viewYMin').value || 'auto'}..${$('viewYMax').value || 'auto'}`],
       ['ViewRangeZ', `${$('viewZMin').value || 'auto'}..${$('viewZMax').value || 'auto'}`]
     ];
+    const dataCols = Array.from({ length: state.Yfilt.length + 1 }, (_, c) => c === 0 ? 'axis' : dataRole);
     const sheets = [
-      { name: 'Filtered_Data', rows: filtRows },
-      { name: 'Outlier_Summary', rows: outSummary },
-      { name: 'Processing_Params', rows: paramRows }
+      { name: 'Processing_Params', rows: paramRows, headerRows: 1, tabRole: 'reference' },
+      { name: 'Filtered_Data', rows: filtRows, headerRows: state.headerRows.length || 1, freezeAxis: true, tabRole: dataRole, columnRoles: dataCols },
+      { name: 'Outlier_Summary', rows: outSummary, headerRows: 1, tabRole: 'support', columnRoles: outSummary[0].map((_, c) => c === 0 ? 'axis' : 'support') }
     ];
-    if (state.Ybase.some(b => b !== null)) {
+    if (hasBaseline) {
       const baseRows = [...state.headerRows];
       for (let i = 0; i < state.x.length; i++) {
         const row = [state.x[i]];
@@ -1084,7 +914,14 @@
         }
         baseRows.push(row);
       }
-      sheets.splice(1, 0, { name: 'Baseline_Curves', rows: baseRows });
+      sheets.splice(2, 0, {
+        name: 'Baseline_Curves',
+        rows: baseRows,
+        headerRows: state.headerRows.length || 1,
+        freezeAxis: true,
+        tabRole: 'baseline',
+        columnRoles: Array.from({ length: state.Ybase.length + 1 }, (_, c) => c === 0 ? 'axis' : 'baseline')
+      });
     }
     MF.io.downloadBlob(MF.io.buildXlsxBlob(sheets), outputName('filtered', 'xlsx'));
   }
@@ -1173,15 +1010,48 @@
       if (window.confirm('载入示例将替换当前矩阵。继续吗？')) loadDemoData();
     });
 
-    ['colormapSelect', 'chkSharedScale', 'chkLogScale', 'chkShowOutliers'].forEach(id => {
+    const VIEW_PREF_KEY = 'polarisview_matrix_filter_view_v1';
+    try {
+      const savedView = JSON.parse(localStorage.getItem(VIEW_PREF_KEY) || 'null');
+      if (savedView?.colormap && $('colormapSelect')?.querySelector(`option[value="${savedView.colormap}"]`)) {
+        $('colormapSelect').value = savedView.colormap;
+      }
+    } catch (_) {}
+    $('colormapSelect').addEventListener('change', () => {
+      try { localStorage.setItem(VIEW_PREF_KEY, JSON.stringify({ colormap: $('colormapSelect').value })); } catch (_) {}
+      MF.renderer.renderHeatmaps(state);
+    });
+    ['chkSharedScale', 'chkLogScale', 'chkShowOutliers'].forEach(id => {
       $(id).addEventListener('change', () => MF.renderer.renderHeatmaps(state));
     });
+    $('chkAutoRun')?.addEventListener('change', syncRunButtonVisibility);
     $('btnResetXYZ').addEventListener('click', () => {
       clearXYZInputs();
       if (state.Ywork.length) { MF.renderer.renderHeatmaps(state); MF.renderer.renderSliceChart(state); }
     });
+    ['viewZMin', 'viewZMax'].forEach(id => {
+      const clearContrast = () => {
+        if (state.contrastEnhanced) {
+          state.contrastSavedZ = null;
+          setContrastEnhanced(false);
+        }
+      };
+      $(id).addEventListener('input', clearContrast);
+      $(id).addEventListener('change', clearContrast);
+    });
     $('btnZPercentile').addEventListener('click', () => {
       if (!state.Yfilt.length) return;
+      if (state.contrastEnhanced) {
+        const saved = state.contrastSavedZ;
+        state.contrastSavedZ = null;
+        setContrastEnhanced(false);
+        $('viewZMin').value = saved?.min ?? '';
+        $('viewZMax').value = saved?.max ?? '';
+        state.heatmapFrame = null;
+        MF.renderer.renderHeatmaps(state);
+        MF.renderer.renderSliceChart(state);
+        return;
+      }
       const { xIndices, yIndices, error } = MF.renderer.getViewSelection(state);
       if (error) return;
       const vals = [];
@@ -1197,8 +1067,10 @@
       const lo = vals[Math.floor((vals.length - 1) * .02)];
       const hi = vals[Math.floor((vals.length - 1) * .98)];
       if (!(hi > lo)) { inputCtrl.toast('可见强度分位值相同，保留当前色标。'); return; }
+      state.contrastSavedZ = { min: $('viewZMin').value, max: $('viewZMax').value };
       $('viewZMin').value = String(lo);
       $('viewZMax').value = String(hi);
+      setContrastEnhanced(true);
       MF.renderer.renderHeatmaps(state);
       MF.renderer.renderSliceChart(state);
     });
@@ -1229,11 +1101,6 @@
     $('btnSendToRaman')?.addEventListener('click', sendFilteredToRaman);
     $('btnSendToSingle')?.addEventListener('click', sendPeakProfileToSingle);
     for (const id of ['btnPullFromRaman', 'btnRefreshFromRaman']) $(id).addEventListener('click', () => pullFromRaman());
-    const outputMenu = document.querySelector('.output-menu');
-    outputMenu.addEventListener('click', event => { if (event.target.closest('button:not(:disabled)')) outputMenu.open = false; });
-    outputMenu.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { outputMenu.open = false; outputMenu.querySelector('summary').focus(); }
-    });
 
     $('btnRightModeFilt')?.addEventListener('click', () => {
       state.rightMode = 'filt';
@@ -1270,13 +1137,17 @@
       if (processedRows === state.rawRows) { MF.renderer.renderHeatmaps(state); MF.renderer.renderSliceChart(state); }
     });
 
-    window.addEventListener('resize', () => {
+    const onResize = () => {
       if (state.Ywork.length) { MF.renderer.renderHeatmaps(state); MF.renderer.renderSliceChart(state); }
-    });
+    };
+    window.addEventListener('resize', globalThis.PerfUtils?.rafThrottle ? globalThis.PerfUtils.rafThrottle(onResize) : onResize);
 
     // 监听 PolarisView 主题切换 (iframe 根元素 data-theme 属性变化)
     new MutationObserver(() => {
-      if (state.Ywork.length) MF.renderer.renderSliceChart(state);
+      if (state.Ywork.length) {
+        MF.renderer.renderHeatmaps(state, true);
+        MF.renderer.renderSliceChart(state);
+      }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
     const resetZoom = () => {
@@ -1294,7 +1165,7 @@
   MF.app = {
     state, runProcessing, loadDemoData, acceptExternalMatrix,
     sendFilteredToRaman, sendPeakProfileToSingle, switchToSheet,
-    exportAllGroupsXlsx, pullFromRaman, onParentActivate, bootstrap
+    exportAllGroupsXlsx, pullFromRaman, onParentActivate, syncParentExports, bootstrap
   };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrap);

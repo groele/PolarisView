@@ -20,12 +20,27 @@ class RamanCalibrationController {
         targetEl.value = String(refShift);
       }
       this.studio.savePreferences();
+      if (this.studio.rawMatrix && this.studio.getAxisSpec().supportsSiCalib &&
+          (this.lastSiCalibInfo || document.getElementById('ramanChkAutoSiCalib')?.checked)) {
+        this.runSiCalibration({ silent: true });
+      }
     });
 
     document.getElementById('ramanInputSiTarget')?.addEventListener('change', () => {
       const sel = document.getElementById('ramanSelectSiTemp');
       if (sel) sel.value = 'custom';
       this.studio.savePreferences();
+      if (this.studio.rawMatrix && this.studio.getAxisSpec().supportsSiCalib &&
+          (this.lastSiCalibInfo || document.getElementById('ramanChkAutoSiCalib')?.checked)) {
+        this.runSiCalibration({ silent: true });
+      }
+    });
+
+    document.getElementById('ramanChkAutoSiCalib')?.addEventListener('change', (e) => {
+      this.studio.savePreferences();
+      if (e.target.checked && this.studio.rawMatrix && this.studio.getAxisSpec().supportsSiCalib) {
+        this.runSiCalibration({ silent: false });
+      }
     });
 
     // 2. Si 亚像素波数校准与归零
@@ -55,15 +70,20 @@ class RamanCalibrationController {
     document.getElementById('ramanBtnZeroToPeak')?.addEventListener('click', () => this.zeroToActivePeak());
   }
 
-  runSiCalibration() {
+  runSiCalibration(options = {}) {
+    const { silent = false, deferRender = false } = options || {};
     const s = this.studio;
-    if (!s.rawMatrix) return;
+    if (!s.rawMatrix) return false;
     const targetSi = Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84;
     const tempPreset = document.getElementById('ramanSelectSiTemp')?.value || '1.65';
     const res = RamanEngine.detectSiCalibrationOffset(s.rawMatrix, targetSi);
     if (!res.found) {
-      s.showToast('未在 505~538 cm⁻¹ 范围内检测到明显硅基底峰', true);
-      return;
+      if (!silent) s.showToast('未在 505~538 cm⁻¹ 范围内检测到明显硅基底峰', true);
+      else {
+        const statusEl = document.getElementById('ramanSiCalibStatus');
+        if (statusEl) statusEl.textContent = '未在 505~538 cm⁻¹ 检出 Si 峰，保持 Δω = 0 cm⁻¹';
+      }
+      return false;
     }
     const prevOffset = s.lastShiftOffset || 0;
     const delta = res.offset - prevOffset;
@@ -94,9 +114,12 @@ class RamanCalibrationController {
     if (statusEl) {
       statusEl.textContent = `亚像素检出 ${res.detectedShift} cm⁻¹ (离散 ${res.discreteShift}) → ${targetSi} cm⁻¹ · Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹${fwhmText} · SNR ${res.snr}${heatWarn}`;
     }
-    s.savePreferences();
-    s.recomputeAndRender();
-    s.showToast(`Si 亚像素校准：${res.detectedShift} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
+    if (!deferRender) {
+      s.savePreferences();
+      s.recomputeAndRender();
+      if (!silent) s.showToast(`Si 亚像素校准：${res.detectedShift} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
+    }
+    return true;
   }
 
   resetShiftOffset() {

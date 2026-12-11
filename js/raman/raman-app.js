@@ -87,6 +87,10 @@ class RamanStudioApp {
         if (el) el.value = String(saved.angleOffset);
         this.syncAngleOffsetControls(Number(saved.angleOffset) || 0);
       }
+      if (saved.autoSiCalib !== undefined) {
+        const autoEl = document.getElementById('ramanChkAutoSiCalib');
+        if (autoEl) autoEl.checked = Boolean(saved.autoSiCalib);
+      }
       if (saved.siTempPreset) {
         const sel = document.getElementById('ramanSelectSiTemp');
         if (sel) sel.value = String(saved.siTempPreset);
@@ -143,6 +147,7 @@ class RamanStudioApp {
         rotationDir: polarCfg.rotationDir,
         angleOffset: polarCfg.angleOffset,
         shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
+        autoSiCalib: Boolean(document.getElementById('ramanChkAutoSiCalib')?.checked),
         siTempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
         siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84,
         despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
@@ -207,6 +212,8 @@ class RamanStudioApp {
     if (lblMask) lblMask.textContent = isPl ? `屏蔽激光线/杂散区 (${spec.unit})` : '屏蔽瑞利线饱和区 (cm⁻¹)';
 
     const btnSi = document.getElementById('ramanBtnCalibSi');
+    const autoSiWrap = document.getElementById('ramanAutoSiWrap');
+    if (autoSiWrap) autoSiWrap.style.display = spec.supportsSiCalib ? 'flex' : 'none';
     if (btnSi) btnSi.style.display = spec.supportsSiCalib ? 'inline-flex' : 'none';
     const siTempWrap = document.getElementById('ramanSiTempWrap');
     if (siTempWrap) siTempWrap.style.display = spec.supportsSiCalib ? 'flex' : 'none';
@@ -1289,6 +1296,9 @@ class RamanStudioApp {
       document.getElementById('ramanSelectBaseline').value = 'none';
     }
     this.applySpectralModeUI();
+    if (!deferRender && !processed && targetSpec.supportsSiCalib && document.getElementById('ramanChkAutoSiCalib')?.checked) {
+      this.calibration?.runSiCalibration({ silent: true, deferRender: true });
+    }
     if (!deferRender) this.matrix = this.prepareWorkingMatrix(matrix, true);
     if (this.mode === 'raman') this.ensureSpectrumChart();
 

@@ -47,7 +47,9 @@ class SingleExportController {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = ExportNames.file(this.app.sourceMetadata?.fileName, 'analysis_recipe', 'json');
+    link.download = ExportNames.file(this.app.sourceMetadata?.fileName, 'analysis_recipe', 'json', {
+      simulated: this.app.sourceMetadata?.dataKind === 'simulation'
+    });
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }

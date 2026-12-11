@@ -4,31 +4,38 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PolarisView | 二维光谱矩阵滤波与多算法扣背景</title>
+  <link rel="stylesheet" href="css/design-tokens.css">
   <link rel="stylesheet" href="css/matrix-filter.css">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-title">
-      <h1>二维光谱滤波</h1>
-      <p id="datasetIdentity" class="dataset-identity" hidden></p>
+      <div class="topbar-heading">
+        <h1>二维光谱滤波</h1>
+        <p id="datasetIdentity" class="dataset-identity" hidden></p>
+      </div>
       <p id="fileStatus" class="dataset-message" role="status"></p>
     </div>
     <div class="topbar-actions" id="workActions" hidden>
-      <button id="btnOpenMatrix" class="btn" type="button">打开矩阵</button>
-      <button id="btnMatrixParameters" class="btn pane-jump" type="button" aria-controls="matrixParameters">处理参数</button>
-      <button id="btnMatrixPreview" class="btn pane-jump" type="button" aria-controls="matrixPreview">查看预览</button>
-      <button id="btnRun" class="btn btn-primary" type="button" disabled title="Ctrl 或 Command + Enter">运行处理</button>
-      <details class="output-menu">
-        <summary class="btn">导出与交接</summary>
-        <div class="output-menu-items">
-          <button id="btnExportXlsx" class="btn" type="button" disabled>导出 Excel</button>
-          <button id="btnExportCsv" class="btn" type="button" disabled>导出 CSV</button>
-          <button id="btnExportPng" class="btn" type="button" disabled>导出对比图 PNG</button>
-          <button id="btnSendToRaman" class="btn embedded-only" type="button" disabled>送至 Raman / PL</button>
-          <button id="btnSendToSingle" class="btn embedded-only" type="button" disabled>峰位送至单通道</button>
-        </div>
-      </details>
+      <div class="action-group" role="group" aria-label="数据与计算">
+        <button id="btnOpenMatrix" class="btn btn-toolbar" type="button" title="打开新的光谱矩阵文件">打开矩阵</button>
+        <button id="btnMatrixParameters" class="btn btn-toolbar pane-jump" type="button" aria-controls="matrixParameters">处理参数</button>
+        <button id="btnMatrixPreview" class="btn btn-toolbar pane-jump" type="button" aria-controls="matrixPreview">查看预览</button>
+        <button id="btnRun" class="btn btn-primary btn-toolbar" type="button" disabled title="运行处理 (Ctrl 或 Command + Enter)">运行处理</button>
+      </div>
+      <span class="action-sep export-sep" aria-hidden="true"></span>
+      <div class="action-group export-group" role="group" aria-label="数据导出">
+        <span class="action-group-label">导出</span>
+        <button id="btnExportXlsx" class="btn btn-export-primary btn-toolbar" type="button" disabled title="导出含滤波数据、基线与参数溯源的 Excel 工作簿 (.xlsx)">Excel</button>
+        <button id="btnExportCsv" class="btn btn-toolbar" type="button" disabled title="导出滤波后的纯数值 CSV 表格">CSV</button>
+        <button id="btnExportPng" class="btn btn-toolbar" type="button" disabled title="导出处理前后二维对比图 PNG">对比图 PNG</button>
+      </div>
+      <span class="action-sep embedded-only" aria-hidden="true"></span>
+      <div class="action-group handoff-group embedded-only" role="group" aria-label="工作区交接">
+        <button id="btnSendToRaman" class="btn btn-accent btn-toolbar embedded-only" type="button" disabled title="将处理后的矩阵送至 Raman / PL 进行多峰偏振拟合">送至 Raman / PL</button>
+        <button id="btnSendToSingle" class="btn btn-accent btn-toolbar embedded-only" type="button" disabled title="将当前选中 X 峰位剖面送至单通道偏振拟合">峰位送至单通道</button>
+      </div>
     </div>
   </header>
 
@@ -51,7 +58,27 @@
       <p id="matrixRamanHint" class="raman-import-hint embedded-only-block">在 Raman / PL 载入矩阵后可直接读取。</p>
     </section>
       <div id="matrixParametersPanel" class="data-settings" hidden>
-
+      <section class="card">
+        <h2 class="section-title">计算范围</h2>
+        <div class="form-grid">
+          <label class="check-row full"><input id="chkCropX" type="checkbox"> 启用 X 轴物理区间裁剪 (影响计算与导出)</label>
+          <div class="field">
+            <label for="cropMin">X 最小值</label>
+            <input id="cropMin" type="number" step="any" value="50">
+          </div>
+          <div class="field">
+            <label for="cropMax">X 最大值</label>
+            <input id="cropMax" type="number" step="any" value="600">
+          </div>
+          <div class="btn-row full" style="margin-top:0;">
+            <button id="btnCropFull" class="btn btn-sm" type="button" disabled>填入数据全范围</button>
+            <button id="btnCropFromView" class="btn btn-sm" type="button" disabled title="把当前伪彩图 X 显示范围写入裁剪区间">采用当前视图 X</button>
+          </div>
+        </div>
+        <div class="run-bar">
+          <label class="check-row" title="参数修改后自动重新计算"><input id="chkAutoRun" type="checkbox" checked> 自动刷新</label>
+        </div>
+      </section>
 
       <section class="card">
         <h2 class="section-title">数据与单位</h2>
@@ -285,28 +312,6 @@
           <div id="smoothHint" class="status-note hint-note full"></div>
         </div>
       </section>
-
-      <section class="card">
-        <h2 class="section-title">计算范围</h2>
-        <div class="form-grid">
-          <label class="check-row full"><input id="chkCropX" type="checkbox"> 启用 X 轴物理区间裁剪 (影响计算与导出)</label>
-          <div class="field">
-            <label for="cropMin">X 最小值</label>
-            <input id="cropMin" type="number" step="any" value="50">
-          </div>
-          <div class="field">
-            <label for="cropMax">X 最大值</label>
-            <input id="cropMax" type="number" step="any" value="600">
-          </div>
-          <div class="btn-row full" style="margin-top:0;">
-            <button id="btnCropFull" class="btn btn-sm" type="button" disabled>填入数据全范围</button>
-            <button id="btnCropFromView" class="btn btn-sm" type="button" disabled title="把当前伪彩图 X 显示范围写入裁剪区间">采用当前视图 X</button>
-          </div>
-        </div>
-        <div class="run-bar">
-          <label class="check-row" title="参数修改后自动重新计算"><input id="chkAutoRun" type="checkbox" checked> 自动刷新</label>
-        </div>
-      </section>
       </div>
     </aside>
 
@@ -362,17 +367,39 @@
           <div class="toolbar-controls">
             <label style="font-size:12px;color:var(--muted);">色标:
               <select id="colormapSelect" class="toolbar-select">
-                <option value="viridis" selected>Viridis</option>
-                <option value="plasma">Plasma</option>
-                <option value="inferno">Inferno</option>
-                <option value="turbo">Turbo</option>
-                <option value="gray">Grayscale</option>
+                <optgroup label="感知均匀">
+                  <option value="viridis" selected>Viridis</option>
+                  <option value="plasma">Plasma</option>
+                  <option value="inferno">Inferno</option>
+                  <option value="magma">Magma</option>
+                  <option value="cividis">Cividis</option>
+                  <option value="mako">Mako</option>
+                  <option value="rocket">Rocket</option>
+                </optgroup>
+                <optgroup label="经典光谱">
+                  <option value="turbo">Turbo</option>
+                  <option value="parula">Parula</option>
+                  <option value="jet">Jet</option>
+                  <option value="hot">Hot</option>
+                  <option value="spectral">Spectral</option>
+                </optgroup>
+                <optgroup label="发散双色">
+                  <option value="coolwarm">Coolwarm</option>
+                  <option value="rdbu">RdBu</option>
+                  <option value="icefire">IceFire</option>
+                </optgroup>
+                <optgroup label="单色与灰度">
+                  <option value="blues">Blues</option>
+                  <option value="ylorrd">YlOrRd</option>
+                  <option value="gray">Grayscale</option>
+                  <option value="gray_r">Grayscale 反转</option>
+                </optgroup>
               </select>
             </label>
             <label class="check-row"><input id="chkSharedScale" type="checkbox" checked> 统一色标范围</label>
             <label class="check-row"><input id="chkLogScale" type="checkbox"> 对数色标 Log</label>
             <label class="check-row"><input id="chkShowOutliers" type="checkbox"> 标记异常点</label>
-            <button id="btnZPercentile" class="btn btn-sm" type="button" title="使用可见处理后强度的第 2 至第 98 百分位调整显示色标">增强对比</button>
+            <button id="btnZPercentile" class="btn btn-sm" type="button" aria-pressed="false" title="开启或取消 2%–98% 分位对比度增强">增强对比</button>
           </div>
         </div>
 
@@ -448,12 +475,15 @@
     </section>
   </main>
 
+  <script src="js/core/perf-utils.js"></script>
   <script src="js/core/export-names.js"></script>
+  <script src="js/core/xlsx-exporter.js"></script>
   <script src="js/raman/xlsx-reader.js"></script>
   <script src="js/matrix-filter/matrix-io.js"></script>
   <script src="js/matrix-filter/matrix-outliers.js"></script>
   <script src="js/matrix-filter/matrix-baseline.js"></script>
   <script src="js/matrix-filter/matrix-smoothing.js"></script>
+  <script src="js/matrix-filter/matrix-engine.js"></script>
   <script src="js/matrix-filter/matrix-renderer.js"></script>
   <script src="js/matrix-filter/matrix-inputs.js"></script>
   <script src="js/matrix-filter/matrix-app.js"></script>
