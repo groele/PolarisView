@@ -128,7 +128,8 @@ try {
     }
 
     win.localStorage.clear();
-    const emptyIsClear = !doc.getElementById('matrixWelcome').hidden && doc.getElementById('matrixWorkspace').hidden &&
+    const emptyIsClear = !doc.getElementById('matrixWelcome').hidden && !doc.getElementById('matrixImport').hidden &&
+      doc.getElementById('matrixParametersPanel').hidden && doc.getElementById('matrixResult').hidden &&
       doc.getElementById('canvasRaw').getBoundingClientRect().height === 0;
     doc.getElementById('btnDemo').click();
     await sleep(300);

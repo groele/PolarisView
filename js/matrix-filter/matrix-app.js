@@ -60,8 +60,10 @@
     const hasSource = state.rawRows.length > 0;
     const hasResult = processedRows === state.rawRows && state.Ywork.length > 0;
     $('matrixWelcome').hidden = hasSource;
+    $('matrixImport').hidden = hasSource;
+    $('matrixParametersPanel').hidden = !hasSource;
     $('workActions').hidden = !hasSource;
-    $('matrixWorkspace').hidden = !hasSource;
+    $('matrixWorkspace').dataset.hasSource = String(hasSource);
     $('matrixResult').hidden = !hasResult;
     $('matrixWorkspace').setAttribute('aria-busy', String(next === 'processing' || next === 'loading'));
     const source = $('datasetIdentity');

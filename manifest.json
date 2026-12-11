@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PolarisView · 光学偏振与量子光谱工作台",
   "short_name": "PolarisView",
-  "version": "7.5.0",
+  "version": "7.5.1",
   "description": "集实验设计与快算、HWP 推演、偏振演示、单通道偏振、Raman/PL 光谱矩阵与低温量子光学知识库于一体的科研工作台",
   "action": {
     "default_title": "打开 PolarisView 光学偏振工作台",

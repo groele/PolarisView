@@ -532,15 +532,11 @@ body.is-embedded .topbar { padding: 14px 18px; }
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
 }
 .output-menu-items .btn { justify-content: start; white-space: nowrap; }
-.matrix-welcome {
-  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start;
-  gap: clamp(16px, 4vw, 32px); max-width: 740px; margin: clamp(20px, 7vh, 72px) auto;
-  padding: clamp(16px, 4vw, 32px); width: calc(100% - 32px);
-  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-}
-.matrix-welcome h2 { margin: 0 0 12px; font-size: clamp(19px, 3vw, 26px); letter-spacing: .02em; }
-.matrix-welcome p { color: var(--muted); }
-.matrix-welcome .dropzone { padding: 0; text-align: start; }
+.data-settings { display: grid; gap: 12px; }
+.layout[data-has-source="false"] .result-status { display: none; }
+.welcome-stage-header { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.matrix-welcome > p { color: var(--muted); margin: 8px 0 14px; }
+.welcome-import .dropzone { padding: 0; text-align: start; }
 .choose-matrix {
   display: grid; gap: 6px; justify-items: start; inline-size: 100%; min-block-size: 82px;
   padding: 15px; border: 0; border-radius: inherit; background: transparent; color: var(--text);
@@ -551,7 +547,7 @@ body.is-embedded .topbar { padding: 14px 18px; }
 .welcome-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .raman-import-hint { margin: 8px 0 0; font-size: 12px; }
 .welcome-format {
-  min-width: 0; margin: 0; padding: 13px; border: 1px solid var(--border); border-radius: 8px;
+  min-width: 0; max-width: 520px; margin: 0; padding: 13px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-subtle);
 }
 .welcome-format figcaption { font-weight: 700; margin-bottom: 8px; }
@@ -606,12 +602,12 @@ body.is-embedded .topbar { padding: 14px 18px; }
 @media (max-width: 760px) {
   .layout { grid-template-columns: minmax(0, 1fr); padding: 10px; }
   .sidebar { grid-row: 2; }
+  .layout[data-has-source="false"] .sidebar { grid-row: 1; }
   .parameter-jump { display: inline-flex; }
   .kpi-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card { padding: 10px; }
 }
 @media (max-width: 480px) {
-  .matrix-welcome { grid-template-columns: minmax(0, 1fr); }
   .topbar { padding-inline: 10px; }
   .output-menu { position: static; }
   .output-menu-items { inset-inline: auto 10px; }

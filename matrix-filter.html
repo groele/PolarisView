@@ -31,9 +31,12 @@
     </div>
   </header>
 
-  <section id="matrixWelcome" class="matrix-welcome" aria-labelledby="matrixWelcomeTitle">
-    <div class="welcome-import">
-      <h2 id="matrixWelcomeTitle">打开光谱矩阵</h2>
+  <input id="fileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" hidden>
+
+  <main id="matrixWorkspace" class="layout" data-has-source="false">
+    <aside id="matrixParameters" class="sidebar" aria-label="处理参数" tabindex="-1">
+      <section id="matrixImport" class="card welcome-import">
+      <h2 class="section-title">打开光谱矩阵</h2>
       <div id="dropzone" class="dropzone">
         <button id="btnChooseMatrix" class="choose-matrix" type="button" aria-describedby="matrixDropFormats">
           <strong>选择文件或拖放到此处</strong>
@@ -45,25 +48,8 @@
         <button id="btnPullFromRaman" class="btn embedded-only" type="button" aria-describedby="matrixRamanHint" disabled>从 Raman / PL 读取</button>
       </div>
       <p id="matrixRamanHint" class="raman-import-hint embedded-only-block">在 Raman / PL 载入矩阵后可直接读取。</p>
-    </div>
-    <figure class="welcome-format">
-      <figcaption>矩阵格式示例</figcaption>
-      <table aria-describedby="matrixFormatHint">
-        <thead><tr><th scope="col">X (eV)</th><th scope="col">光谱 1</th><th scope="col">光谱 2</th></tr></thead>
-        <tbody>
-          <tr class="format-angles"><th scope="row">Angle_deg</th><td>0</td><td>15</td></tr>
-          <tr><td>1.500</td><td>486</td><td>489</td></tr>
-          <tr><td>1.505</td><td>492</td><td>495</td></tr>
-          <tr><td>1.510</td><td>498</td><td>503</td></tr>
-        </tbody>
-      </table>
-      <p id="matrixFormatHint">第一列为光谱横轴，其余列为强度。已知光学角可放在 <code>Angle_deg</code> 行。</p>
-    </figure>
-  </section>
-  <input id="fileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" hidden>
-
-  <main id="matrixWorkspace" class="layout" hidden>
-    <aside id="matrixParameters" class="sidebar" aria-label="处理参数" tabindex="-1">
+    </section>
+      <div id="matrixParametersPanel" class="data-settings" hidden>
 
 
       <section class="card">
@@ -324,9 +310,30 @@
           <label class="check-row" title="参数修改后自动重新计算"><input id="chkAutoRun" type="checkbox" checked> 自动刷新</label>
         </div>
       </section>
+      </div>
     </aside>
 
     <section class="main-stage">
+      <section id="matrixWelcome" class="card matrix-welcome" aria-labelledby="matrixWelcomeTitle">
+        <header class="welcome-stage-header">
+          <h2 id="matrixWelcomeTitle" class="plot-title">处理前后对比</h2>
+          <span class="phase-chip">等待载入</span>
+        </header>
+        <p>导入后可并排比较原始矩阵与处理结果，并选取单列光谱或峰位剖面。</p>
+    <figure class="welcome-format">
+      <figcaption>矩阵格式示例</figcaption>
+      <table aria-describedby="matrixFormatHint">
+        <thead><tr><th scope="col">X (eV)</th><th scope="col">光谱 1</th><th scope="col">光谱 2</th></tr></thead>
+        <tbody>
+          <tr class="format-angles"><th scope="row">Angle_deg</th><td>0</td><td>15</td></tr>
+          <tr><td>1.500</td><td>486</td><td>489</td></tr>
+          <tr><td>1.505</td><td>492</td><td>495</td></tr>
+          <tr><td>1.510</td><td>498</td><td>503</td></tr>
+        </tbody>
+      </table>
+      <p id="matrixFormatHint">第一列为光谱横轴，其余列为强度。已知光学角可放在 <code>Angle_deg</code> 行。</p>
+    </figure>
+      </section>
       <div class="result-status" aria-live="polite">
         <span id="matrixPhase" class="phase-chip" data-phase="empty">尚未载入</span>
         <span id="dirtyNote" class="result-note" hidden></span>
