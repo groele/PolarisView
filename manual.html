@@ -80,11 +80,12 @@
 <a class="nav-item" data-search="29. 实验设计决策树与最小测量矩阵" href="#decision_tree">29. 设计决策树</a>
 <a class="nav-item" data-search="30. 数据质量评分与发布前门槛" href="#quality_gate">30. 数据质量门槛</a>
 </div>
-<div class="nav-group"><div class="nav-group-title">31–34 绘图与拼图规范</div>
+<div class="nav-group"><div class="nav-group-title">31–35 绘图、仪器与通用标定</div>
 <a class="nav-item" data-search="31. 绘图基本规范" href="#plot_basic">31. 绘图基本规范</a>
 <a class="nav-item" data-search="32. 字体与学术符号规范" href="#plot_fonts">32. 字体与学术符号</a>
 <a class="nav-item" data-search="33. 配色与可达性设计规范" href="#plot_colors">33. 配色与可达性</a>
 <a class="nav-item" data-search="34. 多面板拼图与逻辑排版" href="#plot_panels">34. 多面板拼图逻辑</a>
+<a class="nav-item" data-search="35. 光谱仪色散、仪器线宽与通用非线性换算" href="#instrument_dispersion_calibration">35. 仪器色散与通用标定</a>
 </div>
 <div class="sidebar-actions">
 <button class="reference-theme" id="themeBtn" data-manual-onclick="toggleTheme()">深色</button>
@@ -4303,6 +4304,46 @@ I++ 或完整四通道再次采集
 <details>
 <summary>本章实验笔记（仅保存在当前浏览器）</summary>
 <textarea data-note-key="note-plot_panels" placeholder="在此记录该章节的实验心得、配置微调或注意事项..."></textarea>
+</details>
+</div>
+</div>
+<a class="back-top" href="#mainContent">返回顶部 ↑</a>
+</section>
+
+<section class="manual-section" id="instrument_dispersion_calibration">
+<div class="section-head">
+<span class="chapter-tag">第 35 章</span>
+<h1 class="anchored-heading" id="sec-instrument-dispersion">35. 光谱仪色散、仪器线宽与通用非线性换算<a aria-label="复制本节链接" class="heading-anchor" href="#sec-instrument-dispersion">§</a></h1>
+<button class="collapse-btn" data-manual-onclick="toggleSection(this)">折叠本章</button>
+</div>
+<div class="section-body">
+<p>在任何拉曼、光致发光（PL）、反射/吸收或荧光光谱系统中，实验观测到的峰位精度与线宽都受限于光谱仪光栅色散、CCD 像元采样、狭缝仪器响应函数（IRF）以及波长-能量非线性转换规律。本章总结跨材料、跨仪器的通用物理标定规范。</p>
+
+<h2 class="anchored-heading" id="sec-35-1-grating">35.1 光栅线色散与单像元分辨率<a aria-label="复制本节链接" class="heading-anchor" href="#sec-35-1-grating">§</a></h2>
+<p>对于刻线密度为 <em>G</em>（grooves/mm，光栅常数 <em>d</em> = 1/<em>G</em>）、光谱仪焦距为 <em>f</em>（mm）、CCD 像元宽度为 <em>p</em>（μm）的一级衍射光谱仪（近利特罗条件 2<em>d</em> sin θ ≈ λ），倒数线色散与单像元波数/能量步进近似为：</p>
+<ul>
+<li><strong>倒数线色散</strong>：dλ/dx = (<em>d</em> cos θ / <em>f</em>) × 10<sup>6</sup> nm/mm；单像元波长步进 δλ<sub>px</sub> = (dλ/dx) × (<em>p</em> / 1000) nm/px。</li>
+<li><strong>单像元波数分辨率</strong>：δν̃<sub>px</sub> ≈ (10<sup>7</sup> / λ<sup>2</sup>) · δλ<sub>px</sub> cm<sup>−1</sup>/px；在 532 nm 与 1800 g/mm、f = 300 mm 条件下通常约 0.5–1.0 cm<sup>−1</sup>/px。</li>
+<li><strong>奈奎斯特采样判据</strong>：要准确解析窄峰（如低温拉曼声子或激子零声子线），仪器单像元分辨率应优于峰半高全宽（FWHM）的 1/3，否则需改用更高刻线光栅或亚像素 Voigt/抛物线拟合。</li>
+</ul>
+
+<h2 class="anchored-heading" id="sec-35-2-fwhm">35.2 线宽（FWHM）非线性转换与仪器展宽去卷积<a aria-label="复制本节链接" class="heading-anchor" href="#sec-35-2-fwhm">§</a></h2>
+<p>波长（nm）与光子能量（eV）或波数（cm<sup>−1</sup>）之间满足反比关系，因此同一谱峰的线宽不能按常数比例换算，而必须依赖中心波长 λ<sub>0</sub>：</p>
+<ul>
+<li><strong>局部微分换算</strong>：ΔE (meV) ≈ 1239.842 × 10<sup>3</sup> × (Δλ / λ<sub>0</sub><sup>2</sup>)；Δν̃ (cm<sup>−1</sup>) ≈ 10<sup>7</sup> × (Δλ / λ<sub>0</sub><sup>2</sup>)；且 1 meV ≈ 8.06554 cm<sup>−1</sup>。</li>
+<li><strong>高分辨去卷积</strong>：当实测线宽 Δ<sub>obs</sub> 接近仪器响应函数线宽 Δ<sub>IRF</sub>（可用氖灯/汞氩灯原子发射线或激光瑞利线在相同狭缝与光栅下标定）时，高斯近似下本征线宽 Δ<sub>true</sub> ≈ √(max(0, Δ<sub>obs</sub><sup>2</sup> − Δ<sub>IRF</sub><sup>2</sup>))；对洛伦兹主峰则应执行 Voigt 拟合分离高斯仪器展宽与洛伦兹均匀展宽。</li>
+</ul>
+
+<h2 class="anchored-heading" id="sec-35-3-workflow">35.3 通用多仪器协同标定流程<a aria-label="复制本节链接" class="heading-anchor" href="#sec-35-3-workflow">§</a></h2>
+<ol>
+<li><strong>波长/波数基准</strong>：先用标准原子灯（Ne/Hg-Ar）或温度修正单晶硅（300 K: 520.70 cm<sup>−1</sup>；1.65 K: 524.84 cm<sup>−1</sup>）标定 Δω 偏移，并在导出数据中保留原始坐标与偏移审计。</li>
+<li><strong>光谱仪偏振响应校正</strong>：不同光栅对 s/p 偏振的衍射效率存在显著波长依赖（Wood 异常）；在检偏器后加装消偏器（Depolarizer）或使用标准白光灯/各向同性拉曼峰校正偏振通道透过率比。</li>
+<li><strong>交互快算与叠标</strong>：可在 <a data-workspace-link href="index.html?mode=tools#panel-convert">设计与快算 → 光谱换算</a> 中实时计算当前光栅的像元步进与 FWHM 换算，并在 <a data-workspace-link href="index.html?mode=spectralab">光谱标尺</a> 中叠加激光线与基准谱线辅助判峰。</li>
+</ol>
+<div class="chapter-notes">
+<details>
+<summary>本章实验笔记（仅保存在当前浏览器）</summary>
+<textarea data-note-key="note-instrument_dispersion_calibration" placeholder="在此记录你的光栅刻线、焦距、CCD 像元及实测仪器线宽（IRF）标定值..."></textarea>
 </details>
 </div>
 </div>

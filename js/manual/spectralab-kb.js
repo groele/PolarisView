@@ -43,6 +43,34 @@
     irBroad: [700, 25000]
   };
 
+  const MARKER_PACKS = {
+    lasers: [
+      { wl: 405, label: '405 nm' },
+      { wl: 488, label: '488 nm' },
+      { wl: 532, label: '532 nm' },
+      { wl: 632.8, label: '633 nm' },
+      { wl: 785, label: '785 nm' }
+    ],
+    '2d_excitons': [
+      { wl: 615, label: 'WS₂ X⁰' },
+      { wl: 652, label: 'MoS₂ X⁰' },
+      { wl: 750, label: 'WSe₂ X⁰' },
+      { wl: 790, label: 'MoSe₂ X⁰' }
+    ],
+    raman_std: [
+      { wl: 532, label: '532 激发' },
+      { wl: 547.29, label: 'Si 525' },
+      { wl: 564.44, label: 'Calcite 1085' },
+      { wl: 572.47, label: 'Diamond 1332' }
+    ],
+    telecom: [
+      { wl: 850, label: '850 nm' },
+      { wl: 980, label: '980 nm' },
+      { wl: 1310, label: '1310 nm' },
+      { wl: 1550, label: '1550 nm' }
+    ]
+  };
+
   const state = {
     lambda: 532.0,
     laserWl: 532.0,
@@ -52,7 +80,8 @@
     showRail: true,
     shiftA: 652.0,
     shiftB: 662.5,
-    shiftUnit: 'nm'
+    shiftUnit: 'nm',
+    markers: []
   };
 
   const byId = (id) => document.getElementById(id);
@@ -491,8 +520,43 @@
       }
     });
 
+    renderMarkers();
     updateProbeLaserHUD();
     renderVectorRail();
+  }
+
+  function renderMarkers() {
+    const g = byId('sl_trackMarkers');
+    if (!g) return;
+    g.innerHTML = '';
+    const note = byId('sl_markerCountNote');
+    const dark = isDarkTheme();
+    const visible = state.markers
+      .filter(m => Number.isFinite(m.wl) && m.wl >= state.rangeMin && m.wl <= state.rangeMax)
+      .sort((a, b) => a.wl - b.wl);
+    if (note) {
+      note.textContent = state.markers.length > 0
+        ? `当前已叠加 ${state.markers.length} 条参考标线（视窗内可见 ${visible.length} 条）`
+        : '';
+    }
+    let lastLabelX = -1e9;
+    let tier = 0;
+    visible.forEach(m => {
+      const x = wlToX(m.wl);
+      const col = wavelengthToRGB(m.wl).str;
+      if (x - lastLabelX < 62) tier = (tier + 1) % 2;
+      else tier = 0;
+      lastLabelX = x;
+      const yTop = tier === 0 ? 210 : 224;
+      const item = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      item.innerHTML = `
+        <line x1="${x}" x2="${x}" y1="${yTop + 8}" y2="294" stroke="${col}" stroke-width="1.5" stroke-dasharray="3 2" opacity="0.9"/>
+        <circle cx="${x}" cy="240" r="3" fill="${col}" stroke="#ffffff" stroke-width="1"/>
+        <rect x="${x - 28}" y="${yTop - 6}" width="56" height="14" rx="4" fill="${dark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.94)'}" stroke="${col}" stroke-width="1"/>
+        <text x="${x}" y="${yTop + 4}" text-anchor="middle" fill="${dark ? '#e2e8f0' : '#0f172a'}" font-size="8.2" font-weight="800" font-family="monospace">${m.label}</text>
+      `;
+      g.appendChild(item);
+    });
   }
 
   function updateProbeLaserHUD() {
@@ -1103,8 +1167,68 @@
     bindReferenceActions({ toggleTheme });
   }
 
+  function applyHashProbe() {
+    const rawHash = (location.hash || '').replace(/^#/, '');
+    if (!rawHash || !rawHash.includes('wl=')) return;
+    const params = new URLSearchParams(rawHash);
+    const wl = parseFloat(params.get('wl'));
+    const laser = parseFloat(params.get('laser'));
+    const peak = params.get('peak');
+    if (Number.isFinite(laser) && laser > 0) {
+      state.laserWl = laser;
+      const sel = byId('sl_ramanLaser');
+      if (sel && [...sel.options].some(o => Math.abs(parseFloat(o.value) - laser) < 0.2)) {
+        sel.value = [...sel.options].find(o => Math.abs(parseFloat(o.value) - laser) < 0.2).value;
+      }
+    }
+    if (Number.isFinite(wl) && wl > 1 && wl < 100000) {
+      setProbeWl(wl);
+      if (peak) notify(`已从 Raman/PL 定位峰位: ${peak} (${wl.toFixed(2)} nm)`);
+    }
+  }
+
+  byId('sl_markerPackSelect')?.addEventListener('change', (e) => {
+    const key = e.target.value;
+    if (key === 'none' || !MARKER_PACKS[key]) {
+      state.markers = [];
+      renderMarkers();
+      return;
+    }
+    state.markers = MARKER_PACKS[key].map(item => ({ ...item }));
+    if (key === 'telecom' && state.rangeMax < 1600) {
+      state.rangeMin = 700;
+      state.rangeMax = 1700;
+      byId('sl_domainSelect').value = 'wideOptical';
+      renderChart();
+    } else {
+      renderMarkers();
+    }
+    notify(`已叠加 ${state.markers.length} 条参考标线`);
+  });
+
+  byId('sl_btnPinMarker')?.addEventListener('click', () => {
+    const wl = Number(state.lambda.toFixed(2));
+    const label = wl >= 1000 ? `${(wl / 1000).toFixed(2)}μm` : `${wl.toFixed(1)}nm`;
+    if (!state.markers.some(m => Math.abs(m.wl - wl) < 0.05)) {
+      state.markers.push({ wl, label });
+    }
+    renderMarkers();
+    notify(`已固定标线 ${label}`);
+  });
+
+  byId('sl_btnClearMarkers')?.addEventListener('click', () => {
+    state.markers = [];
+    const sel = byId('sl_markerPackSelect');
+    if (sel) sel.value = 'none';
+    renderMarkers();
+    notify('已清空参考标线');
+  });
+
+  window.addEventListener('hashchange', applyHashProbe);
+
   renderChart();
   syncMatrix();
   syncShiftBoxes();
   updateShift();
+  applyHashProbe();
 })();

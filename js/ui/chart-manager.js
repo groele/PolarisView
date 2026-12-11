@@ -468,6 +468,23 @@ class PolarChartManager {
       });
     }
 
+    const pinnedList = Array.isArray(this.currentData?.pinnedComparisons) ? this.currentData.pinnedComparisons : [];
+    for (const cmp of pinnedList) {
+      if (!Array.isArray(cmp.fitCurve) || !cmp.fitCurve.length) continue;
+      legendData.push(cmp.name);
+      polarSeries.push({
+        name: cmp.name,
+        type: 'line',
+        coordinateSystem: 'polar',
+        smooth: true,
+        showSymbol: false,
+        itemStyle: { color: cmp.color || '#0891b2' },
+        lineStyle: { width: 2.0, type: 'dashed', opacity: 0.85 },
+        data: cmp.fitCurve.map(pt => [pt[1], pt[0]]),
+        z: 6
+      });
+    }
+
     const dolpDisplay = reportable ? (fitResult ? fitResult.params.dolpPercent : summary.dolpEmpiricalPercent) : '不可报告';
     const isDark = this.journalTheme === 'dark_lab';
     const axisLabelColor = isDark ? '#cbd5e1' : '#334155';

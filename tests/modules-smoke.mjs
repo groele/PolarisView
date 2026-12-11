@@ -129,6 +129,17 @@ function waitLoad(fr, expectedPath) {
     baseSel.value = 'none';
     baseSel.dispatchEvent(new w.Event('change', { bubbles: true }));
   }
+  const dispSel = d.getElementById('ramanSelectSpectrumDisplay');
+  let ramanHeatmapOk = false;
+  if (dispSel) {
+    dispSel.value = 'heatmap';
+    dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 80));
+    const hmSeries = w.ramanStudio.spectrumChart?.getOption?.()?.series || [];
+    ramanHeatmapOk = hmSeries.some(s => s.type === 'heatmap') && (hmSeries[0]?.data?.length || 0) > 100;
+    dispSel.value = 'mean';
+    dispSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
   for (const [id, value] of [['ramanSelectRotationDir', '-1'], ['ramanInputAngleOffset', '12']]) {
     const field = d.getElementById(id);
     field.value = value;
@@ -164,6 +175,9 @@ function waitLoad(fr, expectedPath) {
     capturedCsvText.includes('离散实测峰值角 θmax_ref') &&
     (d.getElementById('fitThetaMeasuredRef')?.textContent?.includes('实测极值参考') || false);
   w.app.setSingleAngleOffset(0);
+  d.getElementById('btnPinCompareCurve')?.click();
+  const singleComparePinOk = (w.app.pinnedComparisons?.length || 0) === 1;
+  d.getElementById('btnClearCompareCurves')?.click();
 
   // 6. Embedded knowledge and tools retain the current analysis.
   const transferred = w.app.currentRawPoints;
@@ -171,7 +185,7 @@ function waitLoad(fr, expectedPath) {
   const kb = d.querySelector('#knowledgeStage iframe');
   await waitLoad(kb, '/manual.html');
   const linkedKnowledge = w.workspaceRouter.mode === 'knowledge' &&
-    kb.contentDocument.querySelectorAll('.manual-section').length === 35 &&
+    kb.contentDocument.querySelectorAll('.manual-section').length === 36 &&
     kb.contentWindow.location.hash === '#linear_pol' &&
     kb.contentDocument.documentElement.dataset.theme === 'dark';
   kb.contentDocument.querySelector('.nav-item[data-workspace-link]').click();
@@ -189,6 +203,8 @@ function waitLoad(fr, expectedPath) {
   const toolsSiQuickOk = (td.getElementById('convertOut')?.textContent?.includes('Stokes') &&
     td.getElementById('convertOut')?.textContent?.includes('Anti-Stokes') &&
     td.getElementById('convertOut')?.textContent?.includes('547.')) || false;
+  const toolsDispersionFwhmOk = (td.getElementById('gratingOut')?.textContent?.includes('cm⁻¹/px') &&
+    td.getElementById('fwhmOut')?.textContent?.includes('meV')) || false;
 
   // 6.5 Dedicated top-level SpectraLab 4-Axis Spectral Ruler & Redshift/Blueshift Workbench (after Knowledge Base)
   const navManualBtn = d.getElementById('btnWorkspaceManual');
@@ -222,6 +238,14 @@ function waitLoad(fr, expectedPath) {
     slShiftB.dispatchEvent(new slFrame.contentWindow.Event('input', { bubbles: true }));
   }
   const spectraLabShiftBlue = sld.getElementById('sl_verdictBox')?.classList.contains('blue') || false;
+  const packSel = sld.getElementById('sl_markerPackSelect');
+  let spectraLabMarkersOk = false;
+  if (packSel) {
+    packSel.value = 'lasers';
+    packSel.dispatchEvent(new slFrame.contentWindow.Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 40));
+    spectraLabMarkersOk = sld.querySelectorAll('#sl_trackMarkers line').length >= 4;
+  }
 
   d.getElementById('btnWorkspaceSingle').click();
   const analysisRetained = w.app.currentRawPoints === transferred && w.app.activeView === 'overlay';
@@ -272,13 +296,16 @@ function waitLoad(fr, expectedPath) {
     singleSidebarVisible,
     ramanVisible,
     ramanBaselineCompareOk,
+    ramanHeatmapOk,
     confirmationOffered,
     cancelledWithoutReplacement,
     ramanSentToOverlay,
     singleCalibratedCsvOk,
+    singleComparePinOk,
     linkedKnowledge,
     linkedTools,
     toolsSiQuickOk,
+    toolsDispersionFwhmOk,
     analysisRetained,
     manualNavLinks,
     manualSectionToggled,
@@ -289,6 +316,7 @@ function waitLoad(fr, expectedPath) {
     spectraLabSvgOk,
     spectraLabCalcOk,
     spectraLabShiftBlue,
+    spectraLabMarkersOk,
     deepOpticsVisible,
     deepOpticsCanvasOk
   });
@@ -359,13 +387,16 @@ assert.equal(res.darkThemeApplied, true);
 assert.equal(res.singleSidebarVisible, true);
 assert.equal(res.ramanVisible, true);
 assert.equal(res.ramanBaselineCompareOk, true);
+assert.equal(res.ramanHeatmapOk, true);
 assert.equal(res.confirmationOffered, true);
 assert.equal(res.cancelledWithoutReplacement, true);
 assert.equal(res.ramanSentToOverlay, true);
 assert.equal(res.singleCalibratedCsvOk, true);
+assert.equal(res.singleComparePinOk, true);
 assert.equal(res.linkedKnowledge, true, JSON.stringify(res));
 assert.equal(res.linkedTools, true);
 assert.equal(res.toolsSiQuickOk, true);
+assert.equal(res.toolsDispersionFwhmOk, true);
 assert.equal(res.analysisRetained, true);
 assert.equal(res.manualNavLinks, 6);
 assert.equal(res.manualSectionToggled, true);
@@ -376,7 +407,8 @@ assert.equal(res.spectraLabExists, true);
 assert.equal(res.spectraLabSvgOk, true);
 assert.equal(res.spectraLabCalcOk, true, `SpectraLab calc mismatch: ${JSON.stringify(res)}`);
 assert.equal(res.spectraLabShiftBlue, true);
+assert.equal(res.spectraLabMarkersOk, true);
 assert.equal(res.deepOpticsVisible, true);
 assert.equal(res.deepOpticsCanvasOk, true);
 
-console.log(`PASS modules-smoke: 8 workspaces, SpectraLab 4-axis workbench, baseline comparison, docked controls, calibrated exports & preserved analysis`);
+console.log(`PASS modules-smoke: 8 workspaces, 2D heatmap, SpectraLab markers, multi-batch compare, dispersion/FWHM, 36-section KB & preserved analysis`);

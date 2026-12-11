@@ -941,6 +941,12 @@
                     <input id="ramanProfileInput" type="file" accept=".json" style="display:none;">
                   </div>
 
+                  <div style="display:flex;gap:0.35rem;margin-top:0.3rem;">
+                    <button id="ramanBtnExportSnapshot" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="将原始光谱矩阵、峰窗口、扣背底、校准与裁剪参数完整保存为离线工程快照">保存工程快照</button>
+                    <button id="ramanBtnImportSnapshot" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="载入离线工程快照 (.polaris.json) 并完整还原分析现场">载入工程快照</button>
+                    <input id="ramanSnapshotInput" type="file" accept=".json" style="display:none;">
+                  </div>
+
                   <div style="margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border-subtle);">
                     <div class="form-label" style="margin-bottom:0.3rem;">预处理数据导出（按当前去尖峰/扣背底/校准/裁剪）</div>
                     <div style="display:flex;gap:0.35rem;">
@@ -1039,8 +1045,10 @@
             <button class="segmented-btn" aria-pressed="false" data-view="dual"><svg class="segmented-icon"><use href="#i-dual"/></svg>6. 双联对照</button>
             <button class="segmented-btn" aria-pressed="false" data-view="overlay"><svg class="segmented-icon"><use href="#i-overlay"/></svg>7. 样品叠加</button>
           </div>
-          <div style="font-size:0.72rem;color:var(--text-muted);">
-            <span class="toolbar-hint" title="隐藏数据组会同步排除均值、误差、平滑和马吕斯拟合；重新显示后立即参与计算。"><svg class="hint-icon"><use href="#i-vector"/></svg>图例显隐同步分析 · 悬停查看逐点数据</span>
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-left:auto;">
+            <button id="btnPinCompareCurve" class="btn btn-secondary btn-xs" type="button" disabled title="将当前拟合曲线锁定为多批次对比层（最多 3 组），切换不同条件数据后可同图对比主轴演化">锁定对比曲线</button>
+            <button id="btnClearCompareCurves" class="btn btn-secondary btn-xs" type="button" style="display:none;" title="清空全部已锁定的多批次对比曲线">清空对比 (<span id="compareCurveCount">0</span>)</button>
+            <span class="toolbar-hint" style="font-size:0.72rem;color:var(--text-muted);" title="隐藏数据组会同步排除均值、误差、平滑和马吕斯拟合；重新显示后立即参与计算。"><svg class="hint-icon"><use href="#i-vector"/></svg>图例显隐同步分析</span>
           </div>
         </div>
 
@@ -1336,6 +1344,7 @@
                   <option value="modulation">偏振调制幅度谱 (Max - Min)</option>
                   <option value="minmax">平均谱 + 极值包络</option>
                   <option value="single">单角度光谱浏览</option>
+                  <option value="heatmap">二维偏振伪彩热图 (角度 × 光谱)</option>
                 </select>
                 <span id="ramanSingleAngleCtrl" style="display:none;align-items:center;gap:0.35rem;font-size:0.72rem;">
                   <input type="range" id="ramanRangeSingleSpec" min="0" max="72" value="0" style="width:100px;">

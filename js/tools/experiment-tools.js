@@ -363,6 +363,86 @@ function estimateTime(){
   $('#timeOut').textContent=`总光谱数：${spectra}\n估计总时间：${fmt(total/60,1)} min（${fmt(total/3600,2)} h）\n\n建议再预留 15–30% 用于重新对焦、异常重测及场/温度稳定。`;
 }
 
+function calcGratingDispersion() {
+  const out = $('#gratingOut');
+  if (!out) return;
+  const G = Number($('#gratingGrooves')?.value);
+  const f = Number($('#gratingFocal')?.value);
+  const pxUm = Number($('#gratingPixel')?.value);
+  const wlNm = Number($('#gratingWl')?.value);
+  const nPx = Number($('#gratingPixelsN')?.value) || 1600;
+  if (![G, f, pxUm, wlNm, nPx].every(v => Number.isFinite(v) && v > 0)) {
+    out.textContent = '请输入有效的正数光栅刻线、焦距、像元尺寸与中心波长。';
+    return;
+  }
+  // Littrow / near-Littrow first-order grating equation: d * 2 sin(theta) = lambda
+  const dMm = 1 / G;
+  const sinHalf = (wlNm * 1e-6) / (2 * dMm);
+  if (sinHalf >= 0.98) {
+    out.textContent = '当前波长超出该光栅一级衍射物理上限 (λ ≥ 2d)，请改选更低刻线光栅。';
+    return;
+  }
+  const cosTheta = Math.sqrt(1 - sinHalf * sinHalf);
+  // Linear dispersion dλ/dx in nm/mm = (d_mm * cos(theta) / f_mm) * 1e6
+  const nmPerMm = (dMm * cosTheta / f) * 1e6;
+  const nmPerPx = nmPerMm * (pxUm / 1000);
+  const cmPerPx = (1e7 / (wlNm * wlNm)) * nmPerPx;
+  const mevPerPx = (1239.841984 * 1000 / (wlNm * wlNm)) * nmPerPx;
+  const spanNm = nmPerPx * nPx;
+  const spanCm = cmPerPx * nPx;
+  out.textContent = [
+    `倒线色散率 dλ/dx ≈ ${fmt(nmPerMm, 3)} nm/mm (近 Littrow 1 级衍射)`,
+    `单像元分辨率：${fmt(nmPerPx, 4)} nm/px  |  ${fmt(cmPerPx, 2)} cm⁻¹/px  |  ${fmt(mevPerPx, 3)} meV/px`,
+    `三像元瑞利判据极限：≈ ${fmt(cmPerPx * 3, 2)} cm⁻¹ (${fmt(mevPerPx * 3, 2)} meV)`,
+    `单帧光谱覆盖窗口 (${nPx} px)：≈ ${fmt(spanNm, 1)} nm (${fmt(spanCm, 0)} cm⁻¹)`
+  ].join('\n');
+}
+
+function calcFwhmConvert() {
+  const out = $('#fwhmOut');
+  if (!out) return;
+  const HC = 1239.841984;
+  const wl0 = Number($('#fwhmCenterWl')?.value);
+  const val = Number($('#fwhmVal')?.value);
+  const unit = $('#fwhmUnit')?.value || 'nm';
+  if (!Number.isFinite(wl0) || wl0 <= 0 || !Number.isFinite(val) || val <= 0) {
+    out.textContent = '请输入有效的中心波长 λ₀ 与正峰宽数值。';
+    return;
+  }
+  let wlLow, wlHigh;
+  if (unit === 'nm') {
+    wlLow = wl0 - val / 2;
+    wlHigh = wl0 + val / 2;
+  } else if (unit === 'mev') {
+    const e0 = (HC * 1000) / wl0;
+    const eLow = e0 - val / 2;
+    const eHigh = e0 + val / 2;
+    if (eLow <= 0) { out.textContent = '输入能量宽度超过中心光子能量上限。'; return; }
+    wlLow = (HC * 1000) / eHigh;
+    wlHigh = (HC * 1000) / eLow;
+  } else {
+    const wn0 = 1e7 / wl0;
+    const wnLow = wn0 - val / 2;
+    const wnHigh = wn0 + val / 2;
+    if (wnLow <= 0) { out.textContent = '输入波数宽度超过中心绝对波数上限。'; return; }
+    wlLow = 1e7 / wnHigh;
+    wlHigh = 1e7 / wnLow;
+  }
+  if (wlLow <= 0) {
+    out.textContent = '半高宽端点下界小于等于 0 nm，请检查输入值。';
+    return;
+  }
+  const dNm = wlHigh - wlLow;
+  const dMev = (HC * 1000) * (1 / wlLow - 1 / wlHigh);
+  const dCm = 1e7 * (1 / wlLow - 1 / wlHigh);
+  out.textContent = [
+    `半高宽端点区间：${fmt(wlLow, 3)} nm ~ ${fmt(wlHigh, 3)} nm (中心 ${fmt(wl0, 2)} nm)`,
+    `波长宽度 Δλ = ${fmt(dNm, 4)} nm`,
+    `能量宽度 ΔE = ${fmt(dMev, 3)} meV (${fmt(dMev / 1000, 6)} eV)`,
+    `波数宽度 Δν̃ = ${fmt(dCm, 2)} cm⁻¹`
+  ].join('\n');
+}
+
 
 const fnHistoryItems = [];
 
@@ -781,6 +861,16 @@ for (const chip of $$('[data-si-shift]')) {
   });
 }
 convertSpectra('shift');
+['gratingGrooves', 'gratingFocal', 'gratingPixel', 'gratingWl', 'gratingPixelsN'].forEach(id => {
+  $('#' + id)?.addEventListener('input', calcGratingDispersion);
+  $('#' + id)?.addEventListener('change', calcGratingDispersion);
+});
+['fwhmCenterWl', 'fwhmVal', 'fwhmUnit'].forEach(id => {
+  $('#' + id)?.addEventListener('input', calcFwhmConvert);
+  $('#' + id)?.addEventListener('change', calcFwhmConvert);
+});
+calcGratingDispersion();
+calcFwhmConvert();
 estimateTime();
 initFilenameGenerator();
 updateFilenameForm();

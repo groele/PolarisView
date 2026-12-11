@@ -711,6 +711,14 @@ class RamanStudioApp {
     document.getElementById('ramanBtnExportMatrixCsv')?.addEventListener('click', () => this.exportProcessedMatrixCsv());
     document.getElementById('ramanBtnExportMatrixXlsxPreproc')?.addEventListener('click', () => this.exportProcessedMatrixXlsx());
     document.getElementById('ramanBtnExportMatrixCsvPreproc')?.addEventListener('click', () => this.exportProcessedMatrixCsv());
+    document.getElementById('ramanBtnExportSnapshot')?.addEventListener('click', () => this.io?.exportProjectSnapshot());
+    document.getElementById('ramanBtnImportSnapshot')?.addEventListener('click', () => document.getElementById('ramanSnapshotInput')?.click());
+    document.getElementById('ramanSnapshotInput')?.addEventListener('change', (e) => {
+      if (e.target.files?.[0]) {
+        this.io?.importProjectSnapshot(e.target.files[0]);
+        e.target.value = '';
+      }
+    });
 
     // 采集与预处理：裁剪显示范围与光谱底部缩放轴双向联动
     const syncCropInputs = () => {
@@ -995,6 +1003,7 @@ class RamanStudioApp {
     const matCsv = document.getElementById('ramanBtnExportMatrixCsv');
     const matXlsxPre = document.getElementById('ramanBtnExportMatrixXlsxPreproc');
     const matCsvPre = document.getElementById('ramanBtnExportMatrixCsvPreproc');
+    const snapBtn = document.getElementById('ramanBtnExportSnapshot');
     const montageBtn = document.getElementById('ramanBtnExportMontage');
     if (xlMain) xlMain.disabled = matrix.isSingleSpectrum;
     if (xlSide) xlSide.disabled = matrix.isSingleSpectrum;
@@ -1002,6 +1011,7 @@ class RamanStudioApp {
     if (matCsv) matCsv.disabled = false;
     if (matXlsxPre) matXlsxPre.disabled = false;
     if (matCsvPre) matCsvPre.disabled = false;
+    if (snapBtn) snapBtn.disabled = false;
     if (montageBtn) montageBtn.disabled = matrix.isSingleSpectrum;
 
     const rangeEl = document.getElementById('ramanRangeSingleSpec');

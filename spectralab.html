@@ -160,6 +160,7 @@
               <g id="sl_boundaryCapsulesG"></g>
             </g>
 
+            <g id="sl_trackMarkers"></g>
             <g id="sl_trackVectorRail"></g>
             <g id="sl_trackWlAxis"></g>
 
@@ -208,6 +209,20 @@
             <button type="button" class="sl-btn sl-mono" id="sl_btnStepSub">-1 nm</button>
             <button type="button" class="sl-btn sl-mono" id="sl_btnStepAdd">+1 nm</button>
           </div>
+        </div>
+
+        <div class="sl-slider-row" style="margin-top:8px;padding-top:8px;">
+          <span style="font-size:0.74rem;font-weight:700;color:var(--sl-muted);white-space:nowrap;">多谱线参考叠加:</span>
+          <select id="sl_markerPackSelect" class="sl-select" aria-label="通用多谱线参考标线组">
+            <option value="none" selected>无预设标线组</option>
+            <option value="lasers">通用实验室激光线 (405 / 488 / 532 / 633 / 785 nm)</option>
+            <option value="2d_excitons">典型二维半导体激子 (WS₂ / MoS₂ / WSe₂ / MoSe₂)</option>
+            <option value="raman_std">典型拉曼校准基准 (532 nm: Si / Diamond / Calcite)</option>
+            <option value="telecom">近红外与通信窗口 (850 / 980 / 1310 / 1550 nm)</option>
+          </select>
+          <button type="button" class="sl-btn" id="sl_btnPinMarker">+ 固定当前探针为标线</button>
+          <button type="button" class="sl-btn" id="sl_btnClearMarkers">清空标线</button>
+          <span class="sl-muted-note" id="sl_markerCountNote"></span>
         </div>
       </section>
 

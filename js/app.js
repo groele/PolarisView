@@ -22,6 +22,7 @@ class PolarizationApp {
     this.parserDiagnostics = { totalLines: 0, acceptedLines: 0, rejectedLines: 0, skippedLines: 0, rejected: [] };
     this.sourceMetadata = { sourceType: 'empty', fileName: '', sizeBytes: 0, lastModified: '', encoding: '', sha256: '' };
     this.analysisId = '';
+    this.pinnedComparisons = [];
 
     this.init();
   }
@@ -472,6 +473,9 @@ class PolarizationApp {
     const btnExportRecipe = document.getElementById('btnExportRecipe');
     if (btnExportRecipe) btnExportRecipe.addEventListener('click', () => this.exportAnalysisRecipe());
 
+    document.getElementById('btnPinCompareCurve')?.addEventListener('click', () => this.pinCurrentComparisonCurve());
+    document.getElementById('btnClearCompareCurves')?.addEventListener('click', () => this.clearComparisonCurves());
+
     // 绑定样品光学图像叠加交互事件 (委托至 SingleOverlayController)
     this.bindOverlayEvents();
   }
@@ -858,6 +862,7 @@ class PolarizationApp {
         diagnosticFitResult: fitResult,
         qualityAudit,
         isReportable: qualityAudit.claimLevel !== 'blocked',
+        pinnedComparisons: this.pinnedComparisons,
         provenance: {
           processedAt: new Date().toISOString(),
           appVersion: this.getAppVersion(),
@@ -1135,10 +1140,47 @@ class PolarizationApp {
       const el = document.getElementById(id);
       if (el) el.disabled = !enabled;
     });
-    ['btnGenerateReport', 'btnExportPng', 'btnExportSvg', 'btnOverlayExportPng'].forEach(id => {
+    ['btnGenerateReport', 'btnExportPng', 'btnExportSvg', 'btnOverlayExportPng', 'btnPinCompareCurve'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.disabled = !hasStatistics;
     });
+  }
+
+  pinCurrentComparisonCurve() {
+    const state = this.parsedState;
+    if (!state?.fitResult?.denseFitCurve) return;
+    const colors = ['#0891b2', '#db2777', '#65a30d'];
+    const idx = this.pinnedComparisons.length;
+    if (idx >= 3) this.pinnedComparisons.shift();
+    const labelBase = this.sourceMetadata?.label || this.sourceMetadata?.fileName || `批次 #${idx + 1}`;
+    const shortLabel = labelBase.length > 22 ? `${labelBase.slice(0, 20)}…` : labelBase;
+    const tMax = state.fitResult.params?.thetaMax ?? state.fitResult.params?.theta0 ?? '--';
+    this.pinnedComparisons.push({
+      name: `对比: ${shortLabel} (θmax=${tMax}°)`,
+      color: colors[this.pinnedComparisons.length % colors.length],
+      fitCurve: state.fitResult.denseFitCurve.map(pt => [pt[0], pt[1]])
+    });
+    this.syncComparisonUi();
+    if (this.parsedState) {
+      this.parsedState.pinnedComparisons = this.pinnedComparisons;
+      this.chartManager?.updateData(this.parsedState);
+    }
+  }
+
+  clearComparisonCurves() {
+    this.pinnedComparisons = [];
+    this.syncComparisonUi();
+    if (this.parsedState) {
+      this.parsedState.pinnedComparisons = [];
+      this.chartManager?.updateData(this.parsedState);
+    }
+  }
+
+  syncComparisonUi() {
+    const btnClear = document.getElementById('btnClearCompareCurves');
+    const countEl = document.getElementById('compareCurveCount');
+    if (countEl) countEl.textContent = String(this.pinnedComparisons.length);
+    if (btnClear) btnClear.style.display = this.pinnedComparisons.length > 0 ? 'inline-flex' : 'none';
   }
 
   refreshKpiRibbon(summary, fit, baseline) {

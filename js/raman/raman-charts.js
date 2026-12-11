@@ -289,6 +289,99 @@ class RamanChartRenderer {
     const displayMode = document.getElementById('ramanSelectSpectrumDisplay').value;
     const { shiftAxis, spectra } = s.matrix;
     const { mean, min, max, activeIndices } = s.summary;
+    const spec = s.getAxisSpec();
+
+    if (displayMode === 'heatmap') {
+      const polarCfg = s.getPolarConfig();
+      const rotDir = polarCfg.rotationDir === -1 ? -1 : 1;
+      const maxCols = 96;
+      const maxRows = 48;
+      const stepIdx = Math.max(1, Math.ceil(activeIndices.length / maxCols));
+      const stepRow = Math.max(1, Math.ceil(spectra.length / maxRows));
+      const sampledIdx = [];
+      for (let k = 0; k < activeIndices.length; k += stepIdx) sampledIdx.push(activeIndices[k]);
+      const sampledRows = [];
+      for (let r = 0; r < spectra.length; r += stepRow) sampledRows.push(r);
+      const xLabels = sampledIdx.map(i => Number(shiftAxis[i].toFixed(spec.decimals)));
+      const yLabels = sampledRows.map((si) => {
+        const rawOpt = polarCfg.startAngle + si * polarCfg.stepAngle * polarCfg.opticalFactor * rotDir;
+        const calOpt = rawOpt + (polarCfg.angleOffset || 0);
+        return `${Number(calOpt.toFixed(1))}°`;
+      });
+      const heatData = [];
+      let vMin = Infinity;
+      let vMax = -Infinity;
+      for (let yi = 0; yi < sampledRows.length; yi++) {
+        const col = spectra[sampledRows[yi]];
+        for (let xi = 0; xi < sampledIdx.length; xi++) {
+          const val = col[sampledIdx[xi]];
+          if (Number.isFinite(val)) {
+            if (val < vMin) vMin = val;
+            if (val > vMax) vMax = val;
+            heatData.push([xi, yi, Number(val.toFixed(2))]);
+          }
+        }
+      }
+      if (!Number.isFinite(vMin) || vMin >= vMax) { vMin = 0; vMax = 1; }
+      s.spectrumChart.setOption({
+        animation: false,
+        tooltip: {
+          position: 'top',
+          backgroundColor: tooltipSurface,
+          borderColor: axis,
+          textStyle: { color: textColor, fontSize: 11 },
+          formatter: (p) => {
+            const [xi, yi, val] = p.value || [];
+            return `<strong>${xLabels[xi]} ${spec.unit}</strong><br>光学角: <strong>${yLabels[yi]}</strong><br>强度: <strong>${val}</strong>`;
+          }
+        },
+        grid: { left: 56, right: 64, top: 28, bottom: 44 },
+        xAxis: {
+          type: 'category',
+          data: xLabels,
+          name: spec.axisTitle,
+          nameLocation: 'middle',
+          nameGap: 24,
+          axisLabel: { color: textColor, fontSize: 10 },
+          nameTextStyle: { color: textColor, fontSize: 11, fontWeight: 600 },
+          splitArea: { show: false }
+        },
+        yAxis: {
+          type: 'category',
+          data: yLabels,
+          name: '光学角',
+          axisLabel: { color: textColor, fontSize: 9.5 },
+          nameTextStyle: { color: textColor, fontSize: 10, fontWeight: 600 },
+          splitArea: { show: false }
+        },
+        visualMap: {
+          min: vMin,
+          max: vMax,
+          calculable: true,
+          orient: 'vertical',
+          right: 6,
+          top: 'center',
+          itemHeight: 140,
+          itemWidth: 10,
+          textStyle: { color: textColor, fontSize: 9.5 },
+          inRange: {
+            color: ['#0f172a', '#1d4ed8', '#0ea5e9', '#10b981', '#facc15', '#f97316']
+          }
+        },
+        series: [{
+          name: '二维偏振热图',
+          type: 'heatmap',
+          progressive: 0,
+          data: heatData,
+          emphasis: { itemStyle: { borderColor: '#ffffff', borderWidth: 1 } }
+        }]
+      }, true);
+      this._lastSpectrumDisplayMode = 'heatmap';
+      return;
+    }
+
+    const switchingFromHeatmap = this._lastSpectrumDisplayMode === 'heatmap';
+    this._lastSpectrumDisplayMode = displayMode;
 
     const series = [];
     const markAreaData = s.windows
@@ -395,7 +488,6 @@ class RamanChartRenderer {
       });
     }
 
-    const spec = s.getAxisSpec();
     s.spectrumChart.setOption({
       animation: false,
       tooltip: {
@@ -472,13 +564,31 @@ class RamanChartRenderer {
         }
       ],
       series
-    }, { replaceMerge: ['series'] });
+    }, switchingFromHeatmap ? true : { replaceMerge: ['series'] });
 
     const activeIdx = s.summary?.activeIndices || [];
     const xMin = activeIdx.length ? s.matrix.shiftAxis[activeIdx[0]] : s.matrix.shiftMin;
     const xMax = activeIdx.length ? s.matrix.shiftAxis[activeIdx[activeIdx.length - 1]] : s.matrix.shiftMax;
     s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
     this.updateSpectrumZoomLabels();
+  }
+
+  openPeakInSpectraLab(win) {
+    const s = this.studio;
+    if (!win || !Number.isFinite(win.center)) return;
+    let wlNm = 532;
+    let laserNm = 532;
+    if (s.spectralMode === 'pl_nm') {
+      wlNm = win.center;
+    } else if (s.spectralMode === 'pl_ev') {
+      wlNm = 1239.8419843320026 / Math.max(0.05, win.center);
+    } else {
+      const inv = (1 / laserNm) - (win.center / 1e7);
+      if (inv > 0) wlNm = 1 / inv;
+    }
+    if (!Number.isFinite(wlNm) || wlNm <= 0) return;
+    const hash = `#wl=${wlNm.toFixed(4)}&laser=${laserNm}&peak=${encodeURIComponent(win.name || '')}`;
+    window.workspaceRouter?.setMode('spectralab', { hash });
   }
 
   disposePreviewCharts() {
@@ -574,6 +684,7 @@ class RamanChartRenderer {
           <span style="font-size:0.68rem;font-weight:400;color:var(--text-muted);">${rangeTag}</span>
         </div>
         <div class="raman-card-actions">
+          <button class="btn btn-secondary btn-xs btn-card-ruler" type="button" title="在四轴光谱标尺中定位该峰位">标尺</button>
           <button class="btn btn-secondary btn-xs btn-card-copy" type="button" title="复制拟合曲线数据到剪贴板">复制</button>
           <button class="btn btn-secondary btn-xs btn-card-png" type="button" title="导出 4× 高清 PNG">PNG</button>
           <button class="btn btn-secondary btn-xs btn-card-overlay" type="button" title="将主光谱矩阵的峰窗口序列发送至显微图叠加">叠图</button>
@@ -616,6 +727,7 @@ class RamanChartRenderer {
       }
     });
 
+    card.querySelector('.btn-card-ruler')?.addEventListener('click', () => this.openPeakInSpectraLab(win));
     card.querySelector('.btn-card-copy').addEventListener('click', () => s.copyFitData(win.id));
     card.querySelector('.btn-card-overlay').addEventListener('click', () => s.sendToSingleChannel(win.id, 'overlay'));
     card.querySelector('.btn-card-send').addEventListener('click', () => s.sendToSingleChannel(win.id));
