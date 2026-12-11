@@ -417,7 +417,8 @@
         if (isMax && next <= pairVal) next = pairVal;
       }
 
-      el.value = String(Number(next.toPrecision(5)));
+      el.value = String(next);
+      if (state.viewIndexBounds) delete state.viewIndexBounds[axis];
       validateAxisRange(axis, true);
       if (state.Ywork.length) {
         MF.renderer.renderHeatmaps(state);
@@ -439,18 +440,18 @@
       if (commit && axis !== 'z') {
         if (lo !== null && (lo < b.lo || lo > b.hi)) {
           lo = Math.max(b.lo, Math.min(b.hi, lo));
-          minEl.value = String(Number(lo.toPrecision(5)));
+          minEl.value = String(lo);
           flashAdjusted(minEl);
         }
         if (hi !== null && (hi < b.lo || hi > b.hi)) {
           hi = Math.max(b.lo, Math.min(b.hi, hi));
-          maxEl.value = String(Number(hi.toPrecision(5)));
+          maxEl.value = String(hi);
           flashAdjusted(maxEl);
         }
       }
       if (lo !== null && hi !== null && lo >= hi) {
         msgEl.className = 'axis-msg';
-        msgEl.textContent = `${axis.toUpperCase()} 最小值必须小于最大值 (当前数据范围 ${Number(b.lo.toPrecision(5))} ~ ${Number(b.hi.toPrecision(5))})`;
+        msgEl.textContent = `${axis.toUpperCase()} 最小值必须小于最大值 (当前数据范围 ${MF.renderer.formatNumber(b.lo)} ~ ${MF.renderer.formatNumber(b.hi)})`;
         minEl.classList.add('invalid');
         maxEl.classList.add('invalid');
         return false;
@@ -487,6 +488,7 @@
         stepAxisInput(el, axis, isMax, e.deltaY < 0 ? 1 : -1, e.shiftKey);
       }, { passive: false });
       el.addEventListener('change', () => {
+        if (state.viewIndexBounds) delete state.viewIndexBounds[axis];
         validateAxisRange(axis, true);
         if (state.Ywork.length) {
           MF.renderer.renderHeatmaps(state);
@@ -494,7 +496,9 @@
         }
       });
       el.addEventListener('input', () => {
-        if (validateAxisRange(axis, false) && state.Ywork.length) {
+        if (state.viewIndexBounds) delete state.viewIndexBounds[axis];
+        validateAxisRange(axis, false);
+        if (state.Ywork.length) {
           MF.renderer.renderHeatmaps(state);
           MF.renderer.renderSliceChart(state);
         }
@@ -569,25 +573,25 @@
 
     function setDirty(on, reason) {
       dirty = on;
-      const n = $('dirtyNote');
-      n.style.display = on ? '' : 'none';
-      if (on) n.textContent = reason || '参数已修改，尚未重新计算';
+      if (on) ctx.markPending(reason);
     }
 
     function scheduleRun(immediate) {
       if (!state.rawRows.length) return;
+      clearTimeout(autoRunTimer);
       const crossOk = validateCrossFields();
       if (hasInvalid() || !crossOk) { setDirty(true, '存在无效参数，请修正红框字段'); return; }
       if (!$('chkAutoRun').checked) { setDirty(true); return; }
-      clearTimeout(autoRunTimer);
+      setDirty(true);
       autoRunTimer = setTimeout(runProcessing, immediate ? 0 : 280);
     }
 
     function scheduleRunSoft() {
       if (suppressEvents || !state.rawRows.length) return;
-      if (!$('chkAutoRun').checked) { setDirty(true); return; }
-      if (hasInvalid()) return;
       clearTimeout(autoRunTimer);
+      if (!$('chkAutoRun').checked) { setDirty(true); return; }
+      if (hasInvalid()) { setDirty(true, '存在无效参数，请修正红框字段'); return; }
+      setDirty(true);
       autoRunTimer = setTimeout(runProcessing, 280);
     }
 
@@ -703,7 +707,7 @@
           if (el.id === 'smoothParam') syncSmoothSlider();
           if (el.id === 'outlierThresh') updateOutlierUi();
           if (el.id === 'headerRows' || el.id === 'colStart' || el.id === 'colEnd') renderPreview();
-          if (!hasInvalid()) scheduleRunSoft();
+          scheduleRunSoft();
         });
         el.addEventListener('change', () => {
           if (suppressEvents) return;
@@ -889,6 +893,7 @@
       updateCropUi,
       validateCrossFields,
       setDirty,
+      cancelScheduledRun: () => clearTimeout(autoRunTimer),
       setLastCommitted: () => { lastCommitted = readParams(); },
       setSuppress: flag => { suppressEvents = !!flag; },
       commitChange

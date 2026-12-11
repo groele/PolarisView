@@ -58,7 +58,15 @@ function waitLoad(fr, expectedPath) {
   await new Promise(r => setTimeout(r, 300));
 
   // 1. HWP Sim
-  d.getElementById('btnWorkspaceHwpSim').click();
+  const navigationGeometry = () => [...d.querySelectorAll('.workspace-nav, .workspace-link, #opticsSubviewNav')]
+    .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
+  const navBefore = navigationGeometry();
+  const opticsNav = d.getElementById('opticsSubviewNav');
+  const opticsWasInert = opticsNav.inert;
+  d.getElementById('btnWorkspaceOptics').click();
+  await new Promise(r => w.requestAnimationFrame(r));
+  const opticsNavigationStable = opticsWasInert && !opticsNav.inert &&
+    JSON.stringify(navigationGeometry()) === JSON.stringify(navBefore);
   await new Promise(r => setTimeout(r, 150));
   const hwpVisible = getComputedStyle(d.getElementById('hwpSimStage')).display !== 'none';
   const sidebarHiddenInHwp = getComputedStyle(d.getElementById('appSidebar')).display === 'none';
@@ -673,6 +681,7 @@ function waitLoad(fr, expectedPath) {
     errors,
     hwpVisible,
     sidebarHiddenInHwp,
+    opticsNavigationStable,
     hwpCanvasOk,
     poincareVisible,
     poincareCanvasOk,
@@ -798,6 +807,7 @@ assert.equal(res.poincareDockSynced, true);
 assert.equal(res.syncedBackToHwp, true, JSON.stringify(res));
 assert.equal(res.hwpSentToSingle, true);
 assert.equal(res.opticsVisible, true);
+assert.equal(res.opticsNavigationStable, true);
 assert.equal(res.opticsCanvasOk, true);
 assert.equal(res.darkThemeApplied, true);
 assert.equal(res.singleSidebarVisible, true);

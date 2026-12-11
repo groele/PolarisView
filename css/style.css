@@ -239,11 +239,12 @@
 .brand-title span { color: var(--text-muted); font-size: .72rem; font-weight: 500; margin-left: .4rem; }
 .header-actions { width: auto; overflow: visible; padding: 0; flex-wrap: wrap; }
 .app-header [hidden] { display: none; }
+.app-header :is(#workspaceGuide, #workspaceExports)[hidden] { display: block; visibility: hidden; }
 
 .workspace-nav {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
-  flex-wrap: wrap;
   gap: .35rem .65rem;
   padding: .35rem 1.15rem;
   flex-shrink: 0;
@@ -258,10 +259,15 @@
 }
 .optics-subview-nav {
   width: auto;
-  margin-left: auto;
+  justify-self: end;
 }
-.optics-subview-nav[hidden] { display: none; }
-.optics-subview-nav .segmented-btn { white-space: nowrap; }
+.optics-subview-nav[hidden] { display: flex; visibility: hidden; }
+.optics-subview-nav .segmented-btn {
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: color .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.optics-subview-nav .segmented-btn.active { border-color: var(--border-subtle); }
 .hwp-coverage-panel > summary { cursor: pointer; font-weight: 650; }
 .hwp-coverage-panel .form-label { display: block; margin-top: .65rem; }
 .hwp-coverage-panel .field-help { white-space: pre-line; margin-block: .45rem; }
@@ -335,9 +341,12 @@
 .workspace-notice:empty { display: none; }
 .workspace-notice[data-error="true"] { border-left-color: var(--danger); }
 #workspaceDatasetSource { overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+  .workspace-nav { grid-template-columns: minmax(0, 1fr); }
+  .optics-subview-nav { justify-self: start; }
+}
 @media (max-width: 760px) {
   .workspace-nav { gap: .3rem; padding-inline: .65rem; }
-  .optics-subview-nav { margin-left: 0; }
   .brand-title span { display: none; }
 }
 

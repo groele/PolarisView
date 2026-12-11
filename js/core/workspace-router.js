@@ -119,7 +119,9 @@ class WorkspaceRouter {
 
   render() {
     const opticsView = this.isOpticsView(this.mode);
-    document.getElementById('opticsSubviewNav').hidden = !opticsView;
+    const opticsNav = document.getElementById('opticsSubviewNav');
+    opticsNav.hidden = !opticsView;
+    opticsNav.inert = !opticsView;
     for (const link of [...this.links, ...this.opticsLinks]) {
       const route = link.dataset.workspace || link.dataset.opticsView;
       const active = route === this.mode || (route === 'optics' && opticsView);
@@ -146,8 +148,10 @@ class WorkspaceRouter {
     const menu = document.getElementById('workspaceExports');
     menu.open = false;
     menu.hidden = !analysisMode;
+    menu.inert = !analysisMode;
     const guide = document.getElementById('workspaceGuide');
     guide.hidden = !this.activeNavLink()?.dataset.guide;
+    guide.inert = guide.hidden;
     const labels = this.mode === 'raman'
       ? ['调制度 DoLP', '消光比 (ER)', '极大值角 θmax', '拟合优度 R²', '当前选中峰位', '极小值角 θmin', '周期一致性 r']
       : ['调制度代理', '消光比 (ER)', '峰值角 θmax', '拟合优度 R²', '底噪 I_bg (占比)', '调制度 Depth', '均方根 RMSE'];
@@ -286,6 +290,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '7.4.0';
+window.POLARISVIEW_VERSION = '7.5.0';
 window.workspaceRouter = new WorkspaceRouter();
 

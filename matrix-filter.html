@@ -10,61 +10,67 @@
 <body>
   <header class="topbar">
     <div class="topbar-title">
-      <h1>二维光谱矩阵滤波与伪彩对比工作台</h1>
-      <span>第 1 列为 X · 保留双行题头 · 去异常值 + 多算法扣背景 + 13 种平滑</span>
+      <h1>二维光谱滤波</h1>
+      <p id="datasetIdentity" class="dataset-identity" hidden></p>
+      <p id="fileStatus" class="dataset-message" role="status"></p>
     </div>
-    <div class="topbar-actions">
-      <button id="btnDemo" class="btn" type="button">载入示例矩阵</button>
-      <button id="btnSendToRaman" class="btn btn-accent embedded-only" type="button" disabled title="将处理后的矩阵送至 Raman / PL 工作区进行多峰偏振拟合">送至 Raman / PL</button>
-      <button id="btnSendToSingle" class="btn btn-accent embedded-only" type="button" disabled title="将当前选中 X 峰位沿 Y/角度的剖面曲线送至单通道偏振拟合">峰位送至单通道</button>
-      <button id="btnExportPng" class="btn" type="button" disabled>导出二维对比图 PNG</button>
-      <button id="btnExportCsv" class="btn" type="button" disabled>导出滤波 CSV</button>
-      <button id="btnExportXlsx" class="btn btn-primary" type="button" disabled>导出滤波 Excel (.xlsx)</button>
+    <div class="topbar-actions" id="workActions" hidden>
+      <button id="btnOpenMatrix" class="btn" type="button">打开矩阵</button>
+      <button id="btnMatrixParameters" class="btn parameter-jump" type="button">处理参数</button>
+      <button id="btnRun" class="btn btn-primary" type="button" disabled title="Ctrl 或 Command + Enter">运行处理</button>
+      <details class="output-menu">
+        <summary class="btn">导出与交接</summary>
+        <div class="output-menu-items">
+          <button id="btnExportXlsx" class="btn" type="button" disabled>导出 Excel</button>
+          <button id="btnExportCsv" class="btn" type="button" disabled>导出 CSV</button>
+          <button id="btnExportPng" class="btn" type="button" disabled>导出对比图 PNG</button>
+          <button id="btnSendToRaman" class="btn embedded-only" type="button" disabled>送至 Raman / PL</button>
+          <button id="btnSendToSingle" class="btn embedded-only" type="button" disabled>峰位送至单通道</button>
+        </div>
+      </details>
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="sidebar">
-      <section class="card">
-        <h2 class="section-title">0. 处理方案与参数管理</h2>
-        <div class="form-grid">
-          <div class="field full">
-            <label for="presetSelect">一键处理方案</label>
-            <select id="presetSelect">
-              <option value="">选择预设方案...</option>
-              <option value="raman_hq">Raman 高信噪比 (轻度保峰)</option>
-              <option value="raman_fl">Raman 荧光背景 (AsLS + SG)</option>
-              <option value="raman_lq">Raman 低信噪比 (arPLS + Whittaker)</option>
-              <option value="cosmic">强宇宙射线尖峰 (多轮剔除)</option>
-              <option value="pl_broad">PL 宽峰荧光 (IModPoly + Whittaker)</option>
-              <option value="despike_only">仅去尖峰 (不平滑)</option>
-              <option value="raw">原始数据 (全部关闭)</option>
-            </select>
-          </div>
-        </div>
-        <div class="btn-row">
-          <button id="btnAutoSuggest" class="btn btn-sm btn-accent" type="button" disabled title="按噪声水平、采样点数、基线漂移与峰宽自动推荐参数">智能推荐参数</button>
-          <button id="btnUndoParams" class="btn btn-sm" type="button" disabled title="撤销上一次参数修改 (Ctrl+Z)">撤销</button>
-          <button id="btnResetAll" class="btn btn-sm" type="button">恢复默认</button>
-        </div>
-        <div class="btn-row">
-          <button id="btnSaveParams" class="btn btn-sm" type="button">导出参数 JSON</button>
-          <button id="btnLoadParams" class="btn btn-sm" type="button">导入参数 JSON</button>
-          <input id="paramFileInput" type="file" accept=".json" hidden>
-        </div>
-        <div id="suggestNote" class="status-note" style="margin-top:7px;display:none;"></div>
-      </section>
+  <section id="matrixWelcome" class="matrix-welcome" aria-labelledby="matrixWelcomeTitle">
+    <div class="welcome-import">
+      <h2 id="matrixWelcomeTitle">打开光谱矩阵</h2>
+      <div id="dropzone" class="dropzone">
+        <button id="btnChooseMatrix" class="choose-matrix" type="button" aria-describedby="matrixDropFormats">
+          <strong>选择文件或拖放到此处</strong>
+          <span id="matrixDropFormats">XLSX、CSV、TSV、TXT、DAT</span>
+        </button>
+      </div>
+      <div class="welcome-actions">
+        <button id="btnDemo" class="btn" type="button">载入示例</button>
+        <button id="btnPullFromRaman" class="btn embedded-only" type="button" aria-describedby="matrixRamanHint" disabled>从 Raman / PL 读取</button>
+      </div>
+      <p id="matrixRamanHint" class="raman-import-hint embedded-only-block">在 Raman / PL 载入矩阵后可直接读取。</p>
+    </div>
+    <figure class="welcome-format">
+      <figcaption>矩阵格式示例</figcaption>
+      <table aria-describedby="matrixFormatHint">
+        <thead><tr><th scope="col">X (eV)</th><th scope="col">光谱 1</th><th scope="col">光谱 2</th></tr></thead>
+        <tbody>
+          <tr class="format-angles"><th scope="row">Angle_deg</th><td>0</td><td>15</td></tr>
+          <tr><td>1.500</td><td>486</td><td>489</td></tr>
+          <tr><td>1.505</td><td>492</td><td>495</td></tr>
+          <tr><td>1.510</td><td>498</td><td>503</td></tr>
+        </tbody>
+      </table>
+      <p id="matrixFormatHint">第一列为光谱横轴，其余列为强度。已知光学角可放在 <code>Angle_deg</code> 行。</p>
+    </figure>
+  </section>
+  <input id="fileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" hidden>
+
+  <main id="matrixWorkspace" class="layout" hidden>
+    <aside id="matrixParameters" class="sidebar" aria-label="处理参数" tabindex="-1">
+
 
       <section class="card">
-        <h2 class="section-title">1. 数据导入（Excel / CSV / TXT）</h2>
-        <div id="dropzone" class="dropzone" tabindex="0">
-          <strong>点击或拖入 Excel / CSV / TXT 文件</strong>
-          <small>支持 .xlsx / .csv / .tsv / .txt（第 1 列为 X，前 2 行为题头）</small>
+        <h2 class="section-title">数据与单位</h2>
+        <div class="btn-row embedded-only-block">
+          <button id="btnRefreshFromRaman" class="btn embedded-only" type="button" disabled>从 Raman / PL 读取</button>
         </div>
-        <div class="btn-row embedded-only-block" style="margin-top:8px;">
-          <button id="btnPullFromRaman" class="btn btn-accent" type="button" title="直接从 Raman / PL 模块读取当前数据的 Group_1、Group_2、Group_3 与 Groups_Mean_Matrix">从 Raman / PL 直接读取 Group</button>
-        </div>
-        <input id="fileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" hidden>
         <div class="form-grid" style="margin-top:9px;">
           <div class="field full">
             <label for="sheetSelect">工作表 (Sheet)</label>
@@ -110,7 +116,7 @@
           </div>
           <div class="field full" id="xExcitationField" style="display:none;">
             <label for="xExcitationNm">激发波长 λ_ex (nm) <span class="lbl-note">相对波数换算必需</span></label>
-            <input id="xExcitationNm" type="number" min="100" max="3000" step="0.1" value="532">
+            <input id="xExcitationNm" type="number" min="100" max="3000" step="0.1" value="532" data-optional="1">
             <div class="chip-row" data-target="xExcitationNm">
               <button type="button" class="chip" data-val="488">488 nm</button>
               <button type="button" class="chip" data-val="532">532 nm</button>
@@ -119,7 +125,6 @@
             </div>
           </div>
         </div>
-        <div id="fileStatus" class="status-note" style="margin-top:8px;">尚未载入文件，可点击上方拖入区域或「载入示例矩阵」。</div>
         <div id="dataQuality" class="quality-grid" style="display:none;"></div>
         <div id="previewWrap" class="preview-wrap" style="display:none;">
           <div class="preview-head">原始表格预览 <span>蓝底为题头行，其余为数据行</span></div>
@@ -127,8 +132,39 @@
         </div>
       </section>
 
+      <details class="card settings-detail">
+        <summary class="section-title">处理方案与参数文件</summary>
+        <div class="form-grid">
+          <div class="field full">
+            <label for="presetSelect">一键处理方案</label>
+            <select id="presetSelect">
+              <option value="">选择预设方案...</option>
+              <option value="raman_hq">Raman 高信噪比 (轻度保峰)</option>
+              <option value="raman_fl">Raman 荧光背景 (AsLS + SG)</option>
+              <option value="raman_lq">Raman 低信噪比 (arPLS + Whittaker)</option>
+              <option value="cosmic">强宇宙射线尖峰 (多轮剔除)</option>
+              <option value="pl_broad">PL 宽峰荧光 (IModPoly + Whittaker)</option>
+              <option value="despike_only">仅去尖峰 (不平滑)</option>
+              <option value="raw">原始数据 (全部关闭)</option>
+            </select>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btnAutoSuggest" class="btn btn-sm btn-accent" type="button" disabled title="按噪声水平、采样点数、基线漂移与峰宽自动推荐参数">智能推荐参数</button>
+          <button id="btnUndoParams" class="btn btn-sm" type="button" disabled title="撤销上一次参数修改 (Ctrl+Z)">撤销</button>
+          <button id="btnResetAll" class="btn btn-sm" type="button">恢复默认</button>
+        </div>
+        <div class="btn-row">
+          <button id="btnSaveParams" class="btn btn-sm" type="button">导出参数 JSON</button>
+          <button id="btnLoadParams" class="btn btn-sm" type="button">导入参数 JSON</button>
+          <button id="btnReplaceWithDemo" class="btn btn-sm" type="button">载入示例</button>
+          <input id="paramFileInput" type="file" accept=".json" hidden>
+        </div>
+        <div id="suggestNote" class="status-note" style="margin-top:7px;display:none;"></div>
+      </details>
+
       <section class="card">
-        <h2 class="section-title">2. 逐列异常值剔除（去尖峰 / 坏点）</h2>
+        <h2 class="section-title">异常点</h2>
         <div class="form-grid">
           <div class="field full">
             <label for="outlierMethod">检测算法</label>
@@ -173,7 +209,7 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">3. 多算法背景基线扣除</h2>
+        <h2 class="section-title">背景</h2>
         <div class="form-grid">
           <div class="field full">
             <label for="bgMode">扣背景算法 (共 12 种)</label>
@@ -217,7 +253,7 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">4. 逐列平滑滤波函数与参数</h2>
+        <h2 class="section-title">平滑</h2>
         <div class="form-grid">
           <div class="field full">
             <label for="smoothType">平滑算法 (共 13 种)</label>
@@ -268,7 +304,7 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">5. X 轴物理区间裁剪与运行控制</h2>
+        <h2 class="section-title">计算范围</h2>
         <div class="form-grid">
           <label class="check-row full"><input id="chkCropX" type="checkbox"> 启用 X 轴物理区间裁剪 (影响计算与导出)</label>
           <div class="field">
@@ -286,13 +322,16 @@
         </div>
         <div class="run-bar">
           <label class="check-row" title="参数修改后自动重新计算"><input id="chkAutoRun" type="checkbox" checked> 自动刷新</label>
-          <button id="btnRun" class="btn btn-success" style="flex:1;" type="button" disabled>重新计算 (Ctrl+Enter)</button>
         </div>
-        <div id="dirtyNote" class="dirty-note" style="display:none;">参数已修改，尚未重新计算</div>
       </section>
     </aside>
 
     <section class="main-stage">
+      <div class="result-status" aria-live="polite">
+        <span id="matrixPhase" class="phase-chip" data-phase="empty">尚未载入</span>
+        <span id="dirtyNote" class="result-note" hidden></span>
+      </div>
+      <div id="matrixResult" class="matrix-result" hidden>
       <div class="kpi-bar">
         <div class="kpi-item"><span>矩阵维度 (X 点 × 列数)</span><strong id="kpiDims">—</strong></div>
         <div class="kpi-item"><span>累计剔除异常点</span><strong id="kpiOutliers">—</strong></div>
@@ -310,7 +349,7 @@
 
       <div class="card">
         <div class="heatmap-toolbar">
-          <strong style="font-size:13.5px;">处理前后二维伪彩图对比（横轴 X · 纵轴 列/角度 · 颜色 强度）</strong>
+          <h2 class="plot-title">处理前后对比</h2>
           <div class="toolbar-controls">
             <label style="font-size:12px;color:var(--muted);">色标:
               <select id="colormapSelect" class="toolbar-select">
@@ -323,74 +362,79 @@
             </label>
             <label class="check-row"><input id="chkSharedScale" type="checkbox" checked> 统一色标范围</label>
             <label class="check-row"><input id="chkLogScale" type="checkbox"> 对数色标 Log</label>
-            <label class="check-row"><input id="chkShowOutliers" type="checkbox" checked> 标记剔除异常点</label>
+            <label class="check-row"><input id="chkShowOutliers" type="checkbox"> 标记异常点</label>
+            <button id="btnZPercentile" class="btn btn-sm" type="button" title="使用可见处理后强度的第 2 至第 98 百分位调整显示色标">增强对比</button>
           </div>
         </div>
 
-        <div class="axis-range-bar">
+        <details class="view-ranges">
+          <summary>显示范围</summary>
+          <div class="axis-range-bar">
           <div class="range-group">
             <label for="viewXMin">X 范围:</label>
-            <input id="viewXMin" type="number" step="any" placeholder="自动">
+            <input id="viewXMin" aria-label="X 显示下限" type="number" step="any" placeholder="自动">
             <span class="sep">~</span>
-            <input id="viewXMax" type="number" step="any" placeholder="自动">
+            <input id="viewXMax" aria-label="X 显示上限" type="number" step="any" placeholder="自动">
           </div>
           <div class="range-group">
             <label id="viewYLabel" for="viewYMin">Y 范围:</label>
-            <input id="viewYMin" type="number" step="any" placeholder="自动">
+            <input id="viewYMin" aria-label="Y 显示下限" type="number" step="any" placeholder="自动">
             <span class="sep">~</span>
-            <input id="viewYMax" type="number" step="any" placeholder="自动">
+            <input id="viewYMax" aria-label="Y 显示上限" type="number" step="any" placeholder="自动">
           </div>
           <div class="range-group">
             <label for="viewZMin">Z 色标:</label>
-            <input id="viewZMin" type="number" step="any" placeholder="自动">
+            <input id="viewZMin" aria-label="Z 显示下限" type="number" step="any" placeholder="自动">
             <span class="sep">~</span>
-            <input id="viewZMax" type="number" step="any" placeholder="自动">
+            <input id="viewZMax" aria-label="Z 显示上限" type="number" step="any" placeholder="自动">
           </div>
           <div class="range-actions">
-            <button id="btnZPercentile" class="btn btn-sm" type="button" title="按滤波后矩阵 2% ~ 98% 分位自动设定 Z 色标范围">Z 2%~98%</button>
             <button id="btnResetXYZ" class="btn btn-sm" type="button">重置 XYZ</button>
           </div>
-          <div id="axisMsg" class="axis-msg"></div>
-        </div>
+          </div>
+        </details>
+        <p id="axisMsg" class="axis-msg" role="status"></p>
 
         <div class="heatmap-grid">
           <div class="heatmap-box">
             <div class="heatmap-head">
-              <span>处理前 · 原始矩阵</span>
+              <span class="panel-title">原始矩阵</span>
               <span id="rawRangeLabel" class="range-label"></span>
             </div>
-            <div class="canvas-wrap"><canvas id="canvasRaw"></canvas></div>
+            <div class="canvas-wrap"><canvas id="canvasRaw" tabindex="0" role="img" aria-label="原始光谱矩阵热图，方向键选择采样点"></canvas></div>
           </div>
           <div class="heatmap-box">
             <div class="heatmap-head">
               <span class="seg-inline" role="group" aria-label="右图模式">
-                <button id="btnRightModeFilt" class="seg-btn active" type="button">处理后矩阵</button>
-                <button id="btnRightModeResid" class="seg-btn" type="button" title="查看被扣除的尖峰、背底与噪声成分 (原始 - 处理后)">扣除成分 (残差)</button>
+                <button id="btnRightModeFilt" aria-pressed="true" class="seg-btn active" type="button">处理后矩阵</button>
+                <button id="btnRightModeResid" aria-pressed="false" class="seg-btn" type="button" title="查看被扣除的尖峰、背底与噪声成分 (原始 - 处理后)">扣除成分 (残差)</button>
               </span>
               <span id="filtRangeLabel" class="range-label"></span>
             </div>
-            <div class="canvas-wrap"><canvas id="canvasFilt"></canvas></div>
+            <div class="canvas-wrap"><canvas id="canvasFilt" tabindex="0" role="img" aria-label="处理后光谱矩阵热图，方向键选择采样点"></canvas></div>
           </div>
         </div>
-        <div id="hoverReadout" class="hover-readout">提示：鼠标悬停联动读数 · 单击选取切片与 X 峰位 · 拖拽框选缩放 · 双击重置范围。</div>
+        <div id="hoverReadout" class="hover-readout">点击或使用方向键选择采样点。拖拽放大，双击重置。</div>
+        <p class="color-key"><span class="missing-swatch"></span>缺失强度</p>
       </div>
 
       <div class="card">
         <div class="heatmap-toolbar">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <strong id="sliceCardTitle" style="font-size:13px;">单列 1D 切片对比（原始 vs 基线 vs 处理后）</strong>
+            <strong id="sliceCardTitle" class="plot-title">单列光谱</strong>
             <span class="seg-inline" role="group" aria-label="切片方向">
-              <button id="btnSliceModeX" class="seg-btn active" type="button">沿 X 单列光谱</button>
-              <button id="btnSliceModeY" class="seg-btn" type="button" title="查看当前选中 X 峰位随 Y/角度变化的强度曲线">沿 Y 峰位剖面</button>
+              <button id="btnSliceModeX" aria-pressed="true" class="seg-btn active" type="button">沿 X 单列光谱</button>
+              <button id="btnSliceModeY" aria-pressed="false" class="seg-btn" type="button" title="查看当前选中 X 峰位随 Y/角度变化的强度曲线">沿 Y 峰位剖面</button>
             </span>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div class="slice-controls">
             <button id="btnPrevCol" class="btn" type="button" disabled>&lt; 上一列</button>
             <select id="sliceColSelect" class="slice-select" aria-label="选择单列切片" disabled></select>
             <button id="btnNextCol" class="btn" type="button" disabled>下一列 &gt;</button>
           </div>
         </div>
-        <div class="slice-wrap"><canvas id="canvasSlice"></canvas></div>
+        <div class="slice-wrap"><canvas id="canvasSlice" role="img" aria-label="光谱切片图"></canvas></div>
+      </div>
       </div>
     </section>
   </main>

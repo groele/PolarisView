@@ -42,6 +42,44 @@
   let inputCtrl = null;
   let importRequest = 0;
   let processedParams = null;
+  let processedRows = null;
+  let phase = 'empty';
+  let processingTask = 0;
+
+  const phaseLabels = { empty: '尚未载入', loading: '正在读取', loaded: '已载入', processing: '正在处理',
+    pending: '参数待应用', ready: '结果已更新', error: '处理失败' };
+  const resultControls = ['btnExportPng', 'btnExportCsv', 'btnExportXlsx', 'btnExportAllGroupsXlsx', 'btnSendToRaman', 'btnSendToSingle'];
+
+  function processingKey() {
+    const { chkShowBaseline, ...params } = inputCtrl.readParams();
+    return JSON.stringify(params);
+  }
+
+  function setPhase(next, detail = '') {
+    phase = next;
+    const hasSource = state.rawRows.length > 0;
+    const hasResult = processedRows === state.rawRows && state.Ywork.length > 0;
+    $('matrixWelcome').hidden = hasSource;
+    $('workActions').hidden = !hasSource;
+    $('matrixWorkspace').hidden = !hasSource;
+    $('matrixResult').hidden = !hasResult;
+    $('matrixWorkspace').setAttribute('aria-busy', String(next === 'processing' || next === 'loading'));
+    const source = $('datasetIdentity');
+    source.hidden = !hasSource;
+    const unit = $('xUnitOut').value === 'same' ? $('xUnitIn').value : $('xUnitOut').value;
+    source.textContent = [state.sourceFileName || state.fileName, state.activeSheetName,
+      X_UNIT_LABELS[unit], state.dataKind === 'simulation' ? '示例' : ''].filter(Boolean).join(' · ');
+    $('matrixPhase').dataset.phase = next;
+    $('matrixPhase').textContent = phaseLabels[next];
+    $('dirtyNote').hidden = !detail;
+    $('dirtyNote').textContent = detail;
+    $('btnRun').disabled = !hasSource || next === 'loading' || next === 'processing';
+    for (const id of resultControls) $(id).disabled = next !== 'ready' || !hasResult;
+    if (next === 'ready' && hasResult) {
+      $('btnSendToSingle').disabled = state.Yfilt.length < 3 || !hasOpticalAngles();
+      $('btnExportPng').disabled = Boolean(state.viewError);
+    }
+  }
 
   function outputName(suffix, extension) {
     return ExportNames.file(state.sourceFileName || state.fileName, suffix, extension, {
@@ -50,17 +88,19 @@
   }
 
   function requireCurrentResult() {
-    if (state.Yfilt.length && processedParams !== null && processedParams === JSON.stringify(inputCtrl.readParams())) return true;
+    if (phase === 'ready' && processedRows === state.rawRows && processedParams === processingKey()) return true;
     inputCtrl?.toast('请先运行处理，确认结果与当前文件、工作表和参数一致。');
     return false;
   }
 
-  function hasOpticalAngles() {
-    const row = state.headerRows[1];
-    return /^angle[ _-]?(?:deg|\(deg\))$|光学角/i.test(String(row?.[0] || '').trim()) &&
-      row.length === state.Yfilt.length + 1 && state.yIsNumeric &&
-      row.slice(1).every(value => String(value ?? '').trim() && Number.isFinite(Number(value)));
+  function readOpticalAngles(headers, count) {
+    const row = headers[1];
+    if (!/^angle[ _-]?(?:deg|\(deg\))$|光学角/i.test(String(row?.[0] || '').trim()) ||
+      row.length !== count + 1 || !row.slice(1).every(value => String(value ?? '').trim() && Number.isFinite(Number(value)))) return null;
+    return row.slice(1).map(Number);
   }
+
+  const hasOpticalAngles = () => state.angleLabels === true;
 
   function hasSpectralRows(rows) {
     return rows.filter(row => String(row?.[0] ?? '').trim() && Number.isFinite(Number(row[0])) &&
@@ -74,6 +114,10 @@
       if ($(id)) { $(id).value = ''; $(id).classList.remove('invalid'); }
     });
     if ($('axisMsg')) $('axisMsg').textContent = '';
+    state.viewSelection = null;
+    state.viewError = '';
+    state.viewIndexBounds = null;
+    state.heatmapFrame = null;
   }
 
   function detectHeaderRows(silent) {
@@ -202,6 +246,8 @@
   }
 
   function onDatasetLoaded() {
+    inputCtrl?.cancelScheduledRun();
+    $('fileStatus').dataset.error = 'false';
     if (inputCtrl) inputCtrl.setSuppress(true);
     try {
       detectHeaderRows(true);
@@ -219,21 +265,29 @@
     }
     if (inputCtrl) inputCtrl.refreshDependentUi();
     $('btnAutoSuggest').disabled = false;
+    setPhase('loaded');
   }
 
   function runProcessing() {
-    processedParams = null;
-    for (const id of ['btnExportPng', 'btnExportCsv', 'btnExportXlsx', 'btnSendToRaman', 'btnSendToSingle']) {
-      if ($(id)) $(id).disabled = true;
-    }
-    if (!state.rawRows || state.rawRows.length < 3) return;
+    if (!state.rawRows.length) return;
+    const task = ++processingTask;
+    setPhase('processing');
+    setTimeout(() => {
+      if (task !== processingTask) return;
+      try { processCurrentMatrix(); }
+      catch (error) { setPhase('error', error.message || '无法处理当前矩阵。'); }
+    }, 0);
+  }
+
+  function processCurrentMatrix() {
+    if (state.rawRows.length < 3) { setPhase('error', '至少需要三行有效光谱数据。'); return; }
     const t0 = performance.now();
     const hRows = headerCount();
     const headerRowsAll = state.rawRows.slice(0, hRows);
     const dataRowsAll = state.rawRows.slice(hRows);
     const nColsAll = Math.max(headerRowsAll[0]?.length || 0, dataRowsAll[0]?.length || 0);
     if (nColsAll < 2) {
-      $('fileStatus').textContent = '数据列数不足：第 1 列应为 X，第 2 列起为数据列。';
+      setPhase('error', '数据列数不足。第 1 列应为 X，第 2 列起为强度。');
       return;
     }
 
@@ -259,7 +313,7 @@
     const xLaserNm = $('xExcitationNm').valueAsNumber;
     const doConvertX = xUnitOut !== 'same' && xUnitOut !== xUnitIn;
     if (doConvertX && (xUnitIn === 'cm' || xUnitOut === 'cm') && !(xLaserNm > 0)) {
-      inputCtrl?.toast('相对波数换算需要填写标定激发波长。');
+      setPhase('error', '相对波数换算需要填写标定激发波长。');
       return;
     }
 
@@ -282,7 +336,7 @@
       headerRows[0][0] = X_UNIT_LABELS[xUnitOut] || headerRows[0][0];
     }
     if (parsed.length < 3 || (doConvertX && parsed.length !== dataRowsAll.length)) {
-      inputCtrl?.toast('有效横轴点不足，或横轴换算会丢失数据行。请核对源单位、激发波长和坐标。');
+      setPhase('error', '有效横轴点不足，或横轴换算会丢失数据行。请核对单位、激发波长和坐标。');
       return;
     }
     if ($('sortAsc').value === '1') parsed.sort((a, b) => a.x - b.x);
@@ -316,7 +370,7 @@
       const lo = Math.min(Number($('cropMin').value), Number($('cropMax').value)) - 1e-9;
       const hi = Math.max(Number($('cropMin').value), Number($('cropMax').value)) + 1e-9;
       const cropped = parsed.filter(p => p.x >= lo && p.x <= hi);
-      if (cropped.length < 3) { inputCtrl?.toast('裁剪后至少需要三个有效横轴点。'); return; }
+      if (cropped.length < 3) { setPhase('error', '裁剪后至少需要三个有效横轴点。'); return; }
       parsed = cropped;
     }
 
@@ -357,7 +411,7 @@
         Ydespiked.push(Float64Array.from(col));
         Ybase.push(null);
         Yfilt.push(Float64Array.from(col));
-        Yresid.push(new Float64Array(nPts));
+        Yresid.push(Float64Array.from(col, value => Number.isFinite(value) ? 0 : NaN));
         outlierMasks.push(new Uint8Array(nPts));
         outlierCounts.push(0);
         continue;
@@ -403,7 +457,7 @@
       }
 
       const resid = new Float64Array(nPts);
-      for (let i = 0; i < nPts; i++) resid[i] = Number.isFinite(col[i]) && Number.isFinite(filt[i]) ? (col[i] - filt[i]) : 0;
+      for (let i = 0; i < nPts; i++) resid[i] = Number.isFinite(col[i]) && Number.isFinite(filt[i]) ? (col[i] - filt[i]) : NaN;
 
       Ydespiked.push(clean);
       Ybase.push(baseCurve);
@@ -434,37 +488,21 @@
     }
 
     // 解析纵轴 Y 数值
-    const r2 = headerRows[1] || [];
-    let numHits = 0;
-    const parsedY = new Array(nSeries);
-    for (let j = 0; j < nSeries; j++) {
-      const rawCell = r2[j + 1];
-      const v = (rawCell !== undefined && rawCell !== null && String(rawCell).trim() !== '') ? Number(rawCell) : NaN;
-      if (Number.isFinite(v)) { parsedY[j] = v; numHits++; } else { parsedY[j] = NaN; }
-    }
-    if (nSeries > 0 && numHits >= Math.ceil(nSeries * 0.8)) {
-      state.yIsNumeric = true;
-      state.yValues = parsedY.map((v, j) => (Number.isFinite(v) ? v : j + 1));
-      const yName = String(r2[0] || '').trim();
-      $('viewYLabel').textContent = yName ? `Y(${yName.slice(0, 10)}):` : 'Y 范围:';
-    } else {
-      state.yIsNumeric = false;
-      state.yValues = Array.from({ length: nSeries }, (_, j) => j + 1);
-      $('viewYLabel').textContent = 'Y(列号):';
-    }
+    const opticalAngles = readOpticalAngles(headerRows, nSeries);
+    state.yIsNumeric = state.angleLabels = Boolean(opticalAngles);
+    state.yValues = opticalAngles || Array.from({ length: nSeries }, (_, j) => j + 1);
+    $('viewYLabel').textContent = opticalAngles ? '光学角 (°)' : '采集列';
 
-    const xMinAll = x[0], xMaxAll = x[nPts - 1];
-    const xDec = Math.abs(xMaxAll - xMinAll) < 5 ? 3 : (Math.abs(xMaxAll - xMinAll) < 50 ? 2 : 1);
     const yMinAll = Math.min(...state.yValues), yMaxAll = Math.max(...state.yValues);
-    $('viewXMin').placeholder = Number(xMinAll.toFixed(xDec));
-    $('viewXMax').placeholder = Number(xMaxAll.toFixed(xDec));
-    $('viewYMin').placeholder = Number(yMinAll.toFixed(1));
-    $('viewYMax').placeholder = Number(yMaxAll.toFixed(1));
+    $('viewXMin').placeholder = MF.renderer.formatNumber(state.xFullRange[0]);
+    $('viewXMax').placeholder = MF.renderer.formatNumber(state.xFullRange[1]);
+    $('viewYMin').placeholder = MF.renderer.formatNumber(yMinAll);
+    $('viewYMax').placeholder = MF.renderer.formatNumber(yMaxAll);
 
     const elapsed = performance.now() - t0;
     $('kpiDims').textContent = `${nPts} × ${nSeries}`;
     $('kpiOutliers').textContent = `${totalOutliers} 点`;
-    $('kpiRms').textContent = totalCount ? Math.sqrt(sumSqResid / totalCount).toFixed(3) : '—';
+    $('kpiRms').textContent = totalCount ? MF.renderer.formatNumber(Math.sqrt(sumSqResid / totalCount), 5) : '—';
     $('kpiTime').textContent = `${elapsed.toFixed(1)} ms`;
 
     const sel = $('sliceColSelect');
@@ -477,14 +515,6 @@
     sel.disabled = false;
     $('btnPrevCol').disabled = false;
     $('btnNextCol').disabled = false;
-    $('btnExportPng').disabled = false;
-    $('btnExportCsv').disabled = false;
-    $('btnExportXlsx').disabled = false;
-    if ($('btnSendToRaman')) $('btnSendToRaman').disabled = false;
-    if ($('btnSendToSingle')) $('btnSendToSingle').disabled = nSeries < 3 || !hasOpticalAngles();
-
-    MF.renderer.renderHeatmaps(state);
-    MF.renderer.renderSliceChart(state);
     renderQuality();
     renderPreview();
     if (inputCtrl) {
@@ -496,10 +526,20 @@
         state._cropInitFor = state.fileName;
       }
       inputCtrl.validateCrossFields();
-      inputCtrl.setDirty(false);
       inputCtrl.setLastCommitted();
-      processedParams = JSON.stringify(inputCtrl.readParams());
+      processedParams = processingKey();
     }
+    processedRows = state.rawRows;
+    state.xUnitLabel = X_UNIT_LABELS[xUnitOut === 'same' ? xUnitIn : xUnitOut];
+    state.viewSelection = null;
+    state.viewError = '';
+    state.heatmapFrame = null;
+    state.viewIndexBounds = null;
+    state.hover = null;
+    inputCtrl.setDirty(false);
+    setPhase('ready');
+    MF.renderer.renderHeatmaps(state);
+    MF.renderer.renderSliceChart(state);
   }
 
   function isGroupSheetName(name) {
@@ -745,18 +785,15 @@
   }
 
   function syncRamanSourceStatus() {
-    const btn = $('btnPullFromRaman');
-    if (!btn) return false;
     const ramanMatrix = window.parent?.ramanStudio?.matrix;
-    if (ramanMatrix && ramanMatrix.spectra?.length) {
-      const shortName = String(ramanMatrix.fileName || '当前矩阵').slice(0, 22);
-      btn.disabled = false;
-      btn.textContent = `直接读取 Raman / PL 的 Group (${shortName})`;
-      return true;
+    const available = Boolean(ramanMatrix?.spectra?.length);
+    $('matrixRamanHint').hidden = available;
+    for (const id of ['btnPullFromRaman', 'btnRefreshFromRaman']) {
+      const button = $(id);
+      button.disabled = !available;
+      button.title = available ? ramanMatrix.fileName || '读取当前矩阵' : '请先在 Raman / PL 载入数据';
     }
-    btn.disabled = true;
-    btn.textContent = '从 Raman / PL 读取 Group (请先在 Raman / PL 载入数据)';
-    return false;
+    return available;
   }
 
   function pullFromRaman(opts = {}) {
@@ -805,10 +842,8 @@
       $('sheetSelect').innerHTML = `<option value="External">${MF.io.xmlEsc(state.fileName)}</option>`;
       $('sheetSelect').disabled = true;
     }
-    const nRows = Math.max(0, state.rawRows.length - (payload.headerRows || 2));
-    const nCols = Math.max(0, (state.rawRows[0]?.length || 1) - 1);
     const grpCnt = (payload.sheetNames || []).filter(isGroupSheetName).length;
-    $('fileStatus').textContent = `已从 Raman / PL 接收：${state.fileName}${grpCnt ? `（含 ${grpCnt} 个 Group 工作表，当前 ${state.activeSheetName}：${nRows} × ${nCols}）` : `（${nRows} 点 × ${nCols} 列）`}`;
+    $('fileStatus').textContent = '已从 Raman / PL 接收' + (grpCnt ? ` · ${grpCnt} 个分组工作表` : '');
     $('btnRun').disabled = false;
     clearXYZInputs();
     onDatasetLoaded();
@@ -898,7 +933,7 @@
 
   function loadDemoData() {
     importRequest++;
-    const { rows, nX, nCol } = MF.io.generateDemoRows();
+    const { rows } = MF.io.generateDemoRows();
     state.fileName = 'Demo_2D_Polarized_Raman_With_Spikes.xlsx';
     state.sourceFileName = state.fileName;
     state.source = null;
@@ -909,7 +944,7 @@
     state.rawRows = rows;
     $('sheetSelect').innerHTML = '<option value="Demo">Demo_Matrix</option>';
     $('sheetSelect').disabled = true;
-    $('fileStatus').textContent = `已载入演示数据：${nX} 点 × ${nCol} 列（含荧光漂移背底、噪声与宇宙射线尖峰）`;
+    $('fileStatus').textContent = '示例含荧光漂移背景、噪声和尖峰。';
     $('btnRun').disabled = false;
     clearXYZInputs();
     onDatasetLoaded();
@@ -920,6 +955,10 @@
   async function handleFile(file) {
     if (!file) return;
     const request = ++importRequest;
+    ++processingTask;
+    inputCtrl.cancelScheduledRun();
+    setPhase('loading');
+    $('fileStatus').dataset.error = 'false';
     $('fileStatus').textContent = `正在解析：${file.name} ...`;
     try {
       let workbook = null, sheetName = '', rows;
@@ -955,13 +994,19 @@
       if (workbook) $('sheetSelect').value = sheetName;
       $('sheetSelect').disabled = !workbook;
       $('btnRun').disabled = false;
-      $('fileStatus').textContent = `已载入：${file.name}（共 ${state.rawRows.length} 行 × ${state.rawRows[0]?.length || 0} 列）`;
+      const formulas = workbook?.sheetDiagnostics?.[sheetName]?.formulaCells;
+      $('fileStatus').textContent = formulas ? `当前工作表含 ${formulas} 个公式单元格，按工作簿缓存读入。` : '';
       clearXYZInputs();
       onDatasetLoaded();
       renderGroupTabs();
       runProcessing();
     } catch (err) {
-      if (request === importRequest) $('fileStatus').textContent = `解析失败：${err.message || err}${state.fileName ? '。仍保留 ' + state.fileName : ''}`;
+      if (request === importRequest) {
+        $('fileStatus').dataset.error = 'true';
+        $('fileStatus').textContent = `解析失败：${err.message || err}${state.fileName ? '。仍保留 ' + state.fileName : ''}`;
+        const ready = processedRows === state.rawRows && processedParams === processingKey();
+        setPhase(!state.rawRows.length ? 'empty' : ready ? 'ready' : 'pending', ready || !state.rawRows.length ? '' : '请重新运行当前参数。');
+      }
     }
   }
 
@@ -1043,23 +1088,29 @@
   }
 
   function exportPng() {
-    if (!requireCurrentResult()) return;
+    if (!requireCurrentResult() || state.viewError) return;
     const c1 = $('canvasRaw'), c2 = $('canvasFilt');
     const out = document.createElement('canvas');
     out.width = c1.width + c2.width + 24;
-    out.height = Math.max(c1.height, c2.height) + 46;
+    out.height = Math.max(c1.height, c2.height) + 62;
     const ctx = out.getContext('2d');
-    ctx.fillStyle = '#0f172a';
+    const theme = getComputedStyle(document.documentElement);
+    ctx.fillStyle = theme.getPropertyValue('--plot-paper');
     ctx.fillRect(0, 0, out.width, out.height);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 18px -apple-system, sans-serif';
-    ctx.fillText('处理前 · 原始二维伪彩图', 16, 28);
-    ctx.fillText(
-      `处理后 · ${$('outlierMethod').value} + bg:${$('bgMode').value} + ${$('smoothType').value}(${$('smoothParam').value})`,
-      c1.width + 32, 28
-    );
-    ctx.drawImage(c1, 8, 40);
-    ctx.drawImage(c2, c1.width + 16, 40);
+    ctx.fillStyle = theme.getPropertyValue('--plot-ink');
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillText('原始矩阵', 16, 22, c1.width - 12);
+    ctx.fillText(state.rightMode === 'residual' ? '残差 · 原始 − 处理后' : '处理后矩阵', c1.width + 28, 22, c2.width - 12);
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText($('rawRangeLabel').textContent, 16, 44, c1.width - 12);
+    ctx.fillText($('filtRangeLabel').textContent, c1.width + 28, 44, c2.width - 12);
+    const hover = state.hover;
+    state.hover = null;
+    MF.renderer.renderHeatmaps(state, true);
+    ctx.drawImage(c1, 8, 54);
+    ctx.drawImage(c2, c1.width + 16, 54);
+    state.hover = hover;
+    if (hover) MF.renderer.renderHeatmaps(state, true);
     const name = outputName('2d_compare', 'png');
     out.toBlob(blob => { if (blob) MF.io.downloadBlob(blob, name); }, 'image/png');
   }
@@ -1073,18 +1124,27 @@
       state,
       runProcessing,
       renderPreview,
-      clearXYZInputs
+      clearXYZInputs,
+      markPending: message => {
+        ++processingTask;
+        setPhase('pending', message || '结果仍显示上次计算。重新运行后可导出或交接。');
+      }
     });
     inputCtrl.init();
 
     const dz = $('dropzone'), fi = $('fileInput');
-    dz.addEventListener('click', () => fi.click());
-    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
-    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-    dz.addEventListener('drop', e => {
-      e.preventDefault(); dz.classList.remove('dragover');
-      if (e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]);
-    });
+    $('btnChooseMatrix').addEventListener('click', () => fi.click());
+    $('btnOpenMatrix').addEventListener('click', () => fi.click());
+    $('btnMatrixParameters').addEventListener('click', () => $('matrixParameters').focus());
+    for (const target of [dz, $('btnOpenMatrix')]) {
+      target.addEventListener('dragover', event => { event.preventDefault(); target.classList.add('dragover'); });
+      target.addEventListener('dragleave', () => target.classList.remove('dragover'));
+      target.addEventListener('drop', event => {
+        event.preventDefault();
+        target.classList.remove('dragover');
+        if (event.dataTransfer.files?.[0]) handleFile(event.dataTransfer.files[0]);
+      });
+    }
     fi.addEventListener('change', e => {
       if (e.target.files?.[0]) { handleFile(e.target.files[0]); e.target.value = ''; }
     });
@@ -1100,6 +1160,9 @@
       inputCtrl.commitChange(true);
     });
     $('btnDemo').addEventListener('click', loadDemoData);
+    $('btnReplaceWithDemo').addEventListener('click', () => {
+      if (window.confirm('载入示例将替换当前矩阵。继续吗？')) loadDemoData();
+    });
 
     ['colormapSelect', 'chkSharedScale', 'chkLogScale', 'chkShowOutliers'].forEach(id => {
       $(id).addEventListener('change', () => MF.renderer.renderHeatmaps(state));
@@ -1110,7 +1173,8 @@
     });
     $('btnZPercentile').addEventListener('click', () => {
       if (!state.Yfilt.length) return;
-      const { xIndices, yIndices } = MF.renderer.getViewSelection(state);
+      const { xIndices, yIndices, error } = MF.renderer.getViewSelection(state);
+      if (error) return;
       const vals = [];
       for (let yi = 0; yi < yIndices.length; yi++) {
         const col = state.Yfilt[yIndices[yi]];
@@ -1121,8 +1185,11 @@
       }
       if (vals.length < 4) return;
       vals.sort((a, b) => a - b);
-      $('viewZMin').value = String(Number(vals[Math.floor(vals.length * 0.02)].toFixed(2)));
-      $('viewZMax').value = String(Number(vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.98))].toFixed(2)));
+      const lo = vals[Math.floor((vals.length - 1) * .02)];
+      const hi = vals[Math.floor((vals.length - 1) * .98)];
+      if (!(hi > lo)) { inputCtrl.toast('可见强度分位值相同，保留当前色标。'); return; }
+      $('viewZMin').value = String(lo);
+      $('viewZMax').value = String(hi);
       MF.renderer.renderHeatmaps(state);
       MF.renderer.renderSliceChart(state);
     });
@@ -1152,31 +1219,46 @@
     $('btnExportPng').addEventListener('click', exportPng);
     $('btnSendToRaman')?.addEventListener('click', sendFilteredToRaman);
     $('btnSendToSingle')?.addEventListener('click', sendPeakProfileToSingle);
-    $('btnPullFromRaman')?.addEventListener('click', () => pullFromRaman({ silentIfEmpty: false }));
+    for (const id of ['btnPullFromRaman', 'btnRefreshFromRaman']) $(id).addEventListener('click', () => pullFromRaman());
+    const outputMenu = document.querySelector('.output-menu');
+    outputMenu.addEventListener('click', event => { if (event.target.closest('button:not(:disabled)')) outputMenu.open = false; });
+    outputMenu.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { outputMenu.open = false; outputMenu.querySelector('summary').focus(); }
+    });
 
     $('btnRightModeFilt')?.addEventListener('click', () => {
       state.rightMode = 'filt';
       $('btnRightModeFilt').classList.add('active');
       $('btnRightModeResid').classList.remove('active');
+      $('btnRightModeFilt').setAttribute('aria-pressed', 'true');
+      $('btnRightModeResid').setAttribute('aria-pressed', 'false');
       if (state.Ywork.length) MF.renderer.renderHeatmaps(state);
     });
     $('btnRightModeResid')?.addEventListener('click', () => {
       state.rightMode = 'residual';
       $('btnRightModeResid').classList.add('active');
       $('btnRightModeFilt').classList.remove('active');
+      $('btnRightModeFilt').setAttribute('aria-pressed', 'false');
+      $('btnRightModeResid').setAttribute('aria-pressed', 'true');
       if (state.Ywork.length) MF.renderer.renderHeatmaps(state);
     });
     $('btnSliceModeX')?.addEventListener('click', () => {
       state.sliceMode = 'x';
+      $('sliceCardTitle').textContent = '单列光谱';
       $('btnSliceModeX').classList.add('active');
       $('btnSliceModeY').classList.remove('active');
+      $('btnSliceModeX').setAttribute('aria-pressed', 'true');
+      $('btnSliceModeY').setAttribute('aria-pressed', 'false');
       if (state.Ywork.length) MF.renderer.renderSliceChart(state);
     });
     $('btnSliceModeY')?.addEventListener('click', () => {
       state.sliceMode = 'y';
+      $('sliceCardTitle').textContent = '峰位剖面';
       $('btnSliceModeY').classList.add('active');
       $('btnSliceModeX').classList.remove('active');
-      if (state.Ywork.length) MF.renderer.renderSliceChart(state);
+      $('btnSliceModeX').setAttribute('aria-pressed', 'false');
+      $('btnSliceModeY').setAttribute('aria-pressed', 'true');
+      if (processedRows === state.rawRows) { MF.renderer.renderHeatmaps(state); MF.renderer.renderSliceChart(state); }
     });
 
     window.addEventListener('resize', () => {

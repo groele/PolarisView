@@ -128,6 +128,8 @@ try {
     }
 
     win.localStorage.clear();
+    const emptyIsClear = !doc.getElementById('matrixWelcome').hidden && doc.getElementById('matrixWorkspace').hidden &&
+      doc.getElementById('canvasRaw').getBoundingClientRect().height === 0;
     doc.getElementById('btnDemo').click();
     await sleep(300);
     const demoDims = doc.getElementById('kpiDims').textContent;
@@ -300,6 +302,43 @@ try {
       window.ramanStudio.rawMatrix.provenance.sourceFileName === '样片.A  90 Deg.txt' &&
       window.ramanStudio.rawMatrix.provenance.sources[0].sha256?.length === 64;
 
+    document.getElementById('btnWorkspaceMatrix').click();
+    win.MatrixFilter.app.acceptExternalMatrix({
+      fileName: 'nonuniform.csv', spectralMode: 'pl_ev',
+      rows: [['Photon_Energy (eV)', 'S1', 'S2', 'S3'], ['Angle_deg', 90, 30, 60],
+        [1, 1e-8, -2e-8, null], [1.1, 2e-8, 1e-8, 1e-8], [2, 3e-8, 2e-8, null], [3, 4e-8, 3e-8, null]]
+    });
+    await sleep(160);
+    const mesh = st.plotRects.raw.xAxis;
+    const plottedPhysicalX = mesh.physical && Math.abs(mesh.centers[1] - .05) < 1e-12 && mesh.order[mesh.locate(.05)] === 1;
+    const tinyLabels = doc.getElementById('rawRangeLabel').textContent.includes('e-8') && st.angleLabels;
+    doc.getElementById('chkLogScale').click();
+    const rejectsSignedLog = !doc.getElementById('chkLogScale').checked && doc.getElementById('axisMsg').textContent.includes('正');
+    doc.getElementById('btnRightModeResid').click();
+    const residualBounds = st.heatmapFrame.plots.filt.bounds;
+    const residualCorrect = residualBounds[0] === -residualBounds[1] && st.heatmapFrame.plots.filt.cmap === 'residual' &&
+      !st.heatmapFrame.plots.filt.useLog && Number.isNaN(st.Yresid[2][0]);
+    const preview = st.viewSelection;
+    const viewXMin = doc.getElementById('viewXMin');
+    viewXMin.value = '1.2';
+    doc.getElementById('viewXMax').value = '1.3';
+    viewXMin.dispatchEvent(new win.Event('input'));
+    const rejectsEmptyView = st.viewSelection === preview && Boolean(st.viewError) &&
+      doc.getElementById('btnExportPng').disabled && !doc.getElementById('btnExportCsv').disabled;
+    doc.getElementById('btnResetXYZ').click();
+    const validViewRestored = !st.viewError && !doc.getElementById('btnExportPng').disabled;
+    const auto = doc.getElementById('chkAutoRun');
+    auto.checked = false;
+    const scalar = doc.getElementById('outlierMethod');
+    scalar.value = 'hampel';
+    scalar.dispatchEvent(new win.Event('change'));
+    const pendingKeepsResult = doc.getElementById('matrixPhase').dataset.phase === 'pending' &&
+      !doc.getElementById('matrixResult').hidden && doc.getElementById('btnExportCsv').disabled;
+    scalar.value = 'none';
+    doc.getElementById('btnRun').click();
+    await sleep(120);
+    const readyAfterRun = doc.getElementById('matrixPhase').dataset.phase === 'ready' && !doc.getElementById('btnExportCsv').disabled;
+
     return {
       embedded: doc.body.classList.contains('is-embedded'),
       dims: demoDims,
@@ -329,7 +368,8 @@ try {
       pullBtnEnabled,
       pulledPlFile,
       pulledPlGroups,
-      checks: { noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision }
+      checks: { emptyIsClear, noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision,
+        plottedPhysicalX, tinyLabels, rejectsSignedLog, residualCorrect, rejectsEmptyView, validViewRestored, pendingKeepsResult, readyAfterRun }
     };
   })()`);
 

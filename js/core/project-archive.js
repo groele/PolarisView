@@ -314,7 +314,7 @@
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
         schemaVersion: 2,
-        version: global.POLARISVIEW_VERSION || '7.4.0',
+        version: global.POLARISVIEW_VERSION || '7.5.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -978,7 +978,7 @@
       }
       const data = {
         app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1,
-        version: global.POLARISVIEW_VERSION || '7.4.0', exportedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION || '7.5.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';

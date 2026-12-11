@@ -8,6 +8,7 @@
     plasma:  [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]],
     inferno: [[0, 0, 4], [87, 16, 110], [188, 55, 84], [249, 142, 9], [252, 255, 164]],
     turbo:   [[48, 18, 59], [40, 188, 235], [164, 252, 60], [251, 126, 33], [122, 4, 3]],
+    residual: [[33, 102, 172], [146, 197, 222], [247, 247, 247], [244, 165, 130], [178, 24, 43]],
     gray:    [[15, 23, 42], [100, 116, 139], [203, 213, 225], [248, 250, 252]]
   };
 
@@ -32,40 +33,51 @@
     return Number.isFinite(v) ? v : null;
   }
 
+  function formatNumber(value, precision = 6) {
+    return Number.isFinite(value) ? String(Number(value.toPrecision(precision))) : '—';
+  }
+
+  function formatCoordinate(value, span) {
+    const precision = Math.min(15, Math.max(6, 3 + Math.ceil(Math.log10(Math.abs(value) / (Math.abs(span) || 1)))));
+    return formatNumber(value, precision);
+  }
+
+  function makeXAxis(x, indices) {
+    const ascending = x.every((value, i) => i === 0 || value > x[i - 1]);
+    const descending = !ascending && x.every((value, i) => i === 0 || value < x[i - 1]);
+    const physical = ascending || descending;
+    const order = descending ? [...indices].reverse() : indices;
+    const first = x[order[0]], last = x[order.at(-1)];
+    const centers = order.map((i, pos) => physical ? (x[i] - first) / (last - first) : (pos + .5) / order.length);
+    const boundaries = centers.slice(1).map((value, i) => (centers[i] + value) / 2);
+    const locate = fraction => {
+      let lo = 0, hi = boundaries.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (fraction < boundaries[mid]) hi = mid; else lo = mid + 1;
+      }
+      return lo;
+    };
+    return { physical, order, centers, locate, first, last };
+  }
+
   function getViewSelection(state) {
-    const nPts = state.x?.length || 0;
-    const nSeries = state.Ywork.length;
-    let xMin = parseOptNum('viewXMin');
-    let xMax = parseOptNum('viewXMax');
-    if (xMin !== null && xMax !== null && xMin > xMax) [xMin, xMax] = [xMax, xMin];
-
-    const xIndices = [];
-    for (let i = 0; i < nPts; i++) {
-      const xv = state.x[i];
-      if (xMin !== null && xv < xMin - 1e-9) continue;
-      if (xMax !== null && xv > xMax + 1e-9) continue;
-      xIndices.push(i);
-    }
-    const finalX = xIndices.length >= 2 ? xIndices : Array.from({ length: nPts }, (_, i) => i);
-
-    let yMin = parseOptNum('viewYMin');
-    let yMax = parseOptNum('viewYMax');
-    if (yMin !== null && yMax !== null && yMin > yMax) [yMin, yMax] = [yMax, yMin];
-
-    const yIndices = [];
-    for (let j = 0; j < nSeries; j++) {
-      const yv = state.yValues[j] ?? (j + 1);
-      if (yMin !== null && yv < yMin - 1e-9) continue;
-      if (yMax !== null && yv > yMax + 1e-9) continue;
-      yIndices.push(j);
-    }
-    const finalY = yIndices.length >= 1 ? yIndices : Array.from({ length: nSeries }, (_, j) => j);
-
-    let zMin = parseOptNum('viewZMin');
-    let zMax = parseOptNum('viewZMax');
-    if (zMin !== null && zMax !== null && zMin > zMax) [zMin, zMax] = [zMax, zMin];
-
-    return { xIndices: finalX, yIndices: finalY, zMin, zMax };
+    const [xMin, xMax, yMin, yMax, zMin, zMax] = ['viewXMin', 'viewXMax', 'viewYMin', 'viewYMax', 'viewZMin', 'viewZMax'].map(parseOptNum);
+    const nPts = state.x.length, nSeries = state.Ywork.length;
+    const fullX = Array.from({ length: nPts }, (_, i) => i);
+    const fullY = Array.from({ length: nSeries }, (_, i) => i);
+    const [indexXMin, indexXMax] = state.viewIndexBounds?.x || [0, nPts - 1];
+    const [indexYMin, indexYMax] = state.viewIndexBounds?.y || [0, nSeries - 1];
+    const xIndices = fullX.filter(i => i >= indexXMin && i <= indexXMax &&
+      (xMin === null || state.x[i] >= xMin) && (xMax === null || state.x[i] <= xMax));
+    const yIndices = fullY.filter(i => i >= indexYMin && i <= indexYMax &&
+      (yMin === null || state.yValues[i] >= yMin) && (yMax === null || state.yValues[i] <= yMax));
+    const inverted = [[xMin, xMax], [yMin, yMax], [zMin, zMax]]
+      .some(([lo, hi]) => lo !== null && hi !== null && lo >= hi);
+    const error = inverted ? '显示下限必须小于上限。仍显示上一有效范围。'
+      : xIndices.length < 2 || !yIndices.length ? '范围内至少需要两个 X 采样点和一列数据。仍显示上一有效范围。' : '';
+    if (error) return { ...(state.viewSelection || { xIndices: fullX, yIndices: fullY, zMin: null, zMax: null }), error };
+    return { xIndices, yIndices, zMin, zMax, error: '' };
   }
 
   function computeMinMax(cols, xIndices, yIndices) {
@@ -86,72 +98,101 @@
         }
       }
     }
-    if (!Number.isFinite(mn) || mn >= mx) return [0, 1];
+    if (!Number.isFinite(mn)) return [NaN, NaN];
     return [mn, mx];
   }
 
   function applyZBounds(autoMin, autoMax, zMinUser, zMaxUser) {
-    let lo = zMinUser !== null ? zMinUser : autoMin;
-    let hi = zMaxUser !== null ? zMaxUser : autoMax;
-    if (lo > hi) [lo, hi] = [hi, lo];
-    if (hi - lo < 1e-12) hi = lo + 1;
+    let lo = zMinUser ?? autoMin;
+    let hi = zMaxUser ?? autoMax;
+    if (lo === hi) {
+      const padding = Math.abs(lo) * .01 || 1e-12;
+      lo -= padding;
+      hi += padding;
+    }
     return [lo, hi];
   }
 
-  function drawHeatmap(state, canvas, cols, vMin, vMax, showOutliers, key, xIndices, yIndices) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rasters = new WeakMap();
+
+  function drawHeatmap(state, canvas, plot, frame, key) {
+    const { cols, bounds: [vMin, vMax], showOutliers, cmap, useLog, residual } = plot;
+    const { xAxis, yIndices } = frame;
+    const xIndices = xAxis.order;
     const rect = canvas.getBoundingClientRect();
-    const W = Math.max(320, Math.round(rect.width * dpr));
-    const H = Math.max(240, Math.round(rect.height * dpr));
+    if (!rect.width || !rect.height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.round(rect.width * dpr), H = Math.round(rect.height * dpr);
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#0f172a';
+    const theme = getComputedStyle(document.documentElement);
+    const ink = theme.getPropertyValue('--plot-ink').trim();
+    const line = theme.getPropertyValue('--plot-line').trim();
+    const missing = theme.getPropertyValue('--plot-missing').trim();
+    const paper = theme.getPropertyValue('--plot-paper').trim();
+    ctx.fillStyle = paper;
     ctx.fillRect(0, 0, W, H);
-
-    const nY = yIndices.length;
-    const nX = xIndices.length;
-    if (!nY || !nX) return;
-
-    const padL = Math.round(54 * dpr), padR = Math.round(60 * dpr);
-    const padT = Math.round(14 * dpr), padB = Math.round(34 * dpr);
-    const pW = Math.max(10, W - padL - padR);
-    const pH = Math.max(10, H - padT - padB);
-    state.plotRects[key] = { padL, padT, pW, pH, dpr, xIndices, yIndices };
-
-    const cmap = document.getElementById('colormapSelect').value;
-    const useLog = document.getElementById('chkLogScale').checked;
-    const shiftLog = vMin < 1 ? (1 - vMin) : 0;
-    const loS = useLog ? Math.log10(vMin + shiftLog) : vMin;
-    const hiS = useLog ? Math.log10(vMax + shiftLog) : vMax;
-    const span = Math.max(1e-12, hiS - loS);
-
-    const img = ctx.createImageData(pW, pH);
-    const data = img.data;
-    for (let py = 0; py < pH; py++) {
-      const yPos = Math.min(nY - 1, Math.floor((1 - py / pH) * nY));
-      const col = cols[yIndices[yPos]];
-      for (let px = 0; px < pW; px++) {
-        const xPos = Math.min(nX - 1, Math.floor((px / pW) * nX));
-        const val = col[xIndices[xPos]];
-        const t = Number.isFinite(val)
-          ? ((useLog ? Math.log10(Math.max(1e-9, val + shiftLog)) : val) - loS) / span
-          : 0;
-        const [r, g, b] = sampleColormap(cmap, t);
-        const off = (py * pW + px) * 4;
-        data[off] = r; data[off + 1] = g; data[off + 2] = b; data[off + 3] = 255;
+    const nY = yIndices.length, nX = xIndices.length;
+    const padL = Math.round(52 * dpr), padR = Math.round(79 * dpr);
+    const padT = Math.round(15 * dpr), padB = Math.round(46 * dpr);
+    const pW = Math.max(1, W - padL - padR), pH = Math.max(1, H - padT - padB);
+    state.plotRects[key] = { padL, padT, pW, pH, xAxis, xIndices, yIndices };
+    const lo = useLog ? Math.log10(vMin) : vMin;
+    const hi = useLog ? Math.log10(vMax) : vMax;
+    let cached = rasters.get(canvas);
+    if (cached?.frame !== frame || cached.pW !== pW || cached.pH !== pH) {
+      const img = ctx.createImageData(pW, pH);
+      const data = img.data;
+      const xPixels = Array.from({ length: pW }, (_, px) => xIndices[xAxis.locate((px + .5) / pW)]);
+      const colors = Array.from({ length: 256 }, (_, i) => sampleColormap(cmap, i / 255));
+      for (let py = 0; py < pH; py++) {
+        const yPos = Math.min(nY - 1, Math.floor((1 - (py + .5) / pH) * nY));
+        const col = cols[yIndices[yPos]];
+        for (let px = 0; px < pW; px++) {
+          const val = col[xPixels[px]];
+          if (!Number.isFinite(val)) continue;
+          const t = hi > lo ? ((useLog ? Math.log10(val) : val) - lo) / (hi - lo) : .5;
+          const [r, g, b] = colors[Math.max(0, Math.min(255, Math.round(255 * t)))];
+          const off = (py * pW + px) * 4;
+          data[off] = r; data[off + 1] = g; data[off + 2] = b; data[off + 3] = 255;
+        }
       }
+      cached = { frame, pW, pH, img };
+      rasters.set(canvas, cached);
     }
-    ctx.putImageData(img, padL, padT);
+    // The base bitmap has transparent missing cells. Composite it over a neutral field.
+    const image = cached.img;
+    if (cached.missing !== missing || cached.paper !== paper) {
+      const layer = cached.layer || document.createElement('canvas');
+      layer.width = pW; layer.height = pH;
+      layer.getContext('2d').putImageData(image, 0, 0);
+      cached.layer = layer;
+      const tile = document.createElement('canvas');
+      const size = Math.max(2, Math.round(3 * dpr));
+      tile.width = tile.height = size * 2;
+      const tileCtx = tile.getContext('2d');
+      tileCtx.fillStyle = paper;
+      tileCtx.fillRect(0, 0, size * 2, size * 2);
+      tileCtx.fillStyle = missing;
+      tileCtx.fillRect(0, 0, size, size);
+      tileCtx.fillRect(size, size, size, size);
+      cached.pattern = ctx.createPattern(tile, 'repeat');
+      cached.missing = missing;
+      cached.paper = paper;
+    }
+    ctx.fillStyle = cached.pattern || missing;
+    ctx.fillRect(padL, padT, pW, pH);
+    ctx.drawImage(cached.layer, padL, padT);
 
     if (showOutliers) {
-      ctx.fillStyle = '#ff3b30';
-      const rDot = Math.max(1.8 * dpr, 2);
+      ctx.fillStyle = 'rgba(255, 77, 61, .8)';
+      const rDot = Math.max(1.25 * dpr, 1);
       for (let yPos = 0; yPos < nY; yPos++) {
         const m = state.outlierMasks[yIndices[yPos]];
         const py = padT + (1 - (yPos + 0.5) / nY) * pH;
         for (let xPos = 0; xPos < nX; xPos++) {
           if (!m[xIndices[xPos]]) continue;
-          const px = padL + ((xPos + 0.5) / nX) * pW;
+          const px = padL + xAxis.centers[xPos] * pW;
           ctx.fillRect(px - rDot, py - rDot, rDot * 2, rDot * 2);
         }
       }
@@ -169,7 +210,7 @@
 
     const selXPos = xIndices.indexOf(state.selectedXIdx);
     if (selXPos >= 0) {
-      const selX = padL + ((selXPos + 0.5) / nX) * pW;
+      const selX = padL + xAxis.centers[selXPos] * pW;
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
       ctx.lineWidth = Math.max(1, dpr);
       ctx.setLineDash([3 * dpr, 3 * dpr]);
@@ -196,7 +237,7 @@
       const hXPos = xIndices.indexOf(state.hover.i);
       const hYPos = yIndices.indexOf(state.hover.j);
       if (hXPos >= 0 && hYPos >= 0) {
-        const hx = padL + ((hXPos + 0.5) / nX) * pW;
+        const hx = padL + xAxis.centers[hXPos] * pW;
         const hy = padT + (1 - (hYPos + 0.5) / nY) * pH;
         ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
         ctx.lineWidth = Math.max(1, dpr);
@@ -207,98 +248,132 @@
       }
     }
 
-    ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+    ctx.strokeStyle = line;
     ctx.lineWidth = dpr;
     ctx.strokeRect(padL, padT, pW, pH);
-
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = ink;
     ctx.font = `${Math.round(10.5 * dpr)}px ui-monospace, Consolas, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const xSpanTick = Math.abs(state.x[xIndices[nX - 1]] - state.x[xIndices[0]]);
-    const xDec = xSpanTick < 5 ? 3 : (xSpanTick < 50 ? 2 : 1);
-    for (let k = 0; k <= 5; k++) {
-      const frac = k / 5;
-      const xPos = Math.min(nX - 1, Math.round(frac * (nX - 1)));
-      const px = padL + frac * pW;
-      ctx.fillText(String(Number(state.x[xIndices[xPos]].toFixed(xDec))), px, padT + pH + 5 * dpr);
+    const xTickSteps = Math.min(nX - 1, W / dpr < 430 ? 2 : 4);
+    for (let k = 0; k <= xTickSteps; k++) {
+      const frac = k / xTickSteps;
+      const pos = Math.round(frac * (nX - 1));
+      const xTick = xAxis.physical ? xAxis.first + frac * (xAxis.last - xAxis.first) : xIndices[pos] + 1;
+      const anchor = xAxis.physical ? frac : xAxis.centers[pos];
+      ctx.fillText(formatCoordinate(xTick, xAxis.last - xAxis.first), padL + anchor * pW, padT + pH + 6 * dpr);
     }
-
+    ctx.fillText(xAxis.physical ? state.xUnitLabel || '光谱坐标 X' : 'X 数据行序号',
+      padL + pW / 2, padT + pH + 23 * dpr);
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const r2 = state.headerRows[1] || state.headerRows[0] || [];
-    const yTickSteps = Math.min(4, Math.max(1, nY - 1));
-    for (let k = 0; k <= yTickSteps; k++) {
-      const frac = yTickSteps > 0 ? (k / yTickSteps) : 0.5;
-      const yPos = Math.min(nY - 1, Math.round(frac * (nY - 1)));
-      const j = yIndices[yPos];
-      const py = padT + (1 - frac) * pH;
-      const lbl = r2[j + 1] !== undefined && r2[j + 1] !== '' ? String(r2[j + 1]).slice(0, 7) : `#${j + 1}`;
-      ctx.fillText(lbl, padL - 6 * dpr, py);
+    const yTicks = Math.min(4, nY - 1);
+    for (let k = 0; k <= yTicks; k++) {
+      const pos = yTicks ? Math.round(k * (nY - 1) / yTicks) : 0;
+      const j = yIndices[pos];
+      const lbl = state.angleLabels ? formatNumber(state.yValues[j], 5) + '°' : '#' + (j + 1);
+      ctx.fillText(lbl, padL - 6 * dpr, padT + (1 - (pos + .5) / nY) * pH);
     }
 
-    const cbX = padL + pW + 10 * dpr;
-    const cbW = Math.round(10 * dpr);
+    const cbX = padL + pW + 9 * dpr, cbW = Math.round(9 * dpr);
     for (let py = 0; py < pH; py++) {
-      const [r, g, b] = sampleColormap(cmap, 1 - py / pH);
+      const [r, g, b] = sampleColormap(cmap, 1 - py / (pH - 1 || 1));
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.fillRect(cbX, padT + py, cbW, 1);
     }
-    ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+    ctx.strokeStyle = line;
     ctx.strokeRect(cbX, padT, cbW, pH);
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = ink;
     ctx.textAlign = 'left';
-    ctx.font = `${Math.round(9.5 * dpr)}px ui-monospace, Consolas, monospace`;
-    ctx.fillText(vMax.toFixed(0), cbX + cbW + 4 * dpr, padT + 4 * dpr);
-    ctx.fillText(vMin.toFixed(0), cbX + cbW + 4 * dpr, padT + pH - 4 * dpr);
+    const legendX = cbX + cbW + 4 * dpr;
+    ctx.fillText(formatNumber(vMax, 5), legendX, padT + 3 * dpr);
+    ctx.fillText(formatNumber(vMin, 5), legendX, padT + pH - 3 * dpr);
+    if (residual) ctx.fillText('0', legendX, padT + pH / 2);
   }
 
-  function renderHeatmaps(state) {
-    if (!state.Ywork.length) return;
-    const { xIndices, yIndices, zMin, zMax } = getViewSelection(state);
-    const isResid = state.rightMode === 'residual';
-    const rightCols = isResid ? (state.Yresid || state.Yfilt) : state.Yfilt;
-    const [rMin, rMax] = computeMinMax(state.Ywork, xIndices, yIndices);
-    const [fMin, fMax] = computeMinMax(rightCols, xIndices, yIndices);
-    const shared = document.getElementById('chkSharedScale').checked && !isResid;
-    const autoLoA = shared ? Math.min(rMin, fMin) : rMin;
-    const autoHiA = shared ? Math.max(rMax, fMax) : rMax;
-    const autoLoB = shared ? autoLoA : fMin;
-    const autoHiB = shared ? autoHiA : fMax;
-    const [loA, hiA] = applyZBounds(autoLoA, autoHiA, zMin, zMax);
-    const [loB, hiB] = isResid ? [autoLoB, Math.max(autoLoB + 1e-12, autoHiB)] : applyZBounds(autoLoB, autoHiB, zMin, zMax);
-    document.getElementById('viewZMin').placeholder = Number(autoLoA.toFixed(1));
-    document.getElementById('viewZMax').placeholder = Number(autoHiA.toFixed(1));
-    state.zData = [Math.min(rMin, fMin), Math.max(rMax, fMax)];
-    const zTag = (zMin !== null || zMax !== null) ? ` · Z锁定 ${loA.toFixed(1)}~${hiA.toFixed(1)}` : '';
-    document.getElementById('rawRangeLabel').textContent = `数据: ${rMin.toFixed(1)} ~ ${rMax.toFixed(1)}${zTag}`;
-    document.getElementById('filtRangeLabel').textContent = isResid
-      ? `扣除量: ${fMin.toFixed(1)} ~ ${fMax.toFixed(1)}`
-      : `数据: ${fMin.toFixed(1)} ~ ${fMax.toFixed(1)}${zTag}`;
-    const showOut = document.getElementById('chkShowOutliers').checked;
-    drawHeatmap(state, document.getElementById('canvasRaw'), state.Ywork, loA, hiA, showOut, 'raw', xIndices, yIndices);
-    drawHeatmap(state, document.getElementById('canvasFilt'), rightCols, loB, hiB, false, 'filt', xIndices, yIndices);
+  function renderHeatmaps(state, interactionOnly = false) {
+    if (!state.Ywork.length || document.getElementById('matrixResult').hidden) return;
+    if (!interactionOnly || !state.heatmapFrame) {
+      const view = getViewSelection(state);
+      const { xIndices, yIndices, zMin, zMax } = view;
+      const residual = state.rightMode === 'residual';
+      const r = computeMinMax(state.Ywork, xIndices, yIndices);
+      const f = computeMinMax(state.Yfilt, xIndices, yIndices);
+      const difference = residual ? computeMinMax(state.Yresid, xIndices, yIndices) : null;
+      const shared = document.getElementById('chkSharedScale').checked && !residual;
+      const validRange = range => Number.isFinite(range[0]) ? range : [0, 1];
+      const [rMin, rMax] = validRange(r), [fMin, fMax] = validRange(f);
+      const combined = [Math.min(rMin, fMin), Math.max(rMax, fMax)];
+      const autoA = shared ? combined : [rMin, rMax];
+      const autoB = shared ? combined : [fMin, fMax];
+      let boundsA = applyZBounds(...autoA, zMin, zMax), boundsB = applyZBounds(...autoB, zMin, zMax);
+      const validZ = boundsA[1] > boundsA[0] && (residual || boundsB[1] > boundsB[0]);
+      state.viewError = view.error || (validZ ? '' : 'Z 色标与可见强度范围不相容。仍显示上一有效范围。');
+      if (!state.viewError) state.viewSelection = view;
+      if (state.viewError && state.heatmapFrame) {
+        document.getElementById('axisMsg').textContent = state.viewError;
+        document.getElementById('btnExportPng').disabled = true;
+        return;
+      }
+      if (!validZ) { boundsA = applyZBounds(...autoA, null, null); boundsB = applyZBounds(...autoB, null, null); }
+      const log = document.getElementById('chkLogScale').checked;
+      const useLog = log && r[0] > 0 && boundsA[0] > 0 && (residual || (f[0] > 0 && boundsB[0] > 0));
+      if (log && !useLog) document.getElementById('chkLogScale').checked = false;
+      const diffAbs = difference ? Math.max(Math.abs(difference[0]), Math.abs(difference[1])) || 1e-12 : 0;
+      document.getElementById('viewZMin').placeholder = formatNumber(autoA[0]);
+      document.getElementById('viewZMax').placeholder = formatNumber(autoA[1]);
+      state.zData = residual ? [rMin, rMax] : combined;
+      const cmap = document.getElementById('colormapSelect').value;
+      const rightBounds = residual ? [-diffAbs, diffAbs] : boundsB;
+      const scaleLabel = (bounds, logarithmic) => `${logarithmic ? '对数' : '线性'} · ${bounds.map(v => formatNumber(v)).join(' 至 ')}`;
+      document.getElementById('rawRangeLabel').textContent = scaleLabel(boundsA, useLog);
+      document.getElementById('filtRangeLabel').textContent = (residual ? '扣除量: ' : '') + scaleLabel(rightBounds, useLog && !residual);
+      const xAxis = makeXAxis(state.x, xIndices);
+      if (!xIndices.includes(state.selectedXIdx)) state.selectedXIdx = xIndices[0];
+      if (!yIndices.includes(state.selectedCol)) {
+        state.selectedCol = yIndices[0];
+        document.getElementById('sliceColSelect').value = String(state.selectedCol);
+      }
+      document.getElementById('axisMsg').textContent = state.viewError ||
+        (log && !useLog ? '对数色标要求可见强度和色标下限为正，当前使用线性。' :
+          !xAxis.physical ? 'X 坐标含重复或折返，按当前数据行序号显示。' : '');
+      const png = document.getElementById('btnExportPng');
+      png.disabled = Boolean(state.viewError) || document.getElementById('matrixPhase').dataset.phase !== 'ready';
+      state.heatmapFrame = { xAxis, yIndices, plots: {
+        raw: { cols: state.Ywork, bounds: boundsA, showOutliers: document.getElementById('chkShowOutliers').checked, cmap, useLog },
+        filt: { cols: residual ? state.Yresid : state.Yfilt, bounds: rightBounds, cmap: residual ? 'residual' : cmap,
+          useLog: !residual && useLog, residual }
+      } };
+    }
+    const frame = state.heatmapFrame;
+    drawHeatmap(state, document.getElementById('canvasRaw'), frame.plots.raw, frame, 'raw');
+    drawHeatmap(state, document.getElementById('canvasFilt'), frame.plots.filt, frame, 'filt');
   }
 
   function renderSliceChart(state) {
     const canvas = document.getElementById('canvasSlice');
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
-    const W = Math.max(320, Math.round(rect.width * dpr));
+    const W = Math.max(1, Math.round(rect.width * dpr));
     const H = Math.max(180, Math.round(rect.height * dpr));
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     const ctx = canvas.getContext('2d');
     const cs = getComputedStyle(document.documentElement);
     ctx.fillStyle = cs.getPropertyValue('--slice-bg').trim() || '#ffffff';
     ctx.fillRect(0, 0, W, H);
-    if (!state.Ywork.length) return;
+    if (!state.Ywork.length || document.getElementById('matrixResult').hidden || state.viewError) return;
 
-    const { xIndices, yIndices, zMin, zMax } = getViewSelection(state);
+    const { xIndices, yIndices } = state.viewSelection || getViewSelection(state);
     if (state.sliceMode === 'y') {
-      const xi = Math.max(0, Math.min(state.x.length - 1, state.selectedXIdx || 0));
+      const xi = xIndices.includes(state.selectedXIdx) ? state.selectedXIdx : xIndices[0];
       const nY = yIndices.length;
-      if (nY < 2) return;
-      const ys = yIndices.map(j => state.yValues[j] ?? (j + 1));
+      if (nY < 2) {
+        ctx.fillStyle = cs.getPropertyValue('--slice-text');
+        ctx.font = `${Math.round(12 * dpr)}px system-ui`;
+        ctx.fillText('峰位剖面至少需要两列。', 16 * dpr, 26 * dpr);
+        return;
+      }
+      const ys = yIndices.map(j => j + 1);
       const yAxisMin = Math.min(...ys), yAxisMax = Math.max(...ys);
       let vMin = Infinity, vMax = -Infinity;
       for (const j of yIndices) {
@@ -309,7 +384,7 @@
       if (!Number.isFinite(vMin) || vMin >= vMax) { vMin = 0; vMax = 1; }
       const padV = (vMax - vMin) * 0.08;
       vMin -= padV; vMax += padV;
-      if (zMin !== null || zMax !== null) [vMin, vMax] = applyZBounds(vMin, vMax, zMin, zMax);
+
 
       const padL = 56 * dpr, padR = 18 * dpr, padT = 22 * dpr, padB = 30 * dpr;
       const pW = W - padL - padR, pH = H - padT - padB;
@@ -329,21 +404,16 @@
       ctx.beginPath(); ctx.rect(padL, padT, pW, pH); ctx.clip();
       ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2 * dpr;
       ctx.beginPath();
-      yIndices.forEach((j, k) => {
-        const px = tx(ys[k]), py = ty(state.Ywork[j][xi]);
-        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
+      traceProfile(ctx, yIndices, state.Ywork, xi, ys, tx, ty);
       ctx.stroke();
 
       ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1.9 * dpr;
       ctx.beginPath();
-      yIndices.forEach((j, k) => {
-        const px = tx(ys[k]), py = ty(state.Yfilt[j][xi]);
-        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
+      traceProfile(ctx, yIndices, state.Yfilt, xi, ys, tx, ty);
       ctx.stroke();
       ctx.fillStyle = '#2563eb';
       yIndices.forEach((j, k) => {
+        if (!Number.isFinite(state.Yfilt[j][xi])) return;
         ctx.beginPath();
         ctx.arc(tx(ys[k]), ty(state.Yfilt[j][xi]), 2.4 * dpr, 0, Math.PI * 2);
         ctx.fill();
@@ -355,25 +425,29 @@
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       for (let k = 0; k <= 4; k++) {
         const val = vMax - (k / 4) * (vMax - vMin);
-        ctx.fillText(val.toFixed(0), padL - 6 * dpr, padT + (k / 4) * pH);
+        ctx.fillText(formatNumber(val, 5), padL - 6 * dpr, padT + (k / 4) * pH);
       }
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      for (let k = 0; k <= 5; k++) {
-        const val = yAxisMin + (k / 5) * (yAxisMax - yAxisMin);
-        ctx.fillText(val.toFixed(1), padL + (k / 5) * pW, padT + pH + 5 * dpr);
+      const ticks = Math.min(nY - 1, W / dpr < 430 ? 2 : 4);
+      for (let k = 0; k <= ticks; k++) {
+        const pos = Math.round(k * (nY - 1) / ticks);
+        const j = yIndices[pos];
+        const label = state.angleLabels ? formatNumber(state.yValues[j]) + '°' : '#' + (j + 1);
+        ctx.fillText(label, tx(ys[pos]), padT + pH + 5 * dpr);
       }
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillStyle = cs.getPropertyValue('--slice-title').trim() || '#0f172a';
       ctx.font = `bold ${Math.round(11 * dpr)}px -apple-system, sans-serif`;
       ctx.fillText(
-        `峰位剖面 X = ${state.x[xi].toFixed(2)} (共 ${nY} 列) · 灰线: 原始 | 蓝线: 处理后 (可点击顶部「峰位送至单通道」进行偏振拟合)`,
-        padL, 11 * dpr
+        `峰位剖面 X = ${formatNumber(state.x[xi], 9)} · ${nY} 列`,
+        padL, 11 * dpr, pW
       );
       return;
     }
 
-    const j = state.selectedCol;
-    const x = state.x;
+    const j = yIndices.includes(state.selectedCol) ? state.selectedCol : yIndices[0];
+    const axis = state.heatmapFrame?.xAxis || makeXAxis(state.x, xIndices);
+    const x = axis.physical ? state.x : state.x.map((_, i) => i + 1);
     const yR = state.Ywork[j];
     const yF = state.Yfilt[j];
     const yBase = state.Ybase?.[j] || null;
@@ -382,7 +456,7 @@
     const n = xIndices.length;
     if (n < 2) return;
 
-    const xMin = x[xIndices[0]], xMax = x[xIndices[n - 1]];
+    const xMin = x[axis.order[0]], xMax = x[axis.order.at(-1)];
     let yMin = Infinity, yMax = -Infinity;
     for (let k = 0; k < n; k++) {
       const i = xIndices[k];
@@ -393,7 +467,7 @@
     if (!Number.isFinite(yMin) || yMin >= yMax) { yMin = 0; yMax = 1; }
     const padY = (yMax - yMin) * 0.08;
     yMin -= padY; yMax += padY;
-    if (zMin !== null || zMax !== null) [yMin, yMax] = applyZBounds(yMin, yMax, zMin, zMax);
+
 
     const padL = 56 * dpr, padR = 18 * dpr, padT = 22 * dpr, padB = 30 * dpr;
     const pW = W - padL - padR, pH = H - padT - padB;
@@ -472,14 +546,13 @@
     ctx.textBaseline = 'middle';
     for (let k = 0; k <= 4; k++) {
       const val = yMax - (k / 4) * (yMax - yMin);
-      ctx.fillText(val.toFixed(0), padL - 6 * dpr, padT + (k / 4) * pH);
+      ctx.fillText(formatNumber(val, 5), padL - 6 * dpr, padT + (k / 4) * pH);
     }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const xSliceDec = Math.abs(xMax - xMin) < 5 ? 3 : (Math.abs(xMax - xMin) < 50 ? 2 : 1);
     for (let k = 0; k <= 5; k++) {
       const val = xMin + (k / 5) * (xMax - xMin);
-      ctx.fillText(val.toFixed(xSliceDec), padL + (k / 5) * pW, padT + pH + 5 * dpr);
+      ctx.fillText(formatCoordinate(val, xMax - xMin), padL + (k / 5) * pW, padT + pH + 5 * dpr);
     }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -490,25 +563,37 @@
     const baseLegend = showBase ? ' | 橙虚线: 扣除基线' : '';
     ctx.fillText(
       `第 ${j + 1} 列 (${h1} ${h2}) · 灰线: 原始 | 蓝线: 处理后${baseLegend} | 红×: 异常点 (${state.outlierCounts[j]})`,
-      padL, 11 * dpr
+      padL, 11 * dpr, pW
     );
+  }
+
+  function traceProfile(ctx, indices, cols, xi, xs, tx, ty) {
+    let connected = false;
+    indices.forEach((j, k) => {
+      const value = cols[j][xi];
+      if (!Number.isFinite(value)) { connected = false; return; }
+      if (connected) ctx.lineTo(tx(xs[k]), ty(value));
+      else ctx.moveTo(tx(xs[k]), ty(value));
+      connected = true;
+    });
   }
 
   function bindHeatmapHover(state, canvas, key, onResetZoom) {
     let rafId = 0;
+    let skipClick = false;
     const scheduleDraw = () => {
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        renderHeatmaps(state);
+        renderHeatmaps(state, true);
       });
     };
     const toPlotCoords = e => {
       const info = state.plotRects[key];
       if (!info || !state.x || !state.Ywork.length) return null;
       const rect = canvas.getBoundingClientRect();
-      const px = (e.clientX - rect.left) * info.dpr;
-      const py = (e.clientY - rect.top) * info.dpr;
+      const px = (e.clientX - rect.left) * canvas.width / rect.width;
+      const py = (e.clientY - rect.top) * canvas.height / rect.height;
       const fx = (px - info.padL) / info.pW;
       const fy = 1 - (py - info.padT) / info.pH;
       return { px, py, fx, fy, info };
@@ -519,19 +604,21 @@
       const xIdx = c.info.xIndices;
       const yIdx = c.info.yIndices;
       if (!xIdx?.length || !yIdx?.length) return null;
-      const i = xIdx[Math.min(xIdx.length - 1, Math.max(0, Math.floor(c.fx * xIdx.length)))];
+      const i = xIdx[c.info.xAxis.locate(c.fx)];
       const j = yIdx[Math.min(yIdx.length - 1, Math.max(0, Math.floor(c.fy * yIdx.length)))];
       return { i, j };
     };
 
-    canvas.addEventListener('mousedown', e => {
+    canvas.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
+      skipClick = false;
       const c = toPlotCoords(e);
       if (!c || c.fx < 0 || c.fx > 1 || c.fy < 0 || c.fy > 1) return;
       state.dragZoom = { key, x0: c.px, y0: c.py, x1: c.px, y1: c.py, moved: false };
+      canvas.setPointerCapture(e.pointerId);
     });
 
-    canvas.addEventListener('mousemove', e => {
+    canvas.addEventListener('pointermove', e => {
       if (state.dragZoom && state.dragZoom.key === key) {
         const c = toPlotCoords(e);
         if (c) {
@@ -553,38 +640,39 @@
         const rV = state.Ywork[hit.j][hit.i];
         const fV = state.Yfilt[hit.j][hit.i];
         const bV = state.Ybase?.[hit.j]?.[hit.i];
-        const h2 = state.headerRows[1]?.[hit.j + 1] ?? state.headerRows[0]?.[hit.j + 1] ?? `#${hit.j + 1}`;
-        const baseStr = Number.isFinite(bV) ? ` | 基线 = ${bV.toFixed(2)}` : '';
+        const angle = state.angleLabels ? ` (${formatNumber(state.yValues[hit.j])}°)` : '';
+        const baseStr = Number.isFinite(bV) ? ` · 基线 ${formatNumber(bV)}` : '';
         document.getElementById('hoverReadout').textContent =
-          `X = ${xv.toFixed(2)} | 列 #${hit.j + 1} (${h2}) | 原始 = ${rV.toFixed(2)}${baseStr} | 处理后 = ${fV.toFixed(2)} | 扣除量 = ${(rV - fV).toFixed(2)}${state.outlierMasks[hit.j][hit.i] ? ' [已剔除异常点]' : ''}`;
+          `X ${formatNumber(xv, 12)} · 列 #${hit.j + 1}${angle} · 原始 ${formatNumber(rV)}${baseStr} · 处理后 ${formatNumber(fV)} · 残差 ${formatNumber(rV - fV)}${state.outlierMasks[hit.j][hit.i] ? ' · 异常点' : ''}`;
       }
       scheduleDraw();
     });
 
-    window.addEventListener('mouseup', () => {
+    canvas.addEventListener('pointerup', () => {
       if (!state.dragZoom || state.dragZoom.key !== key) return;
       const d = state.dragZoom;
       state.dragZoom = null;
       const info = state.plotRects[key];
       if (d.moved && info && info.xIndices?.length >= 2 && info.yIndices?.length >= 1) {
+        skipClick = true;
         const fx0 = Math.max(0, Math.min(1, (Math.min(d.x0, d.x1) - info.padL) / info.pW));
         const fx1 = Math.max(0, Math.min(1, (Math.max(d.x0, d.x1) - info.padL) / info.pW));
         const fy0 = Math.max(0, Math.min(1, 1 - (Math.max(d.y0, d.y1) - info.padT) / info.pH));
         const fy1 = Math.max(0, Math.min(1, 1 - (Math.min(d.y0, d.y1) - info.padT) / info.pH));
-        const i0 = info.xIndices[Math.min(info.xIndices.length - 1, Math.floor(fx0 * info.xIndices.length))];
-        const i1 = info.xIndices[Math.min(info.xIndices.length - 1, Math.floor(fx1 * info.xIndices.length))];
+        const i0 = info.xIndices[info.xAxis.locate(fx0)];
+        const i1 = info.xIndices[info.xAxis.locate(fx1)];
         const j0 = info.yIndices[Math.min(info.yIndices.length - 1, Math.floor(fy0 * info.yIndices.length))];
         const j1 = info.yIndices[Math.min(info.yIndices.length - 1, Math.floor(fy1 * info.yIndices.length))];
         const xA = Math.min(state.x[i0], state.x[i1]), xB = Math.max(state.x[i0], state.x[i1]);
-        const yA = Math.min(state.yValues[j0], state.yValues[j1]), yB = Math.max(state.yValues[j0], state.yValues[j1]);
-        if (xB > xA) {
-          document.getElementById('viewXMin').value = String(Number(xA.toPrecision(5)));
-          document.getElementById('viewXMax').value = String(Number(xB.toPrecision(5)));
+        state.viewIndexBounds ??= {};
+        if (info.xAxis.physical && xB > xA) {
+          delete state.viewIndexBounds.x;
+          document.getElementById('viewXMin').value = String(xA);
+          document.getElementById('viewXMax').value = String(xB);
+        } else if (!info.xAxis.physical && i0 !== i1) {
+          state.viewIndexBounds.x = [Math.min(i0, i1), Math.max(i0, i1)];
         }
-        if (yB > yA) {
-          document.getElementById('viewYMin').value = String(Number(yA.toPrecision(5)));
-          document.getElementById('viewYMax').value = String(Number(yB.toPrecision(5)));
-        }
+        if (j0 !== j1) state.viewIndexBounds.y = [Math.min(j0, j1), Math.max(j0, j1)];
         renderHeatmaps(state);
         renderSliceChart(state);
       } else {
@@ -592,7 +680,12 @@
       }
     });
 
-    canvas.addEventListener('mouseleave', () => {
+    canvas.addEventListener('pointercancel', () => {
+      state.dragZoom = null;
+      scheduleDraw();
+    });
+
+    canvas.addEventListener('pointerleave', () => {
       if (!state.dragZoom) {
         state.hover = null;
         scheduleDraw();
@@ -600,6 +693,7 @@
     });
 
     canvas.addEventListener('click', e => {
+      if (skipClick) { skipClick = false; return; }
       const hit = locate(e);
       if (!hit) return;
       state.selectedCol = hit.j;
@@ -612,9 +706,27 @@
     canvas.addEventListener('dblclick', () => {
       if (typeof onResetZoom === 'function') onResetZoom();
     });
+
+    canvas.addEventListener('keydown', event => {
+      const info = state.plotRects[key];
+      if (!info || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const next = (indices, value, delta) => indices[Math.max(0, Math.min(indices.length - 1, indices.indexOf(value) + delta))];
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        state.selectedXIdx = next(info.xIndices, state.selectedXIdx, event.key === 'ArrowRight' ? 1 : -1);
+      } else {
+        state.selectedCol = next(info.yIndices, state.selectedCol, event.key === 'ArrowUp' ? 1 : -1);
+        document.getElementById('sliceColSelect').value = String(state.selectedCol);
+      }
+      state.hover = null;
+      document.getElementById('hoverReadout').textContent = `X ${formatNumber(state.x[state.selectedXIdx], 12)} · 列 #${state.selectedCol + 1}`;
+      renderHeatmaps(state, true);
+      renderSliceChart(state);
+    });
   }
 
   MF.renderer = {
+    formatNumber,
     parseOptNum,
     getViewSelection,
     renderHeatmaps,
