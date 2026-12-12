@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
+  const MF = (globalThis.PolarisData = globalThis.PolarisData || {});
 
   const STENCILS = { 1: [-1, 1], 2: [1, -2, 1], 3: [-1, 3, -3, 1] };
 

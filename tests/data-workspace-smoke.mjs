@@ -1,0 +1,249 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const ROOT = path.resolve(process.cwd());
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const server = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+  const filePath = path.resolve(ROOT, '.' + (urlPath === '/' ? '/index.html' : urlPath));
+  const relativePath = path.relative(ROOT, filePath);
+  if (
+    relativePath.startsWith('..') ||
+    path.isAbsolute(relativePath) ||
+    !fs.existsSync(filePath) ||
+    fs.statSync(filePath).isDirectory()
+  ) {
+    res.writeHead(404);
+    res.end('Not Found');
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  fs.createReadStream(filePath).pipe(res);
+});
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port: httpPort } = server.address();
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pv-matrix-smoke-'));
+const chromeBin = [
+  process.env.POLARISVIEW_BROWSER_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+]
+  .filter(Boolean)
+  .find((p) => fs.existsSync(p));
+assert.ok(chromeBin, 'Chrome or Edge binary not found');
+
+const chrome = spawn(
+  chromeBin,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--remote-debugging-port=0',
+    ...(process.env.POLARISVIEW_TEST_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-breakpad'] : []),
+    `--user-data-dir=${userDataDir}`,
+    '--window-size=1440,960',
+    `http://127.0.0.1:${httpPort}/index.html`,
+  ],
+  { stdio: 'ignore' },
+);
+
+function getJson(url) {
+  return new Promise((resolve, reject) => {
+    http
+      .get(url, (res) => {
+        let d = '';
+        res.on('data', (c) => (d += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(d));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      })
+      .on('error', reject);
+  });
+}
+
+try {
+  let target = null;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const cdpPort = Number(
+        fs.readFileSync(path.join(userDataDir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0],
+      );
+      const list = await getJson(`http://127.0.0.1:${cdpPort}/json/list`);
+      target = list.find((t) => t.type === 'page' && t.url.includes('index.html'));
+      if (target) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.ok(target, 'PolarisView page target not found');
+
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    ws.onopen = res;
+    ws.onerror = rej;
+  });
+  let cid = 1;
+  const pending = new Map();
+  const errors = [];
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.rej(new Error(msg.error.message));
+      else p.res(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      errors.push('EXCEPTION: ' + (msg.params.exceptionDetails.text || ''));
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+      errors.push('CONSOLE_ERROR: ' + msg.params.args.map((a) => a.value || a.description).join(' '));
+    }
+  };
+  const send = (method, params = {}) =>
+    new Promise((res, rej) => {
+      const id = cid++;
+      pending.set(id, { res, rej });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  await send('Runtime.enable');
+  await new Promise((r) => setTimeout(r, 500));
+
+  const evalJs = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error('Eval error: ' + JSON.stringify(r.exceptionDetails));
+    return r.result.value;
+  };
+
+  const result = await evalJs(`(async () => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i < 40; i++) {
+      if (window.workspaceRouter?.links?.length) break;
+      await sleep(100);
+    }
+    const btn = document.getElementById('btnWorkspaceMatrix');
+    if (!btn) throw new Error('btnWorkspaceMatrix missing');
+    btn.click();
+    const frame = document.querySelector('#matrixFilterStage iframe');
+    for (let i = 0; i < 60; i++) {
+      if (frame.contentWindow?.PolarisData?.app?.ready) break;
+      await sleep(100);
+    }
+    const win = frame.contentWindow;
+    const doc = frame.contentDocument;
+    if (!win?.PolarisData?.app) {
+      throw new Error('PolarisData failed to load: src=' + frame.getAttribute('src') + ' mode=' + window.workspaceRouter?.mode + ' keys=' + Object.keys(win?.PolarisData || {}).join(','));
+    }
+
+    const exported = [], download = win.PolarisData.io.downloadBlob;
+    const general = win.PolarisData.app;
+    const dw = id => doc.getElementById('dw' + id);
+
+    dw('Try').click();
+    dw('Op').value = 'smooth';
+    dw('Op').onchange();
+    dw('Add').click();
+    const genericRecord = await window.ProjectArchive.saveCurrentProject('Generic XY audit', 'non-optical');
+    dw('Undo').click();
+    const genericUndo = general.result.log.length === 0;
+    dw('Redo').click();
+    const genericRedo = general.result.log.length === 1;
+    const genericRestore = await window.ProjectArchive.openRecord(genericRecord, 'full');
+    const genericProject = genericRestore && general.result.log.length === 1 &&
+      general.buildProject().params.xUnit === 's' && general.buildProject().demo;
+    const before = general.state.rawRows;
+    const damaged = structuredClone(genericRecord.payload);
+    damaged.params.x = 100;
+    let badGeneric = false;
+    try { general.restoreProject(damaged); } catch { badGeneric = before === general.state.rawRows; }
+    await general.load(new win.File(['ID,t,A,note,B\\na,0,1,z,2\\nb,1,2,z,4\\nc,3,4,z,6'], 'trial.time.csv'));
+    dw('X').value = '1';
+    await dw('X').onchange();
+    const staleBlocked = dw('Excel').disabled;
+    for (const row of dw('Cols').children) row.lastElementChild.value = 'repeat';
+    dw('Apply').click();
+    const genericMapping = general.result.x.join() === '0,1,3' && general.result.Y.length === 2;
+    win.PolarisData.io.downloadBlob = (blob, name) => exported.push({ blob, name });
+    dw('Excel').click();
+    win.PolarisData.io.downloadBlob = download;
+    const genericWorkbook = await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
+    const genericExcel = genericWorkbook.readSheetRows('Mean_Summary')[2][1] === 3 &&
+      genericWorkbook.readSheetRows('Processed_Data')[3][2] === 6 &&
+      genericWorkbook.readSheetRows('Raw_Data')[1][0] === 'a' && exported.at(-1).name === 'trial.time_processed.xlsx';
+    const confirmTransfer = async () => {
+      await sleep(70);
+      const dialog = document.getElementById('workspaceTransferDialog');
+      if (dialog?.open) dialog.querySelector('button[value="apply"]').click();
+      await sleep(200);
+    };
+    dw('Polar').click();
+    const linked = general.result.coords.length === 37 && dw('Angles').checked;
+    dw('Area').click();
+    const integrated = general.buildProject().integration && dw('Table').querySelectorAll('tr').length===38;
+    dw('Plot').click();
+    win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
+    dw('Excel').click();
+    win.PolarisData.io.downloadBlob = download;
+    const polarBook=await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
+    const preservedAngles=polarBook.readSheetRows('Processed_Data')[1][37]===360 && polarBook.readSheetRows('Integration').length===38;
+    const canvas = dw('Chart').querySelector('canvas');
+    const chartVisible = canvas.width > 0 && canvas.height > 0;
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new win.WheelEvent('wheel',{bubbles:true, cancelable:true, shiftKey:true, clientX:rect.left+200,clientY:rect.top+rect.height*.8,deltaY:-100}));
+    const zoom = general.buildProject().zoom;
+    const yZoom = zoom[0][1]===100 && zoom[1][1]-zoom[1][0]<100;
+    dw('Single').click();
+    await confirmTransfer();
+    const single = window.workspaceRouter.mode === 'single' && window.app.currentRawPoints.length === 37;
+    btn.click();
+    await sleep(80);
+    dw('IntegralSingle').click();
+    await confirmTransfer();
+    const integralSingle = window.workspaceRouter.mode === 'single' && window.app.currentRawPoints.length === 37;
+    document.getElementById('btnWorkspaceRaman').click();
+    await sleep(120);
+    document.getElementById('ramanBtnLoadDemo').click();
+    await sleep(250);
+    document.getElementById('ramanBtnSendToMatrix').click();
+    await confirmTransfer();
+    const received = window.workspaceRouter.mode === 'matrix' && dw('Sheet').options.length>1 &&
+      dw('Mode').value==='raman_cm' && dw('Angles').checked;
+    const count=general.result.x.length;
+    dw('Raman').click();
+    await confirmTransfer();
+    const returned = window.workspaceRouter.mode==='raman' && window.ramanStudio.matrix.rowCount===count;
+    return {genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+      linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
+  })()`);
+  assert.equal(errors.length, 0, JSON.stringify(errors));
+  assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
+  console.log('PASS data-workspace-smoke:', JSON.stringify(result));
+  ws.close();
+} finally {
+  chrome.kill();
+  server.close();
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  } catch {}
+}

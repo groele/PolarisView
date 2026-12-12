@@ -24,35 +24,11 @@
   }
 
   function matrixApp() {
-    return document.querySelector('#matrixFilterStage iframe')?.contentWindow?.MatrixFilter?.app;
+    const mf = document.querySelector('#matrixFilterStage iframe')?.contentWindow?.PolarisData;
+    return mf?.app;
   }
 
-  function validateFilterProject(snap) {
-    requireValid(snap.schemaVersion === 1 && typeof snap.fileName === 'string' && snap.fileName &&
-      typeof snap.sourceFileName === 'string' && typeof snap.activeSheetName === 'string' &&
-      ['derived', 'simulation', 'unknown', 'measured'].includes(snap.dataKind) &&
-      Array.isArray(snap.sheets) && snap.sheets.length && isObject(snap.params) && isObject(snap.ranges),
-    '二维滤波工程结构无效。');
-    const names = new Set();
-    for (const sheet of snap.sheets) {
-      requireValid(isObject(sheet) && typeof sheet.name === 'string' && !names.has(sheet.name) &&
-        (sheet.name || snap.sheets.length === 1) && Array.isArray(sheet.rows) &&
-        sheet.rows.every(row => Array.isArray(row) && row.every(cell =>
-          cell == null || typeof cell === 'string' || Number.isFinite(cell) || typeof cell === 'boolean')),
-      '二维滤波工作表名称或单元格无效。');
-      names.add(sheet.name);
-    }
-    requireValid(snap.source == null || (isObject(snap.source) &&
-      (snap.source.sources == null || (Array.isArray(snap.source.sources) && snap.source.sources.every(isObject)))),
-    '二维滤波来源记录无效。');
-    requireValid(names.has(snap.activeSheetName) && Array.isArray(snap.pinnedCols) && snap.pinnedCols.length <= 4 &&
-      [snap.selectedCol, snap.selectedXIdx, ...snap.pinnedCols].every(i => Number.isSafeInteger(i) && i >= 0) &&
-      ['x', 'y'].includes(snap.sliceMode) && ['filt', 'residual'].includes(snap.rightMode) &&
-      ['viewXMin', 'viewXMax', 'viewYMin', 'viewYMax', 'viewZMin', 'viewZMax'].every(id =>
-        typeof snap.ranges[id] === 'string' && (snap.ranges[id] === '' || Number.isFinite(Number(snap.ranges[id])))),
-    '二维滤波视图或切片无效。');
-    return 'matrix';
-  }
+
 
   function validateWindows(windows) {
     requireValid(Array.isArray(windows) && windows.length <= 250, '峰位窗口列表无效或超过 250 个。');
@@ -145,7 +121,18 @@
 
   function validateSnapshot(snap) {
     requireValid(isObject(snap) && (snap.app === undefined || snap.app === 'PolarisView'), '无效的 PolarisView 工程文件。');
-    if (snap.type === 'polarisview_matrix_snapshot') return validateFilterProject(snap);
+    // Retired project files remain portable in backups. Never execute their processing settings.
+    if (['polarisview_data_snapshot', 'polarisview_matrix_snapshot'].includes(snap.type)) {
+      requireValid(snap.schemaVersion === 1 && typeof snap.fileName === 'string' && snap.fileName &&
+        Array.isArray(snap.sheets) && new Set(snap.sheets.map(t => t.name)).size === snap.sheets.length &&
+        snap.sheets.some(t => t.name === snap.activeSheetName) && snap.sheets.every(t =>
+          typeof t.name === 'string' && Array.isArray(t.rows) && t.rows.every(r => Array.isArray(r) &&
+          r.every(v => v == null || typeof v === 'string' || Number.isFinite(v) || typeof v === 'boolean'))) &&
+        isObject(snap.params) && (snap.type === 'polarisview_matrix_snapshot' ||
+          (Array.isArray(snap.params.ys) && Number.isInteger(snap.params.headerRows) && Array.isArray(snap.steps))),
+        '通用数据项目结构无效。');
+      return 'matrix';
+    }
     const raman = snap.type === 'polarisview_raman_snapshot';
     requireValid(raman || snap.type === 'polarisview_single_snapshot', '不支持的 PolarisView 工程类型。');
     const version = snap.schemaVersion ?? 1;
@@ -347,7 +334,7 @@
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
         schemaVersion: 2,
-        version: global.POLARISVIEW_VERSION || '8.1.0',
+        version: global.POLARISVIEW_VERSION || '9.0.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -505,9 +492,6 @@
       const payload = ctx === 'matrix' ? matrixApp().buildProject() :
         ctx === 'raman' ? global.ramanStudio?.io?.buildSnapshotPayload() : this.buildSingleSnapshot();
       if (!payload) return null;
-      if (ctx !== 'matrix' && matrixApp() && !matrixApp().state.rawRows.length) {
-        payload.matrixFilterSnapshot = matrixApp().exportArchiveSnapshot();
-      }
       const fallback = ctx === 'raman' ? 'Raman_Matrix' : payload.metadata?.metaSampleId || 'Single_Channel_Data';
       const { mode, summary } = this.describeSnapshot(payload, fallback);
       const current = this.getFileProject(ctx);
@@ -605,12 +589,12 @@
       for (const item of filtered) {
         const row = document.createElement('div');
         row.className = 'archive-item-card';
-        const modeLabel = item.mode === 'matrix' ? '二维滤波' : item.mode === 'raman' ? 'Raman / PL' : '单通道偏振';
+        const modeLabel = item.mode === 'matrix' ? '数据处理' : item.mode === 'raman' ? 'Raman / PL' : '单通道偏振';
         const modeColor = item.mode === 'raman' ? '#2563eb' : '#087168';
         const s = item.summary || {};
         const metaParts = [];
         if (item.mode === 'raman' || item.mode === 'matrix') {
-          metaParts.push(`${s.rowCount || 0} 点 × ${s.spectrumCount || 0} 谱`);
+          metaParts.push(`${s.rowCount || 0} 点 × ${s.spectrumCount || 0} ${item.mode === 'matrix' ? '列' : '谱'}`);
           if (s.peakCount) metaParts.push(`${s.peakCount} 个峰位窗口`);
           if (Math.abs(s.shiftOffset || 0) > 1e-6) metaParts.push(`Δω ${s.shiftOffset > 0 ? '+' : ''}${Number(s.shiftOffset).toFixed(2)}`);
         } else {
@@ -690,9 +674,10 @@
 
     validateForRestore(snap, scope) {
       const mode = validateSnapshot(snap);
+      requireValid(snap.type !== 'polarisview_matrix_snapshot', '旧版二维滤波工程可继续备份和导出。请用 8.1 打开并导出原始矩阵，在新工作台重新映射。');
       requireValid(['full', 'params_only', 'windows_only'].includes(scope), '打开范围无效。');
       if (mode === 'matrix') {
-        requireValid(scope === 'full', '二维滤波项目请使用完整恢复。');
+        requireValid(scope === 'full', '数据处理项目请使用完整恢复。');
         return mode;
       }
       const cfg = snap.settings || {};
@@ -765,7 +750,7 @@
           await new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
               frame.removeEventListener('load', loaded);
-              reject(new Error('二维滤波工作区加载超时。'));
+              reject(new Error('数据处理工作区加载超时。'));
             }, 10000);
             function loaded() {
               clearTimeout(timer);
@@ -774,7 +759,7 @@
             frame.addEventListener('load', loaded, { once: true });
           });
         }
-        requireValid(matrixApp()?.ready, '二维滤波工作区未就绪。');
+        requireValid(matrixApp()?.ready, '数据处理工作区未就绪。');
         matrixApp().restoreProject(payload);
         return;
       }
@@ -784,12 +769,6 @@
       } else {
         this.restoreSingleSnapshot(payload, scope);
         if (scope === 'full') global.ramanStudio.primaryImportId++;
-      }
-      if (payload.matrixFilterSnapshot && scope !== 'windows_only' && !matrixApp()?.state.rawRows.length) {
-        const matrixFrame = document.querySelector('#matrixFilterStage iframe');
-        const restoreFn = matrixFrame?.contentWindow?.MatrixFilter?.app?.restoreArchiveSnapshot;
-        if (typeof restoreFn === 'function') restoreFn(payload.matrixFilterSnapshot);
-        else global.__pendingMatrixArchiveSnapshot = payload.matrixFilterSnapshot;
       }
       global.workspaceRouter?.setMode(mode);
     }
@@ -826,7 +805,7 @@
       const title = (typeof projectMeta?.title === 'string' && projectMeta.title.trim()) ||
         file.name.replace(/\.polaris\.json$|\.json$/i, '');
       if (current && !global.confirm('打开「' + title + '」将替换' +
-        (mode === 'matrix' ? '二维滤波' : mode === 'raman' ? ' Raman / PL ' : '单通道偏振') + '工作区当前数据「' + current +
+        (mode === 'matrix' ? '数据处理' : mode === 'raman' ? ' Raman / PL ' : '单通道偏振') + '工作区当前数据「' + current +
         '」。如需保留当前工作，请先取消并保存。')) {
         this.announce('已取消打开项目文件。');
         return false;
@@ -1049,7 +1028,7 @@
       }
       const data = {
         app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1,
-        version: global.POLARISVIEW_VERSION || '8.1.0', exportedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION || '9.0.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';
@@ -1061,8 +1040,8 @@
       if (mode === 'matrix') {
         const rows = snap.sheets.find(sheet => sheet.name === snap.activeSheetName).rows;
         return { mode, summary: {
-          fileName: snap.fileName, rowCount: rows.length - Number(snap.params.headerRows),
-          spectrumCount: rows.reduce((width, row) => Math.max(width, row.length - 1), 0)
+          fileName: snap.fileName, rowCount: (snap.params.transpose ? rows.reduce((w, r) => Math.max(w, r.length), 0) : rows.length) - Number(snap.params.headerRows),
+          spectrumCount: snap.params.ys?.length ?? rows.reduce((width, row) => Math.max(width, row.length - 1), 0)
         } };
       }
       const angleOffset = Number(snap.settings?.angleOffset ?? 0);
@@ -1171,7 +1150,7 @@
         if (resetFields && titleInput) titleInput.value = existingActive?.title || fileProject?.title || this.suggestDefaultTitle();
         if (resetFields && noteInput) noteInput.value = existingActive?.note ?? fileProject?.note ?? '';
         if (ctxHint) {
-          const baseHint = ctx === 'matrix' ? `当前待保存：二维滤波 (${matrixApp().state.fileName})` : ctx === 'raman'
+          const baseHint = ctx === 'matrix' ? `当前待保存：数据处理 (${matrixApp().state.fileName})` : ctx === 'raman'
             ? `当前待保存：Raman / PL 光谱矩阵 (${global.ramanStudio.rawMatrix.fileName || '未命名'})`
             : `当前待保存：单通道偏振数据 (${global.app.sourceMetadata?.fileName || '当前序列'})`;
           const locations = [

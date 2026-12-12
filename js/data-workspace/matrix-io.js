@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
+  const MF = (globalThis.PolarisData = globalThis.PolarisData || {});
 
   function xmlEsc(v) {
     return String(v ?? '')
@@ -20,13 +20,13 @@
     };
   }
 
-  function parseDelimitedText(text) {
+  function parseDelimitedText(text, preserve = false) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)
-      .filter(line => line.trim() && !line.trimStart().startsWith('#'));
+      .filter((line, i, all) => preserve ? i < all.length - 1 || line !== '' : line.trim() && !line.trimStart().startsWith('#'));
     if (!lines.length) return [];
-    const sample = lines.slice(0, 6);
+    const sample = preserve ? lines.filter(line => line.trim() && !line.trimStart().startsWith('#')).slice(0, 20) : lines.slice(0, 6);
     const delimiter = ['\t', ',', ';'].find(sep => sample.some(line => line.includes(sep)));
-    const cell = token => token.trim() && Number.isFinite(Number(token)) ? Number(token) : token.trim();
+    const cell = token => preserve ? token : token.trim() && Number.isFinite(Number(token)) ? Number(token) : token.trim();
     return lines.map(line => {
       if (!delimiter) return line.trim().split(/\s+/).map(cell);
       const result = [];
@@ -197,44 +197,12 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 0);
   }
 
-  function generateDemoRows() {
-    const nX = 420;
-    const nCol = 48;
-    const r1 = ['Raman_Shift (cm^-1)'];
-    const r2 = ['Angle_deg'];
-    for (let j = 0; j < nCol; j++) {
-      r1.push(`Spec_${j + 1}_${(j * 7.5).toFixed(1)}deg`);
-      r2.push(Number((j * 7.5).toFixed(1)));
-    }
-    const rows = [r1, r2];
-    for (let i = 0; i < nX; i++) {
-      const x = Number((80 + i * 1.2).toFixed(2));
-      const row = [x];
-      const u = i / (nX - 1);
-      for (let j = 0; j < nCol; j++) {
-        const ang = (j * 7.5 * Math.PI) / 180;
-        const p1 = (240 + 480 * Math.cos(ang) ** 2) * (16 / ((x - 152) ** 2 + 16));
-        const p2 = (160 + 380 * Math.sin(ang) ** 2) * (25 / ((x - 214) ** 2 + 25));
-        const p3 = (320 + 260 * Math.cos(2 * ang) ** 2) * (9 / ((x - 524.8) ** 2 + 9));
-        // 含缓慢荧光漂移背底 + 噪声 + 宇宙射线尖峰
-        const bgDrift = 38 + 42 * u + 28 * Math.sin(u * Math.PI) * (0.7 + 0.3 * Math.cos(ang));
-        const noise = ((Math.sin(i * 12.9898 + j * 78.233) * 43758.5453) % 1) * 24;
-        let y = bgDrift + p1 + p2 + p3 + noise;
-        if ((i * 31 + j * 17) % 523 === 0) y += 650 + (j % 5) * 120;
-        row.push(Number(y.toFixed(2)));
-      }
-      rows.push(row);
-    }
-    return { rows, nX, nCol };
-  }
-
   MF.io = {
     xmlEsc,
     parseXlsxWorkbook,
     parseDelimitedText,
     csvCell,
     buildXlsxBlob,
-    downloadBlob,
-    generateDemoRows
+    downloadBlob
   };
 })();

@@ -26,45 +26,30 @@
   </header>
 
   <main id="mainContent" class="pv-spectralab-workspace pv-spectralab">
-    <section class="sl-workspace-hero" aria-label="工作台概览">
-      <div>
-        <div class="sl-hero-kicker">SPECTRALAB WORKBENCH · CODATA 2022</div>
-        <h1>四轴光谱标尺与红蓝移计算台</h1>
-        <p>能量 E (eV) · 绝对光学波数 ν̃ (cm⁻¹) · 光学频率 f (THz) · 真空波长 λ (nm) 四重严格垂直对齐标尺、双向多单位联算矩阵与跨谱学红蓝移定量分析工作台。</p>
-      </div>
-      <div class="sl-hero-links">
-        <a class="sl-btn sl-btn-primary" data-workspace-link href="index.html?mode=knowledge#spectral_coords">光谱理论与红蓝移判据 →</a>
-        <a class="sl-btn" data-workspace-link href="index.html?mode=raman">Raman / PL 矩阵工作台 →</a>
-        <a class="sl-btn" data-workspace-link href="index.html?mode=tools#panel-convert">设计与快算 · 光谱换算 →</a>
-      </div>
-    </section>
-
+    <header class="sl-ruler-header">
+      <h1>光谱标尺</h1><span>真空波长 · CODATA 2022</span>
+      <nav aria-label="光谱工具">
+        <a data-workspace-link href="index.html?mode=knowledge#spectral_coords">换算原理</a>
+        <a data-workspace-link href="index.html?mode=raman">Raman / PL</a>
+        <a data-workspace-link href="index.html?mode=tools#panel-convert">光谱换算</a>
+      </nav>
+      <button class="sl-btn" id="sl_resetStdBtn" type="button">复位至 532 nm</button>
+      <button class="sl-btn sl-btn-primary" id="sl_exportSvgBtn" type="button">导出 SVG</button>
+    </header>
     <div class="pv-spectralab" id="spectraLabApp">
-      <section class="sl-card">
-        <div class="sl-preset-head">
-          <span style="font-size:0.75rem;font-weight:700;color:var(--sl-muted);">常用激光谱线与 2D 材料特征跃迁速选（点击即刻定位）</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="sl-btn" id="sl_exportSvgBtn" type="button">导出矢量标尺 SVG</button>
-            <button class="sl-btn sl-btn-primary" id="sl_resetStdBtn" type="button">基准复位 (532 nm)</button>
-          </div>
+      <section class="sl-card sl-instrument" aria-label="光谱标尺">
+        <div class="sl-readings">
+          <div><span>真空波长 λ</span><strong id="sl_probeHudVal">532.00 nm</strong><span class="sl-probe-dot" id="sl_probeGlowDot"></span></div>
+          <div><span>光子能量 E</span><strong id="sl_readEnergy"></strong></div>
+          <div><span>绝对波数 ν̃</span><strong id="sl_readWave"></strong></div>
+          <div><span>光学频率 f</span><strong id="sl_readFreq"></strong></div>
         </div>
-        <div class="sl-preset-scroll" id="sl_presetPillsTrack"></div>
-      </section>
-
-      <section class="sl-card">
+        <div class="sl-presets"><span>常用谱线</span><div class="sl-preset-scroll" id="sl_presetPillsTrack"></div></div>
         <div class="sl-chart-toolbar">
-          <div class="sl-probe-hud">
-            <div class="sl-probe-dot" id="sl_probeGlowDot"></div>
-            <div>
-              <div class="sl-probe-label">探针当前位置 (Probe Wavelength)</div>
-              <div class="sl-probe-val sl-mono" id="sl_probeHudVal">532.00 nm</div>
-            </div>
-            <span class="sl-band-tag" id="sl_probeBandTag">可见光 · 绿</span>
-          </div>
-
+          <span class="sl-band-tag" id="sl_probeBandTag">可见光</span>
           <div class="sl-chart-actions">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;font-weight:600;">
-              <span>视窗区间:</span>
+              <span>波长范围</span>
               <select id="sl_domainSelect" class="sl-select">
                 <option value="visFocus">可见光聚焦 (350 – 850 nm)</option>
                 <option value="visStandard">标准可见光 (380 – 780 nm)</option>
@@ -81,7 +66,7 @@
               <button type="button" id="sl_btnScaleLog" class="sl-btn">对数 Log(λ)</button>
             </div>
 
-            <button type="button" id="sl_toggleRailBtn" class="sl-btn sl-btn-active" aria-pressed="true">显示位移向量轨</button>
+            <button type="button" id="sl_toggleRailBtn" class="sl-btn sl-btn-active" aria-pressed="true">位移轨迹</button>
           </div>
         </div>
 
@@ -203,7 +188,7 @@
         </div>
 
         <div class="sl-slider-row">
-          <span class="sl-mono" style="font-size:0.75rem;font-weight:700;color:var(--sl-muted);white-space:nowrap;">λ 连续平滑微调:</span>
+          <label class="sl-direct">探针 <input id="sl_quickNm" type="number" step="any" min="0" value="532" aria-label="直接设置探针波长"> nm</label>
           <input type="range" id="sl_sliderWl" min="350" max="850" step="0.01" value="532" aria-label="探针波长滑块">
           <div style="display:flex;gap:6px;">
             <button type="button" class="sl-btn sl-mono" id="sl_btnStepSub">-1 nm</button>
@@ -212,15 +197,14 @@
         </div>
 
         <div class="sl-slider-row" style="margin-top:8px;padding-top:8px;">
-          <span style="font-size:0.74rem;font-weight:700;color:var(--sl-muted);white-space:nowrap;">多谱线参考叠加:</span>
+          <span style="font-size:0.74rem;font-weight:700;color:var(--sl-muted);white-space:nowrap;">参考标线</span>
           <select id="sl_markerPackSelect" class="sl-select" aria-label="通用多谱线参考标线组">
             <option value="none" selected>无预设标线组</option>
             <option value="lasers">通用实验室激光线 (405 / 488 / 532 / 633 / 785 nm)</option>
-            <option value="2d_excitons">典型二维半导体激子 (WS₂ / MoS₂ / WSe₂ / MoSe₂)</option>
             <option value="raman_std">典型拉曼校准基准 (532 nm: Si / Diamond / Calcite)</option>
             <option value="telecom">近红外与通信窗口 (850 / 980 / 1310 / 1550 nm)</option>
           </select>
-          <button type="button" class="sl-btn" id="sl_btnPinMarker">+ 固定当前探针为标线</button>
+          <button type="button" class="sl-btn" id="sl_btnPinMarker">＋ 固定当前值</button>
           <button type="button" class="sl-btn" id="sl_btnClearMarkers">清空标线</button>
           <span class="sl-muted-note" id="sl_markerCountNote"></span>
         </div>
@@ -231,7 +215,7 @@
           <div>
             <div class="sl-card-header">
               <div class="sl-card-title">
-                <span>全物理量双向联动矩阵</span>
+                <span>光谱单位换算</span>
                 <span class="sl-badge">CODATA 2022</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -293,7 +277,7 @@
           </div>
 
           <div class="sl-card-foot">
-            <span class="sl-muted-note">将当前探针波长填入右侧比较器:</span>
+            <span class="sl-muted-note">使用当前探针读数</span>
             <div style="display:flex;gap:6px;">
               <button type="button" class="sl-btn" id="sl_btnSendA">设为起点 A</button>
               <button type="button" class="sl-btn" id="sl_btnSendB">设为终点 B</button>
@@ -304,18 +288,18 @@
         <section class="sl-card">
           <div>
             <div class="sl-card-header">
-              <div class="sl-card-title">红蓝移差值与相对变化计算器</div>
+              <div class="sl-card-title">红移与蓝移</div>
               <button type="button" class="sl-btn" id="sl_btnSwapShift" title="互换参考态 A 与测量态 B">⇄ 互换 A/B</button>
             </div>
 
             <div class="sl-shift-presets" aria-label="典型实验红蓝移示例">
-              <button type="button" class="sl-btn" data-sl-shift-preset="trion">1L-MoS₂ X⁰→X⁻ (-30 meV 红移)</button>
-              <button type="button" class="sl-btn" data-sl-shift-preset="cryo_si">1L-MoS₂ 300K→1.65K 蓝移</button>
-              <button type="button" class="sl-btn" data-sl-shift-preset="raman_si">532nm Si Stokes 散射</button>
+              <button type="button" class="sl-btn" data-sl-shift-preset="energy">能量 −30 meV</button>
+              <button type="button" class="sl-btn" data-sl-shift-preset="wavelength">波长 −23 nm</button>
+              <button type="button" class="sl-btn" data-sl-shift-preset="stokes">Stokes 524.84 cm⁻¹</button>
             </div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:0.75rem;">
-              <span class="sl-muted-note">输入坐标量纲（两端统一）:</span>
+              <span class="sl-muted-note">比较单位</span>
               <select id="sl_selectShiftUnit" class="sl-select" aria-label="红蓝移比较器输入单位">
                 <option value="nm" selected>波长 λ (nm)</option>
                 <option value="um">波长 λ (μm)</option>
@@ -340,7 +324,7 @@
             <div class="sl-verdict-box red" id="sl_verdictBox">
               <div>
                 <div class="sl-verdict-title" id="sl_verdictTitle">红移 (Redshift · λ 增大 · E 降低)</div>
-                <div class="sl-verdict-desc" id="sl_verdictDesc">PL/吸收中对应低能方向移动（如升温、拉伸应变或激子→三激子）</div>
+                <div class="sl-verdict-desc" id="sl_verdictDesc">波长增加，光子能量降低</div>
               </div>
               <div class="sl-verdict-z">
                 <div class="sl-mono" style="font-size:0.65rem;">z = Δλ/λ</div>

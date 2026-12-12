@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PolarisView | 偏振数据分析</title>
-  <meta name="description" content="透明、可复现的光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
+  <meta name="description" content="通用 XY、矩阵、光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="styles/style.css">
   <link rel="stylesheet" href="css/raman-integrated.css">
@@ -79,16 +79,16 @@
             </div>
             <div data-workspace-panel="matrix" style="display:none">
             <button id="matrixBtnExportPng" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理前后二维对比图 PNG">导出对比图 PNG</button>
-            <button id="matrixBtnExportXlsx" class="btn btn-primary btn-xs" type="button" disabled title="导出滤波后的 Excel 工作簿 (.xlsx)">导出 Excel (.xlsx)</button>
-            <button id="matrixBtnExportCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出滤波后的 CSV 数据">CSV</button>
-            <button id="matrixBtnExportAllGroups" class="btn btn-secondary btn-xs" type="button" hidden disabled title="批量滤波并导出全部 Group 工作表">导出全部 Group (.xlsx)</button>
+            <button id="matrixBtnExportXlsx" class="btn btn-primary btn-xs" type="button" disabled title="导出处理后的 Excel 工作簿 (.xlsx)">导出 Excel (.xlsx)</button>
+            <button id="matrixBtnExportCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后的 CSV 数据">CSV</button>
+            <button id="matrixBtnExportAllGroups" class="btn btn-secondary btn-xs" type="button" hidden disabled title="使用当前流程批量处理选中表">导出选中工作表 (.xlsx)</button>
             </div>
           </div>
         </details>
         <button id="themeToggle" class="btn btn-secondary btn-sm" title="切换暗室荧光实验/明亮主题"><svg class="ui-icon"><use href="#i-moon"/></svg>暗色模式</button>
       </div>
       <div class="brand-section">
-        <h1 class="brand-title">PolarisView <span>光学偏振工作台</span></h1>
+        <h1 class="brand-title">PolarisView <span>科研数据工作台</span></h1>
         <div class="logo-icon"><svg class="brand-icon"><use href="#i-polar"/></svg></div>
       </div>
     </header>
@@ -98,7 +98,7 @@
         <button id="btnWorkspaceOptics" class="workspace-link" data-workspace="optics" type="button" aria-pressed="false">偏振光学</button>
         <button id="btnWorkspaceSingle" class="workspace-link active" data-workspace="single" data-guide="linear_pol" type="button" aria-pressed="true">单通道偏振</button>
         <button id="btnWorkspaceRaman" class="workspace-link" data-workspace="raman" data-guide="raman" type="button" aria-pressed="false">Raman / PL</button>
-        <button id="btnWorkspaceMatrix" class="workspace-link" data-workspace="matrix" data-guide="raman" title="二维光谱矩阵滤波、多算法扣背景与伪彩对比" type="button" aria-pressed="false">二维滤波</button>
+        <button id="btnWorkspaceMatrix" class="workspace-link" data-workspace="matrix" data-guide="raman" title="通用 XY 曲线、多列矩阵与光谱滤波" type="button" aria-pressed="false">数据处理</button>
         <button id="btnWorkspaceManual" class="workspace-link" data-workspace="knowledge" type="button" aria-pressed="false">知识库</button>
         <button id="btnWorkspaceSpectralab" class="workspace-link" data-workspace="spectralab" data-guide="spectral_coords" title="四轴光谱标尺与红蓝移计算台" type="button" aria-pressed="false">光谱标尺</button>
       </div>
@@ -446,7 +446,7 @@
             <details class="panel-section metadata-panel" style="margin-top:0.65rem;">
               <summary><svg class="section-icon"><use href="#i-shield"/></svg>实验元数据与复现标识</summary>
               <div class="metadata-grid">
-                <label>样品编号<input id="metaSampleId" class="input-text" type="text" placeholder="例如 ReS2-01"></label>
+                <label>样品编号<input id="metaSampleId" class="input-text" type="text" placeholder="例如 Sample-01"></label>
                 <label>仪器/探测器<input id="metaInstrument" class="input-text" type="text" placeholder="型号或编号"></label>
                 <label>激发波长 (nm)<input id="metaWavelength" class="input-text" type="number" min="0" step="0.1"></label>
                 <label>曝光时间 (ms)<input id="metaExposure" class="input-text" type="number" min="0" step="0.1"></label>
@@ -812,7 +812,7 @@
               <div style="display:flex;gap:0.35rem;margin-top:0.35rem;">
                 <button id="ramanBtnExportMatrixXlsx" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="导出经过去尖峰、波数校准与扣背底处理后的完整光谱矩阵 (XLSX)">导出处理后矩阵 (XLSX)</button>
                 <button id="ramanBtnExportMatrixCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后完整光谱矩阵 (CSV)">矩阵 CSV</button>
-                <button id="ramanBtnSendToMatrix" class="btn btn-secondary btn-xs" type="button" disabled title="将当前光谱矩阵送至二维滤波工作台进行多算法扣背景、平滑与二维伪彩质检">送至二维滤波</button>
+                <button id="ramanBtnSendToMatrix" class="btn btn-secondary btn-xs" type="button" disabled title="将当前光谱矩阵送至数据处理工作台进行多算法扣背景、平滑与二维伪彩质检">送至数据处理</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
                 <input id="ramanRefFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt,.dat" multiple hidden>
@@ -2746,7 +2746,7 @@
           <iframe data-src="experiment-tools.html?embedded=1" title="交互式实验设计与快速分析工具"></iframe>
         </div>
         <div id="matrixFilterStage" class="workspace-document" data-workspace-panel="matrix" data-display="flex" style="display:none">
-          <iframe data-src="matrix-filter.html?embedded=1" title="二维光谱矩阵滤波与多算法扣背景工作台"></iframe>
+          <iframe data-src="data-workspace.html?embedded=1" title="通用曲线与矩阵工作台"></iframe>
         </div>
         <div id="spectralabStage" class="workspace-document" data-workspace-panel="spectralab" data-display="flex" style="display:none">
           <iframe data-src="spectralab.html?embedded=1" title="四轴光谱标尺与红蓝移计算台"></iframe>
@@ -2835,7 +2835,7 @@
           <input id="projectArchiveSearch" type="search" class="input-text" placeholder="搜索项目、备注或来源文件" aria-label="搜索历史项目">
           <select id="projectArchiveFilter" class="select-input" aria-label="筛选工作区类型">
             <option value="all">全部类型</option>
-            <option value="matrix">二维滤波</option>
+            <option value="matrix">数据处理</option>
             <option value="raman">Raman / PL</option>
             <option value="single">单通道偏振</option>
           </select>

@@ -24,11 +24,7 @@
     { name: '405 nm GaN', wl: 405.0, desc: '蓝紫光半导体激光 (3.061 eV)' },
     { name: '488 nm Ar⁺', wl: 488.0, desc: '氩离子青蓝激光 (2.541 eV)' },
     { name: '532 nm Nd:YAG', wl: 532.0, desc: '实验室主力倍频绿光激发基准 (2.3305 eV)' },
-    { name: '547.29 nm Si@1.65K', wl: 547.2855, desc: '532 nm 激发下 1.65 K 低温硅校准 Stokes 峰 (524.84 cm⁻¹)' },
-    { name: '615 nm 1L-WS₂', wl: 615.0, desc: '单层 WS₂ A 激子典型发光峰 (~2.016 eV)' },
     { name: '632.8 nm He-Ne', wl: 632.816, desc: '氦氖红光基准激光 (1.959 eV)' },
-    { name: '652 nm 1L-MoS₂', wl: 652.0, desc: '单层 MoS₂ 低温 A 激子典型发光峰 (~1.902 eV)' },
-    { name: '750 nm 1L-WSe₂', wl: 750.0, desc: '单层 WSe₂ 低温 A 激子典型发光峰 (~1.653 eV)' },
     { name: '785 nm NIR Raman', wl: 785.0, desc: '近红外抑荧光拉曼常用激发源 (1.579 eV)' },
     { name: '1064 nm Nd:YAG', wl: 1064.0, desc: '近红外基频激光 / SHG 泵浦 (1.165 eV)' },
     { name: '1550 nm Telecom', wl: 1550.0, desc: '光纤通信 C 波段基准 (0.800 eV)' }
@@ -50,12 +46,6 @@
       { wl: 532, label: '532 nm' },
       { wl: 632.8, label: '633 nm' },
       { wl: 785, label: '785 nm' }
-    ],
-    '2d_excitons': [
-      { wl: 615, label: 'WS₂ X⁰' },
-      { wl: 652, label: 'MoS₂ X⁰' },
-      { wl: 750, label: 'WSe₂ X⁰' },
-      { wl: 790, label: 'MoSe₂ X⁰' }
     ],
     raman_std: [
       { wl: 532, label: '532 激发' },
@@ -424,7 +414,7 @@
 
       const title = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       title.setAttribute('x', X_START);
-      title.setAttribute('y', yPos - 18);
+      title.setAttribute('y', yPos - 21);
       title.setAttribute('fill', titleColor);
       title.setAttribute('font-size', '11.5');
       title.setAttribute('font-weight', '800');
@@ -450,7 +440,7 @@
             txt.setAttribute('x', x);
             txt.setAttribute('y', yPos - 8);
             txt.setAttribute('text-anchor', 'middle');
-            txt.setAttribute('font-size', '9.5');
+            txt.setAttribute('font-size', '11');
             txt.setAttribute('font-family', 'monospace');
             txt.setAttribute('font-weight', '700');
             txt.setAttribute('fill', textColor);
@@ -582,9 +572,21 @@
     byId('sl_probeBandTag').textContent = getBandClassification(wl).name;
 
     const safeX = Math.max(X_START + 38, Math.min(X_END - 38, x));
+    for (const axis of ['Energy','Wn','Freq','Wl']) {
+      for (const tick of byId('sl_track'+axis+'Axis').querySelectorAll('text[text-anchor="middle"]')) {
+        const distance = Math.abs(Number(tick.getAttribute('x')) - safeX);
+        tick.style.visibility = inRange && distance < 47 + tick.textContent.length * 3.5 ? 'hidden' : '';
+      }
+    }
     const ev = HC_EV_NM / wl;
     const wn = 1e7 / wl;
     const thz = C_VAC_THZ / wl;
+    byId('sl_readEnergy').textContent = ev.toFixed(5) + ' eV';
+    byId('sl_readWave').textContent = wn.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' cm⁻¹';
+    byId('sl_readFreq').textContent = thz.toFixed(3) + ' THz';
+    for (const pill of document.querySelectorAll('#sl_presetPillsTrack button')) {
+      pill.setAttribute('aria-pressed', String(Math.abs(Number(pill.dataset.wl) - wl) < 1e-7));
+    }
 
     byId('sl_hudBadgeE').setAttribute('transform', `translate(${safeX}, 72)`);
     byId('sl_hudValE').textContent = ev < 0.01 ? `${ev.toExponential(2)} eV` : `${ev.toFixed(3)} eV`;
@@ -598,6 +600,7 @@
     byId('sl_hudBadgeWl').setAttribute('transform', `translate(${safeX}, 380)`);
     byId('sl_hudValWl').textContent = wl >= 1000 ? `${(wl / 1000).toFixed(3)} μm` : `${wl.toFixed(1)} nm`;
 
+    byId('sl_quickNm').value = Number(wl.toPrecision(12));
     const slider = byId('sl_sliderWl');
     slider.min = state.rangeMin;
     slider.max = state.rangeMax;
@@ -730,6 +733,7 @@
     const thz = C_VAC_THZ / wl;
     const kjmol = ev * EV_TO_KJMOL;
     const kcalmol = kjmol * KJMOL_TO_KCAL;
+    if (source !== 'sl_inp_raman') byId('sl_inp_raman').setCustomValidity('');
     const ramanShift = 1e7 * (1 / state.laserWl - 1 / wl);
     const periodFs = (1 / (thz * 1e12)) * 1e15;
     const tempWien = WIEN_B / wl;
@@ -764,7 +768,7 @@
 
     if (newWl < state.rangeMin || newWl > state.rangeMax) {
       if (newWl < 350 || newWl > 850) {
-        state.rangeMin = Math.max(1, newWl * 0.7);
+        state.rangeMin = newWl * 0.7;
         state.rangeMax = newWl * 1.35;
         byId('sl_domainSelect').value = 'custom';
         byId('sl_customRangeDrawer').classList.add('active');
@@ -828,7 +832,7 @@
     const title = byId('sl_verdictTitle');
     const desc = byId('sl_verdictDesc');
 
-    const fmtSign = (v, d, u = '') => `${v > 1e-12 ? '+' : v < -1e-12 ? '−' : '±0 '}${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: d })}${u ? ' ' + u : ''}`;
+    const fmtSign = (v, d, u = '') => `${v > 1e-12 ? '+' : v < -1e-12 ? '−' : ''}${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: d })}${u ? ' ' + u : ''}`;
 
     if (Math.abs(dNm) < 1e-7) {
       banner.className = 'sl-verdict-box zero';
@@ -837,11 +841,11 @@
     } else if (dNm > 0) {
       banner.className = 'sl-verdict-box red';
       title.textContent = '红移 (Redshift · λ 增大 · E 降低)';
-      desc.textContent = 'PL/吸收中对应低能方向移动（如升温、拉伸应变或激子→三激子）';
+      desc.textContent = '相对于 A，B 的波长增加，光子能量降低。';
     } else {
       banner.className = 'sl-verdict-box blue';
       title.textContent = '蓝移 (Blueshift · λ 减小 · E 升高)';
-      desc.textContent = 'PL/吸收中对应高能方向移动（如降温、压缩应变或相空间填充）';
+      desc.textContent = '相对于 A，B 的波长减小，光子能量升高。';
     }
 
     byId('sl_verdictZ').textContent = fmtSign(z, 4);
@@ -878,6 +882,7 @@
     const shift = parseFloat(e.target.value);
     if (!Number.isFinite(shift)) return;
     const invWl = (1 / state.laserWl) - (shift / 1e7);
+    e.target.setCustomValidity(invWl > 0 ? '' : '频移超过激发波数，无法换算');
     if (invWl > 0) setProbeWl(1 / invWl, 'sl_inp_raman');
   });
 
@@ -917,6 +922,18 @@
     isDragging = false;
   });
 
+  byId('sl_quickNm').addEventListener('change', event => {
+    const wl = event.target.valueAsNumber;
+    if (!Number.isFinite(wl) || wl <= 0 || !Number.isFinite(1e7 / wl) || !Number.isFinite(1.35 * wl)) {
+      event.target.value = Number(state.lambda.toPrecision(12));
+      notify('请输入有效的正波长 (nm)');
+      return;
+    }
+    setProbeWl(wl);
+  });
+  byId('sl_quickNm').addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.target.blur();
+  });
   byId('sl_sliderWl').addEventListener('input', (e) => setProbeWl(parseFloat(e.target.value)));
   byId('sl_btnStepSub').addEventListener('click', () => setProbeWl(Math.max(1, state.lambda - 1)));
   byId('sl_btnStepAdd').addEventListener('click', () => setProbeWl(state.lambda + 1));
@@ -1019,17 +1036,17 @@
   document.querySelectorAll('[data-sl-shift-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.slShiftPreset;
-      if (id === 'trion') {
+      if (id === 'energy') {
         state.shiftUnit = 'ev';
         byId('sl_selectShiftUnit').value = 'ev';
         state.shiftA = HC_EV_NM / 1.902;
         state.shiftB = HC_EV_NM / 1.872;
-      } else if (id === 'cryo_si') {
+      } else if (id === 'wavelength') {
         state.shiftUnit = 'nm';
         byId('sl_selectShiftUnit').value = 'nm';
         state.shiftA = 660.0;
         state.shiftB = 637.0;
-      } else if (id === 'raman_si') {
+      } else if (id === 'stokes') {
         state.shiftUnit = 'nm';
         byId('sl_selectShiftUnit').value = 'nm';
         state.shiftA = 532.0;
@@ -1086,10 +1103,10 @@
     const rgb = wavelengthToRGB(item.wl);
     pill.innerHTML = `
       <span class="sl-preset-dot" style="background-color:${rgb.str};"></span>
-      <span>${item.name}</span>
-      <span class="sl-mono sl-muted-note">${item.wl >= 1000 ? (item.wl / 1000).toFixed(2) + 'μm' : item.wl.toFixed(1) + 'nm'}</span>
+      <span>${item.wl} nm</span>
     `;
-    pill.title = item.desc;
+    pill.dataset.wl = String(item.wl);
+    pill.title = item.name + ' · ' + item.desc;
     pill.addEventListener('click', () => {
       setProbeWl(item.wl);
       notify(`已聚焦: ${item.name}`);
@@ -1147,7 +1164,14 @@
 
   byId('sl_exportSvgBtn').addEventListener('click', () => {
     const serializer = new XMLSerializer();
-    const source = serializer.serializeToString(svgRoot);
+    const copy = svgRoot.cloneNode(true);
+    const paper = document.createElementNS(svgRoot.namespaceURI, 'rect');
+    paper.setAttribute('width', '100%');
+    paper.setAttribute('height', '100%');
+    paper.setAttribute('fill', getComputedStyle(document.querySelector('.sl-instrument')).backgroundColor);
+    copy.prepend(paper);
+    copy.querySelector('#sl_interactionHitArea')?.remove();
+    const source = serializer.serializeToString(copy);
     const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

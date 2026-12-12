@@ -1,0 +1,439 @@
+:root {
+  --bg: var(--bg-app);
+  --surface: var(--bg-surface);
+  --surface-subtle: var(--bg-sidebar);
+  --border: var(--border-subtle);
+  --text: var(--text-main);
+  --muted: var(--text-muted);
+  --primary: var(--primary-600);
+  --drop-bg: var(--primary-50);
+  --drop-border: var(--primary-200);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --primary: #9bc0ff;
+  --drop-bg: #1d3456;
+  --drop-border: #42609a;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  height: 100dvh;
+  overflow: hidden;
+  margin: 0;
+}
+#dwRoot [hidden],
+#dwRoot[hidden] {
+  display: none !important;
+}
+#dwRoot {
+  --panel: 304px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  height: 100dvh;
+  font:
+    13px/1.55 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#dwRoot :is(header, .tools) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#dwRoot header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 9px 16px;
+  gap: 9px;
+}
+#dwRoot strong {
+  font-size: 16px;
+}
+#dwName,
+.spacer {
+  flex: 1;
+  min-width: 36px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+#dwRoot :is(button, select, input:not([type='checkbox'])) {
+  font: inherit;
+  font-size: 12px;
+  min-width: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 30px;
+}
+#dwRoot button {
+  font-weight: 600;
+  cursor: pointer;
+}
+#dwRoot button:hover:enabled,
+#dwRoot button:focus-visible {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--drop-bg);
+}
+#dwRoot button.primary {
+  background: var(--primary-600);
+  color: white;
+  border-color: transparent;
+}
+#dwRoot button:disabled {
+  opacity: 0.47;
+  cursor: default;
+}
+#dwRoot :is(input, select):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+#dwRoot :is(#dwMessage, .warn) {
+  color: var(--text);
+  background: var(--warning-bg);
+  border-color: var(--warning);
+}
+#dwMessage {
+  padding: 6px 16px;
+  max-height: 70px;
+  overflow: auto;
+}
+#dwEmpty {
+  margin: clamp(20px, 9vh, 110px) auto 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: min(920px, 95%);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: auto;
+}
+#dwEmpty section {
+  padding: clamp(20px, 3.2vw, 52px);
+  min-width: 0;
+}
+#dwEmpty section + section {
+  border-left: 1px solid var(--border);
+  background: linear-gradient(125deg, var(--surface), var(--surface-subtle));
+}
+#dwEmpty section:first-child {
+  background: radial-gradient(var(--border) 0.65px, transparent 0.8px) top right/13px 13px;
+}
+#dwEmpty h2 {
+  font-size: 26px;
+  letter-spacing: 0.02em;
+  margin: 32px 0 8px;
+}
+#dwEmpty h3 {
+  margin: 15px 0;
+  font-size: 16px;
+}
+#dwEmpty small {
+  font-weight: 650;
+  color: var(--primary);
+  font-size: 12px;
+}
+#dwEmpty p {
+  margin: 12px 0 26px;
+  line-height: 1.9;
+}
+#dwEmpty button {
+  min-height: 36px;
+  padding-inline: 16px;
+}
+#dwBody {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--panel) 8px minmax(0, 1fr);
+  flex: 1;
+  padding: 10px 12px 12px;
+  gap: 2px;
+}
+#dwSide,
+#dwStage {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  min-height: 0;
+  min-width: 0;
+}
+#dwSide {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+#dwResize {
+  cursor: col-resize;
+  touch-action: none;
+}
+#dwResize:hover,
+#dwSplit:hover {
+  background: var(--primary);
+  opacity: 0.4;
+}
+#dwBody.compact {
+  grid-template-columns: minmax(0, 1fr);
+}
+#dwBody.compact :is(#dwSide, #dwResize) {
+  display: none;
+}
+#dwRoot details {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--border);
+}
+#dwRoot summary {
+  font-weight: 650;
+  cursor: pointer;
+  font-size: 14px;
+}
+#dwRoot summary::marker {
+  color: var(--primary);
+  font-size: 11px;
+}
+#dwRoot details[open] summary {
+  margin-bottom: 11px;
+}
+#dwRoot label {
+  font-size: 12px;
+  min-width: 0;
+  display: block;
+}
+#dwSide label {
+  margin: 5px 0;
+}
+#dwRoot label :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  display: block;
+  margin-top: 3px;
+}
+#dwRoot input[type='checkbox'] {
+  vertical-align: middle;
+  accent-color: var(--primary);
+}
+#dwRoot .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 10px;
+}
+#dwRoot p,
+#dwRead {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 8px 0;
+}
+#dwCols,
+#dwBatch {
+  max-height: 190px;
+  overflow: auto;
+}
+#dwCols > div,
+#dwSteps > div {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  grid-template-columns: 48px 1fr 30%;
+  margin-bottom: 5px;
+}
+#dwSteps > div {
+  grid-template-columns: 18px minmax(0, 1fr) repeat(3, 25px);
+  margin-top: 7px;
+}
+#dwSteps > div button {
+  padding: 2px;
+  border: 0;
+  background: var(--surface-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#dwStage {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 13px;
+  gap: 8px;
+}
+#dwStage .tools label {
+  max-width: 32%;
+}
+#dwMetrics {
+  display: flex;
+  align-items: center;
+  background: var(--surface-subtle);
+  padding: 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#dwMetrics span {
+  flex: 1;
+  padding: 0 12px;
+  border-right: 1px solid var(--border);
+}
+#dwMetrics span:last-child {
+  border: 0;
+}
+#dwMetrics b {
+  color: var(--text);
+  font-size: 15px;
+  display: inline-block;
+  margin-left: 10px;
+}
+#dwTable,
+#dwVisual {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+#dwRoot table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: right;
+  font-size: 12px;
+}
+#dwRoot :is(td, th) {
+  padding: 6px 10px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+#dwRoot th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+#dwRoot tr:hover td {
+  background: var(--drop-bg);
+}
+#dwVisual {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+#dwChart {
+  flex: 1;
+  min-height: 260px;
+  min-width: 0;
+}
+#dwSplit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  border-top: 1px solid var(--border);
+  touch-action: none;
+}
+#dwRead {
+  margin: 0;
+}
+@media (min-width: 1025px) {
+  .layout[data-has-source='true'] .canvas-wrap {
+    height: clamp(145px, calc(52dvh - 194px), 410px);
+  }
+  .layout[data-has-source='true'] .slice-wrap {
+    height: clamp(140px, calc(48dvh - 192px), 340px);
+  }
+  .matrix-result {
+    gap: 6px;
+  }
+  .matrix-result > .card {
+    padding: 8px 10px;
+  }
+}
+@media (max-width: 850px) {
+  #dwBody {
+    grid-template-columns: 1fr;
+    padding: 5px;
+    position: relative;
+  }
+  #dwResize {
+    display: none;
+  }
+  #dwSide {
+    position: absolute;
+    inset: 4px auto 4px 4px;
+    z-index: 3;
+    width: min(310px, 85%);
+    box-shadow: var(--shadow-lg);
+  }
+  #dwStage {
+    padding: 6px;
+  }
+  #dwMetrics span {
+    padding: 0 3px;
+  }
+  #dwMetrics b {
+    display: block;
+    margin: 0;
+    font-size: 13px;
+  }
+  #dwEmpty {
+    grid-template-columns: 1fr;
+    margin-top: 12px;
+  }
+  #dwEmpty :is(td, th) {
+    padding: 5px;
+  }
+  #dwName {
+    flex-basis: 55%;
+  }
+  #dwRoot header {
+    padding: 6px 9px;
+  }
+  #dwStage .tools label {
+    max-width: 50%;
+  }
+}
+
+#dwBack {
+  display: none;
+}
+#dwStage .tools button {
+  font-weight: 500;
+}
+#dwStage .tools button[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--drop-bg);
+  border-color: var(--drop-border);
+}
+#dwRoot #dwSteps > div button {
+  padding: 2px;
+  font-size: 12px;
+}
+#dwRoot #dwSteps > div button:nth-child(2) {
+  padding-left: 6px;
+  text-align: left;
+}
+#dwRoot #dwMetrics b {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 850px) {
+  #dwBack {
+    display: block;
+    margin: 8px;
+  }
+  #dwEmpty section {
+    overflow: auto;
+  }
+  #dwRoot #dwMetrics {
+    font-size: 11px;
+  }
+  #dwRoot .tools button {
+    padding: 3px 6px;
+  }
+  #dwVisual #dwChart {
+    min-height: 220px;
+  }
+}

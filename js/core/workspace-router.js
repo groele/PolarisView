@@ -228,7 +228,7 @@ class WorkspaceRouter {
     };
     const deliverPending = () => {
       if (!pendingPayload) return;
-      const receiver = frame.contentWindow?.MatrixFilter?.app?.acceptExternalMatrix;
+      const receiver = frame.contentWindow?.PolarisData?.app?.acceptExternalMatrix;
       if (typeof receiver === 'function') {
         const payload = pendingPayload;
         pendingPayload = null;
@@ -240,7 +240,7 @@ class WorkspaceRouter {
       if (!doc || doc.URL === 'about:blank') return;
       syncTheme(document.body.dataset.theme || 'light');
       deliverPending();
-      if (mode === 'matrix') frame.contentWindow?.MatrixFilter?.app?.onParentActivate?.();
+      if (mode === 'matrix') frame.contentWindow?.PolarisData?.app?.onParentActivate?.();
       doc.addEventListener('click', event => {
         const link = event.target.closest('a[data-workspace-link]');
         if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -259,7 +259,7 @@ class WorkspaceRouter {
           frame.src = frame.dataset.src + hash;
         } else {
           deliverPending();
-          frame.contentWindow?.MatrixFilter?.app?.onParentActivate?.();
+          frame.contentWindow?.PolarisData?.app?.onParentActivate?.();
           if (hash) {
             const child = frame.contentWindow;
             if (child.location.href === 'about:blank') frame.src = frame.dataset.src + hash;
@@ -274,10 +274,10 @@ class WorkspaceRouter {
     };
     if (mode === 'matrix') {
       const exportMap = [
-        ['matrixBtnExportPng', 'btnExportPng'],
-        ['matrixBtnExportXlsx', 'btnExportXlsx'],
-        ['matrixBtnExportCsv', 'btnExportCsv'],
-        ['matrixBtnExportAllGroups', 'btnExportAllGroupsXlsx']
+        ['matrixBtnExportPng', 'dwPng'],
+        ['matrixBtnExportXlsx', 'dwExcel'],
+        ['matrixBtnExportCsv', 'dwCsv'],
+        ['matrixBtnExportAllGroups', 'dwBatchExport']
       ];
       for (const [hostId, childId] of exportMap) {
         document.getElementById(hostId)?.addEventListener('click', () => {
@@ -301,22 +301,22 @@ class WorkspaceRouter {
         if (payload?.type !== 'spectralMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
           throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
         }
-        const loadedState = frame.contentWindow?.MatrixFilter?.app?.state;
+        const loadedState = frame.contentWindow?.PolarisData?.app?.state;
         const hasData = Boolean(loadedState?.rawRows?.length);
         const nRows = Math.max(0, payload.rows.length - (payload.headerRows || 2));
         const nCols = Math.max(0, (payload.rows[0]?.length || 1) - 1);
         return {
           confirm: hasData,
-          title: '将光谱矩阵发送至二维滤波',
+          title: '将光谱矩阵发送至数据处理',
           summary: [
             `来源：${payload.fileName || 'Raman / PL 矩阵'}`,
             `维度：${nRows} 点 × ${nCols} 列`,
             payload.summary || '',
-            '确认后将在二维滤波工作台替换当前矩阵并立即渲染伪彩对比图。'
+            '确认后将在数据处理工作台替换当前矩阵并立即渲染伪彩对比图。'
           ].filter(Boolean).join('\n'),
           commit: () => { pendingPayload = payload; },
           after: () => deliverPending(),
-          message: `已将 ${nRows} × ${nCols} 光谱矩阵送至二维滤波`
+          message: `已将 ${nRows} × ${nCols} 光谱矩阵送至数据处理`
         };
       };
     }
@@ -366,6 +366,5 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '8.1.0';
+window.POLARISVIEW_VERSION = '9.0.0';
 window.workspaceRouter = new WorkspaceRouter();
-

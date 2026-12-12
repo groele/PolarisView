@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const MF = (globalThis.MatrixFilter = globalThis.MatrixFilter || {});
+  const MF = (globalThis.PolarisData = globalThis.PolarisData || {});
 
   function whittakerSmooth(y, lambda, diffOrder) {
     const n = y.length;

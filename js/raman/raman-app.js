@@ -462,7 +462,7 @@ class RamanStudioApp {
     if (payload?.type !== 'filteredMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
       throw new Error('交接需要包含有效横轴与光谱列的滤波矩阵。');
     }
-    const label = payload.fileName || '二维滤波输出矩阵';
+    const label = payload.fileName || '已处理矩阵';
     const matrix = XlsxReader.buildSpectralMatrix(payload.rows, label);
     const mode = payload.targetSpectralMode;
     if (!['raman_cm', 'pl_nm', 'pl_ev'].includes(mode)) throw new Error('请先将输出横轴设为 Raman 位移、光子能量或波长。');
@@ -479,7 +479,7 @@ class RamanStudioApp {
     const hasExisting = Boolean(this.matrix);
     return {
       confirm: hasExisting,
-      title: '接收来自二维滤波的处理矩阵',
+      title: '接收来自数据处理的处理矩阵',
       summary: [
         `来源：${label}`,
         `维度：${matrix.rowCount} 点 × ${matrix.spectrumCount} 条光谱`,
@@ -487,7 +487,7 @@ class RamanStudioApp {
         '确认后将替换当前 Raman / PL 矩阵并自动重新寻峰与极化拟合。'
       ].filter(Boolean).join('\n'),
       commit: () => this.applyMatrix(matrix, null, { displayMode: mode, processed: true }),
-      message: `已接收二维滤波矩阵：${matrix.rowCount} × ${matrix.spectrumCount}`
+      message: `已接收处理后的矩阵：${matrix.rowCount} × ${matrix.spectrumCount}`
     };
   }
 
@@ -1603,7 +1603,7 @@ class RamanStudioApp {
       despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
       despikeInfo: this.lastDespikeInfo || null,
       cropRange: this.getCropRange?.() || null,
-      version: window.POLARISVIEW_VERSION || '8.1.0'
+      version: window.POLARISVIEW_VERSION || '9.0.0'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

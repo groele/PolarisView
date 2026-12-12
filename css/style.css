@@ -411,3 +411,22 @@
 }
 
 #workspaceDatasetSource[hidden] { display: none; }
+
+/* Shared laboratory workspace chrome */
+.app-header { background:var(--bg-surface); box-shadow:none; backdrop-filter:none; }
+.app-header .header-actions .btn, .workspace-link { min-height:30px; border-radius:6px; }
+.workspace-nav-group { gap:4px; }
+.workspace-link { padding-inline:11px; font-size:13px; }
+.workspace-link.active, [data-theme=dark] .workspace-link.active {
+  box-shadow:inset 0 -2px var(--primary-500); border-color:transparent;
+}
+:where(.app-header, .workspace-nav, .workspace-document) :focus-visible {
+  outline:2px solid var(--border-active); outline-offset:2px;
+}
+:where(.workspace-document, .panel) :is(input[type=number],td,output) {font-variant-numeric:tabular-nums}
+@media(max-width:800px){
+  .workspace-nav {display:flex;flex-wrap:wrap;padding:5px 8px;}
+  .workspace-nav-group {flex-wrap:nowrap;overflow:auto;scrollbar-width:thin;}
+  .workspace-link {white-space:nowrap;padding-inline:8px;font-size:12px;}
+  .optics-subview-nav[hidden] {display:none}
+}

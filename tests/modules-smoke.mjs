@@ -351,7 +351,9 @@ function waitLoad(fr, expectedPath) {
   }
   const slEvVal = parseFloat(sld.getElementById('sl_inp_ev')?.value || '0');
   const slRamanVal = parseFloat(sld.getElementById('sl_inp_raman')?.value || '0');
-  const spectraLabCalcOk = Math.abs(slEvVal - 1.9016) < 0.005 && Math.abs(slRamanVal - 3459.57) < 0.5;
+  const spectraLabCalcOk = sld.getElementById('sl_inp_raman').getBoundingClientRect().width > 50 &&
+    Math.abs(parseFloat(sld.getElementById('sl_readEnergy').textContent) - 1239.8419843320026/652) < 0.00001 &&
+    Number(sld.getElementById('sl_quickNm').value) === 652 && Math.abs(slEvVal - 1.9016) < 0.005 && Math.abs(slRamanVal - 3459.57) < 0.5;
   const slShiftA = sld.getElementById('sl_inpShiftA');
   const slShiftB = sld.getElementById('sl_inpShiftB');
   if (slShiftA && slShiftB) {

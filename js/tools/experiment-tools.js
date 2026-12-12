@@ -464,9 +464,9 @@ function resetFilenameEnv() {
 
 function resetFilenameAll() {
   if ($('#fnType')) $('#fnType').value = 'PL';
-  if ($('#fnLayer')) $('#fnLayer').value = '1L';
-  if ($('#fnMaterial')) $('#fnMaterial').value = 'MoS2';
-  if ($('#fnRegion')) $('#fnRegion').value = 'R01';
+  if ($('#fnLayer')) $('#fnLayer').value = '';
+  if ($('#fnMaterial')) $('#fnMaterial').value = '';
+  if ($('#fnRegion')) $('#fnRegion').value = '';
   if ($('#fnB')) $('#fnB').value = '0T';
   if ($('#fnV')) $('#fnV').value = '0V';
   if ($('#fnT')) $('#fnT').value = '1.65';
@@ -623,11 +623,11 @@ function makeFilename() {
   };
 
   const type = $('#fnType').value;
-  const layer = clean($('#fnLayer').value) || '1L';
-  const mat = clean($('#fnMaterial').value) || 'MoS2';
-  const reg = clean($('#fnRegion').value) || 'R01';
+  const layer = clean($('#fnLayer').value);
+  const mat = clean($('#fnMaterial').value);
+  const reg = clean($('#fnRegion').value);
 
-  const sampleLabel = `${layer}_${mat}_${reg}`;
+  const sampleLabel = [layer, mat, reg].filter(Boolean).join('_');
 
   const isZeroEnvValue = raw => {
     const s = String(raw || '').trim();
@@ -706,6 +706,7 @@ function makeFilename() {
     tokens.push({ k: '备注', v: custom, cond: true });
   }
 
+  if (!sampleLabel) name = name.split('\n').map(line => line.replace(/_+/g, '_').replace(/_$/, '')).join('\n');
   $('#filenameOut').textContent = name;
 
   const spaceEl = $('#fnSpaceStatus');
