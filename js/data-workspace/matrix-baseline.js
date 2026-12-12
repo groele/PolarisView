@@ -277,14 +277,75 @@
     return out;
   }
 
-  const CURVE_MODES = new Set(['asls', 'airpls', 'arpls', 'imodpoly', 'poly', 'snip', 'rollingball', 'linear']);
+  function baselineRubberband(x, y, segments) {
+    const n = y.length;
+    const out = new Float64Array(n);
+    const segs = Math.max(1, Math.min(12, Math.round(segments || 1)));
+    const hullSegment = (lo, hi) => {
+      const hull = [];
+      const cross = (o, a, b) => (x[a] - x[o]) * (y[b] - y[o]) - (y[a] - y[o]) * (x[b] - x[o]);
+      for (let i = lo; i <= hi; i++) {
+        while (hull.length >= 2 && cross(hull[hull.length - 2], hull[hull.length - 1], i) <= 0) {
+          hull.pop();
+        }
+        hull.push(i);
+      }
+      for (let k = 0; k < hull.length - 1; k++) {
+        const a = hull[k], b = hull[k + 1];
+        const dx = x[b] - x[a] || 1;
+        for (let i = a; i <= b; i++) {
+          out[i] = y[a] + ((y[b] - y[a]) * (x[i] - x[a])) / dx;
+        }
+      }
+      out[hull[hull.length - 1]] = y[hull[hull.length - 1]];
+    };
+    if (segs === 1 || n < segs * 4) {
+      hullSegment(0, n - 1);
+      return out;
+    }
+    for (let s = 0; s < segs; s++) {
+      const lo = Math.floor((s * (n - 1)) / segs);
+      const hi = Math.floor(((s + 1) * (n - 1)) / segs);
+      hullSegment(lo, hi);
+    }
+    return out;
+  }
+
+  function baselineModPoly(x, y, order, maxIter) {
+    const n = y.length;
+    const cur = Float64Array.from(y);
+    let fit = polyFitEval(x, cur, order);
+    const iters = Math.max(3, Math.min(200, Math.round(maxIter || 50)));
+    for (let it = 0; it < iters; it++) {
+      let changed = 0;
+      for (let i = 0; i < n; i++) {
+        if (cur[i] > fit[i]) { cur[i] = fit[i]; changed++; }
+      }
+      const next = polyFitEval(x, cur, order);
+      let diff = 0, norm = 0;
+      for (let i = 0; i < n; i++) {
+        diff += (next[i] - fit[i]) ** 2;
+        norm += fit[i] * fit[i];
+      }
+      fit = next;
+      if (!changed || Math.sqrt(diff / Math.max(1e-18, norm)) < 1e-4) break;
+    }
+    return fit;
+  }
+
+  const CURVE_MODES = new Set([
+    'asls', 'airpls', 'arpls', 'rubberband', 'imodpoly', 'modpoly', 'poly',
+    'snip', 'rollingball', 'linear', 'colPct', 'colMin', 'const'
+  ]);
 
   const BASELINE_META = {
     off:         { p1: null, p2: null, hint: '不扣除背底，直接保留原始强度基线。' },
     const:       { p1: { lbl: '常数背底值', def: 0, min: -1e9, max: 1e9, step: 'any' }, p2: null, hint: '对所有列统一减去固定常数背底，可点击「估计」按全矩阵 1% 分位数自动填充。' },
     globalPct:   { p1: { lbl: '全局分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '所有列共用同一个低分位数作为背底，适合平坦暗计数背底。' },
     colPct:      { p1: { lbl: '逐列分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '每列各自计算低分位数并扣除，适合各列整体漂移不同的扫描矩阵。' },
-    colMin:      { p1: null, p2: null, hint: '每列独立减去自身最小值，使每条光谱最低点归零。' },
+    colMin:      { p1: { lbl: '低点均值点数', def: 1, min: 1, max: 50, step: 1, int: true }, p2: null, hint: '取每列最低的 k 个点均值作为平底扣除，避免单个负向噪点拉偏零点。' },
+    rubberband:  { p1: { lbl: '凸包分段数 (1=全局)', def: 1, min: 1, max: 12, step: 1, int: true }, p2: null, hint: '橡皮筋下凸包基线 (Rubberband)：沿光谱谷底绷紧折线，永不过扣且无需调刚度，分段可贴合弯曲背底。' },
+    modpoly:     { p1: { lbl: '多项式阶数 (1~8)', def: 3, min: 1, max: 8, step: 1, int: true }, p2: { lbl: '最大迭代次数', def: 50, min: 5, max: 200, step: 5, int: true }, hint: 'ModPoly (Lieber 2003)：经典迭代裁剪多项式拟合，适合中高信噪比拉曼荧光背底。' },
     asls:        { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '非对称权重 p (0.001~0.2)', def: 0.01, min: 0.0005, max: 0.3, step: 0.005 }, hint: 'AsLS (Eilers 2005)：拉曼荧光背底扣除经典算法。λ 越大基线越平直，p 越小基线越贴近谷底。' },
     airpls:      { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 15, min: 3, max: 40, step: 1, int: true }, hint: 'airPLS (Zhang 2010)：自适应权重迭代，无需调节 p，适合复杂起伏的荧光背底。' },
     arpls:       { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 20, min: 3, max: 40, step: 1, int: true }, hint: 'arPLS (Baek 2015)：按负残差分布自动调整权重，在低信噪比强噪声光谱上更不易过扣。' },
@@ -305,11 +366,28 @@
       case 'asls':        return baselineAsLS(y, Math.max(1, p1 || 1e5), Math.max(1e-4, Math.min(0.45, p2 || 0.01)), 12);
       case 'airpls':      return baselineAirPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 15);
       case 'arpls':       return baselineArPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 20);
+      case 'rubberband':  return baselineRubberband(x, y, p1 || 1);
       case 'imodpoly':    return baselineIModPoly(x, y, Math.max(1, Math.min(8, Math.round(p1 || 3))), Math.round(p2) || 60);
+      case 'modpoly':     return baselineModPoly(x, y, Math.max(1, Math.min(8, Math.round(p1 || 3))), Math.round(p2) || 50);
       case 'poly':        return polyFitEval(x, y, Math.max(0, Math.min(8, Math.round(p1 ?? 2))));
       case 'snip':        return baselineSNIP(y, p1 || 24, Math.round(p2 ?? 1) !== 0);
       case 'rollingball': return baselineRollingBall(y, p1 || 20);
       case 'linear':      return baselineLinearEnds(x, y, p1 || 8);
+      case 'const': {
+        const c = Number(p1) || 0;
+        return new Float64Array(y.length).fill(c);
+      }
+      case 'colPct': {
+        const val = MF.math.percentileOf(y, Math.max(0, Math.min(50, Number(p1 ?? 5))));
+        return new Float64Array(y.length).fill(val);
+      }
+      case 'colMin': {
+        const k = Math.max(1, Math.min(y.length, Math.round(p1 || 1)));
+        const sorted = Float64Array.from(y).sort();
+        let s = 0;
+        for (let i = 0; i < k; i++) s += sorted[i];
+        return new Float64Array(y.length).fill(s / k);
+      }
       default:            return null;
     }
   }

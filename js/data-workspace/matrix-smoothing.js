@@ -284,6 +284,61 @@
       return out;
     }
     if (type === 'bilateral') return bilateralSmooth(y, win, extraParam);
+    if (type === 'blackman') {
+      const kernel = new Float64Array(win);
+      const denom = Math.max(1, win - 1);
+      for (let k = 0; k < win; k++) {
+        const t = (2 * Math.PI * k) / denom;
+        kernel[k] = 0.42 - 0.5 * Math.cos(t) + 0.08 * Math.cos(2 * t);
+      }
+      for (let i = 0; i < n; i++) {
+        let ws = 0, vs = 0;
+        for (let k = -half; k <= half; k++) {
+          const j = Math.max(0, Math.min(n - 1, i + k));
+          const w = kernel[k + half];
+          ws += w; vs += w * y[j];
+        }
+        out[i] = ws > 0 ? vs / ws : y[i];
+      }
+      return out;
+    }
+    if (type === 'medsg') {
+      const medWin = Math.min(win, 5);
+      const mHalf = medWin >> 1;
+      const pre = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const buf = [];
+        for (let k = Math.max(0, i - mHalf); k <= Math.min(n - 1, i + mHalf); k++) buf.push(y[k]);
+        pre[i] = MF.math.medianOf(buf);
+      }
+      return localPolySmooth(pre, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1), false, 1);
+    }
+    if (type === 'tv') {
+      // 1D Chambolle-style Total Variation denoising (edge/peak preserving)
+      const diffs = new Float64Array(Math.max(1, n - 1));
+      for (let i = 0; i < n - 1; i++) diffs[i] = Math.abs(y[i + 1] - y[i]);
+      const noiseEst = Math.max(1e-9, (MF.math.medianOf(diffs) * 1.482602218505602) / Math.SQRT2);
+      const lam = Math.max(1e-6, (param > 0 ? param : 1.5) * noiseEst);
+      const iters = Math.max(10, Math.min(120, Math.round(extraParam || 40)));
+      const p = new Float64Array(n - 1);
+      const tau = 0.24;
+      for (let it = 0; it < iters; it++) {
+        for (let i = 0; i < n - 1; i++) {
+          const divI = (i > 0 ? p[i - 1] : 0) - p[i];
+          const divNext = p[i] - (i + 1 < n - 1 ? p[i + 1] : 0);
+          const grad = (y[i + 1] - divNext) - (y[i] - divI);
+          let nextP = p[i] + tau * grad;
+          if (nextP > lam) nextP = lam;
+          else if (nextP < -lam) nextP = -lam;
+          p[i] = nextP;
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const div = (i > 0 ? p[i - 1] : 0) - (i < n - 1 ? p[i] : 0);
+        out[i] = y[i] - div;
+      }
+      return out;
+    }
     if (type === 'sgolay') return localPolySmooth(y, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1), false, 1);
     if (type === 'lowess') return localPolySmooth(y, x, win, 1, true, 1);
     if (type === 'loess') return localPolySmooth(y, x, win, Math.min(2, win - 1), true, 1);
@@ -296,6 +351,9 @@
     sgolay:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'Savitzky-Golay：局部多项式拟合，保峰高与峰宽表现优异；常用窗长 7~15、阶数 2~3。' },
     whittaker: { pLbl: '惩罚系数 λ (如 10~1e4)', pDef: 100,  eLbl: '差分阶数 d (1~3)',    eDef: 2, eMin: 1, eMax: 3,  eOff: false, hint: 'Whittaker (Eilers 2003)：光谱学黄金平滑算法，O(n) 带状求解，λ 越大越平滑，常用 d=2。' },
     bilateral: { pLbl: '空间窗长 (点数或 0~1)', pDef: 11,   eLbl: '保峰灵敏度 (1~5)',     eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '双边保峰平滑：同时考虑位置与强度差，强力压制平坦背底噪声且不展宽尖锐峰。' },
+    tv:        { pLbl: '正则强度 λ (噪声倍数)', pDef: 1.5,  eLbl: '迭代次数 (10~120)',    eDef: 40, eMin: 10, eMax: 120, eOff: false, hint: '全变分保边去噪 (1D TV)：强力抚平背底起伏同时保持窄拉曼峰边缘锐利，不展宽半高宽。' },
+    medsg:     { pLbl: 'SG 窗口大小 (奇数点)',  pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '中值 + Savitzky-Golay 混合滤波：先用窄中值滤除残余毛刺，再用 SG 保峰平滑。' },
+    blackman:  { pLbl: '窗口大小 (奇数点)',     pDef: 9,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'Blackman 零相位窗卷积：极低旁瓣衰减，无振铃伪影，适合弱峰与宽带 PL 平滑。' },
     wavelet:   { pLbl: '软阈值系数 (0.5~4)',    pDef: 1.2,  eLbl: '小波分解层数 (1~5)',   eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'db4 小波软阈值去噪：自动估计高频噪声并按通用阈值收缩，适合信噪比低且含窄峰的光谱。' },
     loess:     { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 2, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOESS 局部二次加权回归：对弯曲峰形与非均匀采样适应性好。' },
     lowess:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOWESS 局部线性加权回归：平滑过渡自然，计算快。' },
@@ -312,6 +370,9 @@
   const SMOOTH_RANGE = {
     sgolay:    { kind: 'window', min: 3, max: 101 },
     bilateral: { kind: 'window', min: 3, max: 101 },
+    medsg:     { kind: 'window', min: 5, max: 101 },
+    blackman:  { kind: 'window', min: 3, max: 101 },
+    tv:        { kind: 'linear', min: 0.1, max: 20, step: 0.1 },
     loess:     { kind: 'window', min: 3, max: 151 },
     lowess:    { kind: 'window', min: 3, max: 151 },
     rloess:    { kind: 'window', min: 3, max: 151 },

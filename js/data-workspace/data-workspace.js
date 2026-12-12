@@ -9,7 +9,18 @@
     Object.entries(obj)
       .map(([v, s]) => opt(v, s))
       .join('');
+  const optgroups = (groups) =>
+    groups
+      .map(([label, items]) => '<optgroup label="' + esc(label) + '">' + list(items) + '</optgroup>')
+      .join('');
   const num = (v) => (Number.isFinite(v) ? Number(v.toPrecision(7)).toString() : '—');
+  function roundOutward(v, dir) {
+    if (!Number.isFinite(v) || v === 0) return v;
+    const exp = Math.floor(Math.log10(Math.abs(v))) - 6;
+    const scale = Math.pow(10, -exp);
+    const fn = dir < 0 ? Math.floor : Math.ceil;
+    return Number((fn(v * scale) / scale).toPrecision(8));
+  }
   const table = (rows) =>
     '<table>' +
     rows
@@ -19,74 +30,546 @@
       )
       .join('') +
     '</table>';
-  const button = (id, label, cls = '') =>
-    '<button type="button" id="dw' + id + '" class="' + cls + '">' + label + '</button>';
+  const button = (id, label, cls = '', title = '') =>
+    '<button type="button" id="dw' +
+    id +
+    '" class="' +
+    cls +
+    '"' +
+    (title ? ' title="' + esc(title) + '"' : '') +
+    '>' +
+    label +
+    '</button>';
   const field = (id, label, type = 'text', val = '') =>
     '<label>' + label + '<input id="dw' + id + '" type="' + type + '" value="' + val + '"></label>';
   const select = (id, label, items = {}) =>
     '<label>' + label + '<select id="dw' + id + '">' + list(items) + '</select></label>';
+
+  const COLORMAPS = {
+    viridis: ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'],
+    plasma: ['#0d0887', '#7e03a8', '#cc4778', '#f89540', '#f0f921'],
+    inferno: ['#000004', '#57106e', '#bb3754', '#f98e09', '#fcffa4'],
+    magma: ['#000004', '#51127c', '#b73779', '#fc8961', '#fcfdbf'],
+    cividis: ['#00224e', '#434e6c', '#7c7b78', '#bcae6c', '#fee838'],
+    turbo: ['#30123b', '#4145ab', '#28bbec', '#a2fc3c', '#fb8022', '#7a0403'],
+    coolwarm: ['#3b4cc0', '#7b9ff9', '#dddddd', '#f7a889', '#b40426'],
+    rdbu: ['#053061', '#4393c3', '#f7f7f7', '#d6604d', '#67001f'],
+    gray: ['#171717', '#fafafa'],
+  };
+
+  const OP_GROUPS = [
+    [
+      '坐标与重采样',
+      { sort: D.ops.sort, merge: D.ops.merge, crop: D.ops.crop, resample: D.ops.resample },
+    ],
+    [
+      '异常与补缺',
+      Object.fromEntries([
+        ['hampel', D.ops.hampel],
+        ...Object.entries(D.ops).filter(([k]) => k.startsWith('out_')),
+        ['linear', D.ops.linear],
+        ['pchip', D.ops.pchip],
+      ]),
+    ],
+    [
+      '扣背景算法',
+      Object.fromEntries(
+        [['baseline', D.ops.baseline], ...Object.entries(D.ops).filter(([k]) => k.startsWith('bg_'))],
+      ),
+    ],
+    [
+      '平滑算法',
+      Object.fromEntries(
+        [['smooth', D.ops.smooth], ...Object.entries(D.ops).filter(([k]) => k.startsWith('sm_'))],
+      ),
+    ],
+    [
+      '归一化',
+      { max: D.ops.max, abs: D.ops.abs, range: D.ops.range, z: D.ops.z, area: D.ops.area },
+    ],
+    [
+      '算术与参考列',
+      {
+        add: D.ops.add,
+        sub: D.ops.sub,
+        mul: D.ops.mul,
+        div: D.ops.div,
+        refAdd: D.ops.refAdd,
+        refSub: D.ops.refSub,
+        refMul: D.ops.refMul,
+        refDiv: D.ops.refDiv,
+      },
+    ],
+    ['微积分', { d1: D.ops.d1, d2: D.ops.d2, sum: D.ops.sum }],
+  ];
+
+  const OUTLIER_QUICK_GROUPS = [
+    ['关闭', { off: '不剔除异常值' }],
+    [
+      '宇宙射线推荐',
+      {
+        out_whitaker: 'Whitaker-Hayes 差分去尖峰（推荐）',
+        out_movmedian: '滑动中位数 MAD（Hampel）',
+        out_posspike: '单向正尖峰宇宙射线剔除',
+      },
+    ],
+    [
+      '统计异常检测',
+      {
+        out_iqr: '滑动四分位距（Tukey IQR）',
+        out_movmean: '滑动均值标准差（MovMean）',
+        out_median: '全局中位数 MAD',
+      },
+    ],
+  ];
+
+  const BG_QUICK_GROUPS = [
+    ['关闭', { off: '不扣除背景' }],
+    [
+      '惩罚最小二乘（荧光推荐）',
+      { bg_asls: 'AsLS 非对称最小二乘', bg_airpls: 'airPLS 自适应重加权', bg_arpls: 'arPLS 抗噪重加权' },
+    ],
+    [
+      '凸包、多项式与剥峰',
+      {
+        bg_rubberband: '橡皮筋下凸包基线（Rubberband）',
+        bg_imodpoly: 'IModPoly 改进迭代多项式',
+        bg_modpoly: 'ModPoly 经典迭代多项式',
+        bg_poly: '普通多项式拟合',
+        bg_snip: 'SNIP 非线性剥峰',
+        bg_rollingball: '形态学滚球法',
+        bg_linear: '两端点平均斜坡',
+        baseline: '两端点直线扣背景',
+      },
+    ],
+    [
+      '常数与分位数背底',
+      {
+        bg_colPct: '逐列低分位数平底',
+        bg_colMin: '逐列低点均值归零',
+        bg_const: '固定常数背底',
+      },
+    ],
+  ];
+
+  const SMOOTH_QUICK_GROUPS = [
+    ['关闭', { off: '不执行平滑' }],
+    [
+      '光谱保峰推荐',
+      {
+        sm_sgolay: 'Savitzky-Golay 多项式',
+        sm_whittaker: 'Whittaker 惩罚最小二乘',
+        sm_bilateral: '双边保峰平滑',
+        sm_tv: '全变分保边去噪（1D TV）',
+        sm_medsg: '中值 + SG 混合滤波',
+        sm_wavelet: '小波软阈值去噪 db4',
+      },
+    ],
+    [
+      '局部回归',
+      {
+        sm_loess: 'LOESS 局部二次',
+        sm_lowess: 'LOWESS 局部线性',
+        sm_rloess: 'RLOESS 鲁棒二次',
+        sm_rlowess: 'RLOWESS 鲁棒线性',
+      },
+    ],
+    [
+      '核滤波与频域',
+      {
+        sm_gaussian: '高斯加权平滑',
+        sm_blackman: 'Blackman 零相位窗',
+        sm_fft: 'FFT 巴特沃斯低通',
+        sm_ema: 'EMA 指数滑动平均',
+        smooth: '滑动平均',
+        sm_movmedian: '滑动中位数',
+      },
+    ],
+  ];
+
+  const PRESETS = {
+    raman_hq: [
+      { op: 'out_whitaker', a: 6, b: 3, passes: 1, fill: 'pchip' },
+      { op: 'sm_sgolay', a: 9, b: 3 },
+    ],
+    raman_fl: [
+      { op: 'out_whitaker', a: 6, b: 3, passes: 1, fill: 'pchip' },
+      { op: 'bg_asls', a: 1e5, b: 0.01 },
+      { op: 'sm_sgolay', a: 9, b: 3 },
+    ],
+    raman_lq: [
+      { op: 'out_movmedian', a: 7, b: 3.5, passes: 2, fill: 'pchip' },
+      { op: 'bg_arpls', a: 1e5, b: 20 },
+      { op: 'sm_whittaker', a: 20, b: 2 },
+    ],
+    raman_weak: [
+      { op: 'out_whitaker', a: 6, b: 3, passes: 1, fill: 'pchip' },
+      { op: 'bg_rubberband', a: 2, b: null },
+      { op: 'sm_tv', a: 1.5, b: 40 },
+    ],
+    cosmic: [{ op: 'out_posspike', a: 7, b: 3.0, passes: 3, fill: 'pchip' }],
+    pl_broad: [
+      { op: 'out_whitaker', a: 6, b: 3, passes: 1, fill: 'pchip' },
+      { op: 'bg_imodpoly', a: 3, b: 60 },
+      { op: 'sm_whittaker', a: 50, b: 2 },
+    ],
+    despike_only: [{ op: 'out_whitaker', a: 6, b: 3, passes: 1, fill: 'pchip' }],
+    raw: [],
+  };
+
+  const VIEW_TABS = [
+    ['heat', '矩阵'],
+    ['profile', '剖面'],
+    ['curve', '单列'],
+    ['multi', '多曲线'],
+    ['resid', '残差'],
+  ];
+
+  if (window.parent !== window) document.body.classList.add('is-embedded');
   root.innerHTML = `
-<header><strong>数据处理</strong><span id="dwName">通用 XY 与多列矩阵</span>
-${button('Open', '打开数据', 'primary')}${button('Polar', '偏振示例')}${button('Pull', '从 Raman / PL 读取')}
-<input type="file" id="dwFile" accept=".csv,.tsv,.txt,.dat,.xlsx" hidden></header>
+<header class="dw-topbar">
+  <div class="dw-topbar-title">
+    <strong class="dw-brand-title">数据处理</strong>
+    ${button('Collapse', '隐藏参数', 'btn-sm')}
+    <span id="dwName">通用 XY 与二维光谱矩阵</span>
+    <div id="dwMetrics"></div>
+  </div>
+  <div class="dw-topbar-actions" id="dwWorkActions" hidden>
+    <div class="dw-action-group" role="group" aria-label="数据来源">
+      ${button('Open', '打开数据', 'primary btn-sm', '打开本地 XLSX、CSV、TSV、TXT 或 DAT')}
+      ${button('Pull', '读 Raman / PL', 'btn-sm', '读取 Raman / PL 当前光谱矩阵')}
+      ${button('Polar', '偏振示例', 'btn-sm', '载入多周期偏振光谱矩阵示例')}
+    </div>
+    <span class="dw-action-sep dw-export-sep" aria-hidden="true"></span>
+    <div class="dw-action-group dw-export-group" role="group" aria-label="数据导出">
+      <span class="dw-group-label">导出</span>
+      ${button('Excel', 'Excel', 'btn-export btn-sm', '导出含原始、处理结果、统计与溯源的 Excel 工作簿')}
+      ${button('Csv', 'CSV', 'btn-sm', '导出处理后的纯数值 CSV')}
+      ${button('Png', 'PNG', 'btn-sm', '导出当前高清图表 PNG')}
+    </div>
+    <span class="dw-action-sep" aria-hidden="true"></span>
+    <div class="dw-action-group" role="group" aria-label="工作区交接">
+      ${button('Raman', '送至 Raman / PL', 'btn-accent btn-sm', '将处理后的光谱矩阵送至 Raman / PL 多峰拟合')}
+      ${button('Single', '切片 → 单通道', 'btn-accent btn-sm', '将当前 X 位置剖面送至单通道偏振拟合')}
+      ${button('IntegralSingle', '积分 → 单通道', 'btn-accent btn-sm', '将当前 X 区间积分送至单通道偏振拟合')}
+    </div>
+  </div>
+  <input type="file" id="dwFile" accept=".csv,.tsv,.txt,.dat,.xlsx" hidden>
+</header>
 <div id="dwMessage" role="status" hidden></div>
-<div id="dwEmpty"><section><small>01　数据源</small><h2>打开实验数据</h2>
-<p>拖入 XLSX、CSV、TSV、TXT 或 DAT。可在预览中指定坐标与数据列。</p>
-${button('Choose', '选择本地文件', 'primary')} ${button('Try', '试用时间序列')}
-</section><section><small>02　导入预览</small><h3>一列坐标，多条测量曲线</h3>
-${table([
-  ['时间 (s)', '信号 A', '信号 B', '备注'],
-  [0, 1.12, 1.15, '起始'],
-  [0.5, 1.36, 1.32, ''],
-  [1, 1.41, 1.45, ''],
-])}
-<p>格式示例 · 文本列可忽略，坐标单位可自定义。</p></section></div>
-<div id="dwBody" hidden>
-<aside id="dwSide"><button id="dwBack">返回预览 →</button>
-<details open id="dwMapping"><summary>数据与坐标</summary>
-${select('Sheet', '工作表')}
-<div id="dwFields">
-<label><input type="checkbox" id="dwTranspose"> 行列转置</label>
-<div class="pair">${field('Start', '数据起始行', 'number', 2)}${field('Header', '列名行 · 0 无', 'number', 1)}
-${field('Units', '单位行 · 0 无', 'number', 0)}${select('X', 'X 列')}
-${field('Title', 'X 名称')}${field('XUnit', 'X 单位')}
-${field('Value', '数值名称', 'text', '信号')}${field('Unit', '数值单位')}
-${field('Second', '第二维名称', 'text', '采集列')}${field('Row', '坐标行 · 0 无', 'number', 0)}</div>
-<p>勾选 Y 列　·　列名　·　重复组名</p><div id="dwCols"></div>
-<label><input id="dwSkip" type="checkbox"> 排除无效 X 并记录位置</label>
+
+<div id="dwEmpty">
+  <section class="dw-welcome-card">
+    <small>01　导入数据</small>
+    <h2>打开实验矩阵或 XY 数据</h2>
+    <p>支持直接拖放本地文件，导入后自动识别坐标并立即呈现可视化对比。</p>
+    <button type="button" id="dwChoose" class="dw-dropzone">
+      <span class="dw-drop-icon" aria-hidden="true">↑</span>
+      <strong>选择文件或拖放到此处</strong>
+      <span>XLSX、CSV、TSV、TXT、DAT</span>
+    </button>
+    <div class="dw-welcome-actions">
+      ${button('WelcomePull', '从 Raman / PL 读取', 'btn-accent')}
+    </div>
+    <div class="dw-example-actions">
+      <span>快速体验示例</span>
+      ${button('WelcomePolar', '偏振矩阵示例', 'btn-sm')}
+      ${button('Try', '时间序列示例', 'btn-sm')}
+    </div>
+  </section>
+  <section class="dw-welcome-card">
+    <small>02　格式说明</small>
+    <h3>第一列为横轴，其余列为光谱或测量曲线</h3>
+    <p>导入后可直接进行去尖峰、多算法扣背景与保峰平滑，并支持并排热图对比与偏振剖面联动。</p>
+    <table>
+      <tr><th>X (cm⁻¹ / eV / s)</th><th>光谱 1</th><th>光谱 2</th><th>光谱 3</th></tr>
+      <tr class="dw-format-angles"><td>Angle_deg</td><td>0</td><td>15</td><td>30</td></tr>
+      <tr><td>100.0</td><td>486.2</td><td>489.5</td><td>494.1</td></tr>
+      <tr><td>102.0</td><td>512.8</td><td>524.0</td><td>538.6</td></tr>
+      <tr><td>104.0</td><td>498.4</td><td>503.1</td><td>510.2</td></tr>
+    </table>
+    <p class="dw-format-note">若第二行首格为 Angle_deg，将自动识别为光学偏振角；含文本列或不规则表头可在映射面板中微调。</p>
+  </section>
 </div>
-<div class="tools">${button('Apply', '应用映射', 'primary')}${button('SaveTemplate', '存模板')}${button('Template', '读模板')}</div>
-</details>
-<details open><summary>处理流程</summary>
-<div class="tools">${button('Undo', '撤销')}${button('Redo', '重做')}${button('Reset', '恢复原始')}</div>
-<div id="dwSteps"></div>
-${select('Op', '新增运算', D.ops)}
-<div class="pair">${field('A', '参数', 'number', 5)}${field('B', '终点', 'number', 10)}</div>
-<p id="dwHint"></p>${button('Add', '＋ 添加步骤', 'primary')}</details>
-<details open><summary>偏振联动</summary>
-${select('Mode', '光谱坐标', { none: '普通数值轴', raman_cm: 'Raman 位移 (cm⁻¹)', pl_ev: '光子能量 (eV)', pl_nm: '波长 (nm)' })}
-<label><input type="checkbox" id="dwAngles"> 第二维为光学偏振角 (°)</label>
-${field('Position', '切片 X · 取最近采样点', 'number', '')}
-<div class="tools">${button('Single', '切片送至单通道')}${button('IntegralSingle', '积分送至单通道')}${button('Raman', '送至 Raman / PL')}${button('Area', '区间积分')}</div>
-<p>选取热图中的位置，或输入 X。积分与切片使用处理后的数据，缩放仅改变显示。</p></details>
-<details><summary>图表样式</summary>
-${select('Palette', '色图', { viridis: 'Viridis', cividis: 'Cividis', gray: '灰度' })}
-<div class="pair">${select('Font', '字号', { 11: 11, 13: 13, 15: 15 })}${select('Width', '线宽', { 1: 1, 2: 2, 3: 3 })}</div>
-${select('Ticks', '建议刻度数', { 5: 5, 3: 3, 8: 8 })}<label><input id="dwLegend" type="checkbox" checked> 显示图例</label></details>
-<details><summary>批量工作表</summary><div id="dwBatch"></div>
-<p>使用当前映射和处理流程，仅处理表头及单位一致的工作表。</p>${button('BatchExport', '导出选中工作表')} ${button('Align', '对齐合并')} <p>对齐采用首张选中表在公共区间内的 X，其他表线性插值，不外推。</p>${button('Separate', '按序列拆分导出')}</details>
-</aside><div id="dwResize" role="separator" aria-label="调节侧栏宽度"></div>
-<section id="dwStage">
-<div class="tools">${button('Collapse', '参数')}${button('Raw', '原始表')}${button('Quality', '质量')}${button('Stats', '统计')}${button('Plot', '图表')}
-<span class="spacer"></span>${button('Excel', 'Excel')}${button('Csv', 'CSV')}${button('Png', 'PNG')}</div>
-<div id="dwMetrics"></div>
-<div id="dwTable" tabindex="0"></div>
-<div id="dwVisual" hidden>
-<div class="tools">${select('Series', '')}${select('View', '', { curve: '曲线对比', multi: '多曲线', heat: '矩阵对比', profile: '偏振角剖面', resid: '残差' })}
-${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '锁定')}${button('Restore', '重置')}${button('Full', '全屏')}</div>
-<div id="dwChart"></div><div id="dwSplit" title="拖动调整上下图比例"></div>
-<div id="dwRead">滚轮缩放 · Shift 仅 Y · Alt 仅 X · 双击重置</div></div>
-</section></div>`;
+
+<div id="dwBody" hidden>
+  <aside id="dwSide" aria-label="数据处理参数">
+    <button type="button" id="dwBack" class="primary">← 返回图表预览</button>
+
+    <section class="dw-card" id="dwQuickCard">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">处理方案与历史</h2>
+        <span class="dw-badge" id="dwQuickBadge">原始数据</span>
+      </div>
+      <label>一键处理方案
+        <select id="dwPreset">
+          <option value="">选择常用预设方案...</option>
+          <option value="raman_hq">Raman 高信噪比（Whitaker-Hayes + SG 保峰）</option>
+          <option value="raman_fl">Raman 荧光背景（Whitaker-Hayes + AsLS + SG）</option>
+          <option value="raman_lq">Raman 低信噪比（2轮 Hampel + arPLS + Whittaker）</option>
+          <option value="raman_weak">弱峰保形（Whitaker-Hayes + 橡皮筋 + 全变分 TV）</option>
+          <option value="cosmic">强宇宙射线尖峰（3轮单向正尖峰剔除）</option>
+          <option value="pl_broad">PL 宽峰荧光（Whitaker-Hayes + IModPoly + Whittaker）</option>
+          <option value="despike_only">仅去宇宙射线尖峰（不平滑）</option>
+          <option value="raw">恢复原始数据（清空步骤）</option>
+        </select>
+      </label>
+      <div class="tools" style="margin-top:8px;">
+        ${button('Undo', '撤销', 'btn-sm', '撤销上一步 (Ctrl+Z)')}
+        ${button('Redo', '重做', 'btn-sm', '重做 (Ctrl+Shift+Z)')}
+        ${button('Reset', '恢复原始', 'btn-sm', '清空全部处理步骤')}
+      </div>
+    </section>
+
+    <section class="dw-card" id="dwCropCard">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">计算范围（截取区间）</h2>
+        <span class="dw-badge" id="dwQCropVal">全范围</span>
+      </div>
+      <label><input type="checkbox" id="dwQCrop"> 启用 X 轴物理区间裁剪（影响计算与导出）</label>
+      <div class="pair">
+        <label>X 最小值<input type="number" id="dwQCropMin" step="any"></label>
+        <label>X 最大值<input type="number" id="dwQCropMax" step="any"></label>
+      </div>
+      <div class="tools" style="margin-top:6px;">
+        <button type="button" id="dwQCropFull" class="btn-sm">填入数据全范围</button>
+        <button type="button" id="dwQCropFromView" class="btn-sm" title="将当前图表显示的 X 轴范围写入裁剪区间">采用当前视图 X</button>
+      </div>
+    </section>
+
+    <section class="dw-card" id="dwDespikeCard">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">异常点（去除尖峰噪声）</h2>
+        <span class="dw-badge" id="dwQDespikeVal">关闭</span>
+      </div>
+      <label>检测算法
+        <select id="dwQOutMode" aria-label="异常点检测算法">${optgroups(OUTLIER_QUICK_GROUPS)}</select>
+      </label>
+      <div id="dwQOutBody" hidden>
+        <div class="pair" id="dwQOutParams">
+          <label><span id="dwQOutALbl">奇数窗口</span><input type="number" id="dwQOutA" step="any"></label>
+          <label><span id="dwQOutBLbl">阈值倍数</span><input type="number" id="dwQOutB" step="any"></label>
+        </div>
+        <div class="dw-chip-row" id="dwQOutChips">
+          <button type="button" class="dw-chip" data-thresh="2.5">严格 2.5</button>
+          <button type="button" class="dw-chip" data-thresh="3.5">标准 3.5</button>
+          <button type="button" class="dw-chip" data-thresh="5">宽松 5</button>
+          <button type="button" class="dw-chip" data-thresh="8">仅极端 8</button>
+        </div>
+        <div class="pair" id="dwQOutExtra">
+          <label>迭代轮数（1~4）<input type="number" id="dwQOutPasses" min="1" max="4" step="1" value="1"></label>
+          <label>替换插值方式
+            <select id="dwQOutFill">
+              <option value="pchip" selected>保形三次插值 (pchip)</option>
+              <option value="linear">线性插值 (linear)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="dw-hint" id="dwQOutHint" hidden></p>
+    </section>
+
+    <section class="dw-card" id="dwBgCard">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">扣背景</h2>
+        <span class="dw-badge" id="dwQBgVal">关闭</span>
+      </div>
+      <label>扣背景算法
+        <select id="dwQBgMode" aria-label="扣背景算法">${optgroups(BG_QUICK_GROUPS)}</select>
+      </label>
+      <div class="pair" id="dwQBgParams" hidden>
+        <label><span id="dwQBgALbl">参数 1</span><input type="number" id="dwQBgA" step="any"></label>
+        <label><span id="dwQBgBLbl">参数 2</span><input type="number" id="dwQBgB" step="any"></label>
+      </div>
+      <label id="dwShowBaselineRow" hidden><input type="checkbox" id="dwShowBaseline" checked> 在光谱图上叠绘扣除基线（橙虚线）</label>
+      <p class="dw-hint" id="dwQBgHint" hidden></p>
+    </section>
+
+    <section class="dw-card" id="dwSmoothCard">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">平滑处理</h2>
+        <span class="dw-badge" id="dwQSmoothVal">关闭</span>
+      </div>
+      <label>平滑算法
+        <select id="dwQSmoothMode" aria-label="平滑算法">${optgroups(SMOOTH_QUICK_GROUPS)}</select>
+      </label>
+      <div class="pair" id="dwQSmoothParams" hidden>
+        <label><span id="dwQSmoothALbl">参数 1</span><input type="number" id="dwQSmoothA" step="any"></label>
+        <label><span id="dwQSmoothBLbl">参数 2</span><input type="number" id="dwQSmoothB" step="any"></label>
+      </div>
+      <div class="dw-chip-row" id="dwQSmoothChips" hidden>
+        <button type="button" class="dw-chip" data-strength="0.5">轻度</button>
+        <button type="button" class="dw-chip" data-strength="1">标准</button>
+        <button type="button" class="dw-chip" data-strength="2">较强</button>
+        <button type="button" class="dw-chip" data-strength="4">强力</button>
+      </div>
+      <p class="dw-hint" id="dwQSmoothHint" hidden></p>
+    </section>
+
+    <section class="dw-card">
+      <div class="dw-card-head">
+        <h2 class="dw-card-title">光谱坐标与偏振剖面</h2>
+      </div>
+      ${select('Mode', '光谱坐标声明（用于送至 Raman / PL）', { none: '普通数值轴', raman_cm: 'Raman 位移 (cm⁻¹)', pl_ev: '光子能量 (eV)', pl_nm: '波长 (nm)' })}
+      <label><input type="checkbox" id="dwAngles"> 第二维为光学偏振角 (°)</label>
+      ${field('Position', '偏振剖面切片 X（点击热图或直接输入）', 'number', '')}
+    </section>
+
+    <details class="dw-card" id="dwAdvancedCard">
+      <summary><span>处理步骤明细与进阶运算</span><span class="dw-badge" id="dwStepCountBadge">0 步</span></summary>
+      <div class="dw-card-body">
+        <div id="dwSteps"></div>
+        <label>添加进阶步骤（归一化、求导、算术、补缺等）
+          <select id="dwOp">${optgroups(OP_GROUPS)}</select>
+        </label>
+        <div class="pair">${field('A', '参数', 'number', 5)}${field('B', '终点', 'number', 10)}</div>
+        <p class="dw-hint" id="dwHint"></p>
+        <div class="tools" style="margin-top:6px;">${button('Add', '＋ 添加步骤', 'primary')}</div>
+      </div>
+    </details>
+
+    <details class="dw-card" id="dwMapping">
+      <summary><span>数据映射与列选择</span><span class="dw-badge" id="dwMapBadge">已应用</span></summary>
+      <div class="dw-card-body">
+        ${select('Sheet', '工作表')}
+        <div id="dwFields">
+          <label><input type="checkbox" id="dwTranspose"> 行列转置</label>
+          <div class="dw-subhead">行结构</div>
+          <div class="pair">
+            ${field('Start', '数据起始行', 'number', 2)}
+            ${field('Header', '列名行 · 0 无', 'number', 1)}
+            ${field('Units', '单位行 · 0 无', 'number', 0)}
+            ${field('Row', '第二维坐标行 · 0 无', 'number', 0)}
+          </div>
+          <div class="dw-subhead">坐标与单位</div>
+          <div class="pair">
+            ${select('X', 'X 列')}
+            ${field('Title', 'X 名称')}
+            ${field('XUnit', 'X 单位')}
+            ${field('Value', '数值名称', 'text', '信号')}
+            ${field('Unit', '数值单位')}
+            ${field('Second', '第二维名称', 'text', '采集列')}
+          </div>
+          <div class="dw-subhead">勾选 Y 列 · 列名 · 重复组名</div>
+          <div id="dwCols"></div>
+          <label><input id="dwSkip" type="checkbox"> 排除无效 X 并记录位置</label>
+        </div>
+        <div class="tools" style="margin-top:8px;">
+          ${button('Apply', '应用映射', 'primary')}
+          ${button('SaveTemplate', '存模板', 'btn-sm')}
+          ${button('Template', '读模板', 'btn-sm')}
+        </div>
+      </div>
+    </details>
+
+    <details class="dw-card">
+      <summary><span>批量工作表与拆分导出</span></summary>
+      <div class="dw-card-body">
+        <div id="dwBatch"></div>
+        <p class="dw-hint">使用当前映射和处理流程，仅处理表头及单位一致的工作表。</p>
+        <div class="tools" style="margin-top:8px;">
+          ${button('BatchExport', '导出选中工作表', 'btn-sm')}
+          ${button('Align', '对齐合并', 'btn-sm')}
+          ${button('Separate', '按序列拆分导出', 'btn-sm')}
+        </div>
+        <p class="dw-hint">对齐采用首张选中表在公共区间内的 X，其余表线性插值且不外推。</p>
+      </div>
+    </details>
+  </aside>
+
+  <div id="dwResize" role="separator" aria-label="调节侧栏宽度"></div>
+
+  <section id="dwStage" aria-label="数据预览与处理结果">
+    <div class="dw-stage-bar">
+      <div class="dw-seg-tabs" role="group" aria-label="工作区视图">
+        ${button('Plot', '图表')}
+        ${button('Raw', '原始表')}
+        ${button('Quality', '质量')}
+        ${button('Stats', '统计')}
+        ${button('Area', '积分')}
+      </div>
+      <div id="dwGroupBar" class="dw-group-inline" hidden>
+        <span class="dw-group-bar-label">分组</span>
+        <div id="dwGroupTabs" class="dw-group-tabs" role="tablist" aria-label="周期分组切换"></div>
+        <button type="button" id="dwExportAllGroups" class="btn-sm primary" title="使用当前参数批量处理全部一致的工作表并导出多表 Excel">批量导出全部</button>
+      </div>
+    </div>
+
+    <div id="dwTable" tabindex="0"></div>
+
+    <div id="dwVisual" hidden>
+      <div class="dw-plot-toolbar">
+        <div class="dw-plot-group">
+          <div class="dw-seg-tabs" id="dwViewTabs" role="group" aria-label="图表模式">
+            ${VIEW_TABS.map(([v, lbl]) => '<button type="button" class="dw-view-pill" data-view="' + v + '" aria-pressed="false">' + lbl + '</button>').join('')}
+          </div>
+          <select id="dwView" aria-label="图表视图" hidden>
+            ${VIEW_TABS.map(([v, lbl]) => opt(v, lbl)).join('')}
+          </select>
+          <button type="button" id="dwPrevSeries" class="btn-sm" title="上一列">&lt;</button>
+          <select id="dwSeries" aria-label="选择当前序列"></select>
+          <button type="button" id="dwNextSeries" class="btn-sm" title="下一列">&gt;</button>
+          ${button('Pin', '固定', 'btn-sm', '固定当前曲线叠加对比，最多 4 条')}
+        </div>
+        <div class="dw-plot-group">
+          <span class="dw-cmap-wrap">
+            <select id="dwPalette" aria-label="热图色标" title="热图色标">
+              <optgroup label="感知均匀">
+                <option value="viridis" selected>Viridis</option>
+                <option value="plasma">Plasma</option>
+                <option value="inferno">Inferno</option>
+                <option value="magma">Magma</option>
+                <option value="cividis">Cividis</option>
+              </optgroup>
+              <optgroup label="经典与发散">
+                <option value="turbo">Turbo</option>
+                <option value="coolwarm">Coolwarm</option>
+                <option value="rdbu">RdBu</option>
+                <option value="gray">灰度</option>
+              </optgroup>
+            </select>
+            <span class="dw-cmap-swatch" id="dwCmapSwatch" aria-hidden="true"></span>
+          </span>
+          <select id="dwWeakSelect" aria-label="弱峰显示模式" title="弱峰显示模式（仅改变显示，不影响计算与导出）">
+            <option value="linear" selected>线性显示</option>
+            <option value="log">弱峰 · 对数 Log</option>
+            <option value="sqrt">弱峰 · 平方根 Sqrt</option>
+            <option value="clip">弱峰 · 裁切 2–95%</option>
+            <option value="cap">弱峰 · 压顶放大</option>
+          </select>
+          <span class="dw-weak-range" id="dwWeakCapWrap" hidden>
+            <input type="range" id="dwWeakCap" min="1" max="100" step="1" value="20" aria-label="弱峰显示上限比例">
+            <strong id="dwWeakCapVal">20%</strong>
+          </span>
+          ${button('Restore', '重置', 'btn-sm', '重置缩放视图')}
+          <details class="dw-popover">
+            <summary>更多</summary>
+            <div class="dw-popover-menu">
+              <div class="dw-popover-actions">
+                ${button('BoxZoom', '框选放大', 'btn-sm', '拖拽矩形框选放大峰位')}
+                ${button('Auto', '适配 Y', 'btn-sm')}
+                ${button('Lock', '锁定缩放', 'btn-sm')}
+                ${button('Full', '全屏', 'btn-sm')}
+              </div>
+              <div class="pair">
+                ${select('Font', '字号', { 11: 11, 13: 13, 15: 15 })}
+                ${select('Width', '线宽', { 1: 1, 2: 2, 3: 3 })}
+              </div>
+              ${select('Ticks', '建议刻度数', { 5: 5, 3: 3, 8: 8 })}
+              <label style="margin-top:6px;"><input id="dwLegend" type="checkbox" checked> 显示图例</label>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div id="dwPinnedBar" class="dw-pinned-bar" hidden></div>
+      <div id="dwChart"></div>
+      <div id="dwSplit" title="拖动调整热图与切片比例"></div>
+      <div id="dwRead">滚轮缩放 · Shift 仅 Y · Alt 仅 X · 双击重置</div>
+    </div>
+  </section>
+</div>`;
+
   let book = null,
     result = null,
     mapping = null,
@@ -99,7 +582,12 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     chart = null,
     pins = [],
     locked = false,
-    split = 55;
+    boxZoomOn = false,
+    lastPlotXKey = '',
+    split = 55,
+    weakPeak = false,
+    weakMode = 'log',
+    weakCap = 20;
   const state = { rawRows: [], fileName: '' };
   const sheet = () => book.sheets[$('Sheet').selectedIndex];
   const oriented = () => D.orient(sheet().rows, $('Transpose').checked);
@@ -120,6 +608,8 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     'Separate',
     'Align',
   ];
+  const PIN_COLORS = ['#0c9788', '#b67019', '#9967cf', '#b64373'];
+
   function note(msg = '') {
     $('Message').hidden = !msg;
     $('Message').textContent = msg;
@@ -131,12 +621,12 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         await fn(...args);
       } catch (e) {
         note(e.message);
-        console.warn('数据处理', e.message);
+        if (!dirty) syncQuickControls();
       }
     };
   }
   function mark(id) {
-    for (const key of ['Raw', 'Quality', 'Stats', 'Plot'])
+    for (const key of ['Raw', 'Quality', 'Stats', 'Plot', 'Area'])
       $(key).setAttribute('aria-pressed', String(key === id));
   }
   function click(id, fn) {
@@ -145,10 +635,266 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       return fn(e);
     });
   }
+  function updateSwatch() {
+    const colors = COLORMAPS[$('Palette').value] || COLORMAPS.viridis;
+    $('CmapSwatch').style.background = 'linear-gradient(90deg, ' + colors.join(', ') + ')';
+  }
+  function syncViewPills() {
+    const v = $('View').value;
+    for (const btn of $('ViewTabs').querySelectorAll('.dw-view-pill')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.view === v));
+    }
+  }
+  function syncWeakUI() {
+    $('WeakSelect').value = weakPeak ? weakMode : 'linear';
+    $('WeakCapWrap').hidden = !(weakPeak && weakMode === 'cap');
+    $('WeakCap').value = weakCap;
+    $('WeakCapVal').textContent = weakCap + '%';
+  }
+  function percentileBounds(arrays, pLo = 0.02, pHi = 0.95) {
+    let total = 0;
+    for (const arr of arrays) total += arr.length;
+    const stride = Math.max(1, Math.ceil(total / 40000));
+    const vals = [];
+    for (const arr of arrays) {
+      for (let i = 0; i < arr.length; i += stride) {
+        if (Number.isFinite(arr[i])) vals.push(arr[i]);
+      }
+    }
+    if (!vals.length) return [0, 1];
+    vals.sort((a, b) => a - b);
+    const lo = vals[Math.min(vals.length - 1, Math.floor((vals.length - 1) * pLo))];
+    const hi = vals[Math.min(vals.length - 1, Math.ceil((vals.length - 1) * pHi))];
+    return hi > lo ? [lo, hi] : [vals[0], vals[vals.length - 1] > vals[0] ? vals[vals.length - 1] : vals[0] + 1];
+  }
+  function mapWeakVal(v, baseMin, mode) {
+    if (!Number.isFinite(v)) return null;
+    const d = Math.max(0, v - baseMin);
+    if (mode === 'log') return Math.log10(d + 1);
+    if (mode === 'sqrt') return Math.sqrt(d);
+    return v;
+  }
+
+  /* ── Fast 256-entry RGB LUT + Offscreen Canvas ImageData Heatmap (v8.0 speed) ── */
+  const lutCache = new Map();
+  function getColormapLut(name) {
+    if (lutCache.has(name)) return lutCache.get(name);
+    const hexes = COLORMAPS[name] || COLORMAPS.viridis;
+    const stops = hexes.map((h) => [
+      parseInt(h.slice(1, 3), 16),
+      parseInt(h.slice(3, 5), 16),
+      parseInt(h.slice(5, 7), 16),
+    ]);
+    const lut = new Uint8ClampedArray(256 * 3);
+    const segs = stops.length - 1;
+    for (let i = 0; i < 256; i++) {
+      const pos = (i / 255) * segs;
+      const idx = Math.min(segs - 1, Math.floor(pos));
+      const f = pos - idx;
+      const a = stops[idx],
+        b = stops[idx + 1];
+      lut[i * 3] = Math.round(a[0] + (b[0] - a[0]) * f);
+      lut[i * 3 + 1] = Math.round(a[1] + (b[1] - a[1]) * f);
+      lut[i * 3 + 2] = Math.round(a[2] + (b[2] - a[2]) * f);
+    }
+    lutCache.set(name, lut);
+    return lut;
+  }
+
+  function buildHeatmapCanvas(part, vMin, vMax, baseMin, useNonlinear, mode, paletteName) {
+    const nx = part.x.length,
+      ny = part.Y.length;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, nx);
+    c.height = Math.max(1, ny);
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(c.width, c.height);
+    const buf = img.data;
+    const lut = getColormapLut(paletteName);
+    const span = vMax > vMin ? vMax - vMin : 1;
+    const invSpan = 255 / span;
+    for (let row = 0; row < ny; row++) {
+      const y = part.Y[row];
+      const py = ny - 1 - row;
+      const rowOffset = py * nx * 4;
+      for (let col = 0; col < nx; col++) {
+        const rawV = y[col];
+        if (!Number.isFinite(rawV)) continue;
+        const disp = useNonlinear ? mapWeakVal(rawV, baseMin, mode) : rawV;
+        let idx = Math.round((disp - vMin) * invSpan);
+        if (idx < 0) idx = 0;
+        else if (idx > 255) idx = 255;
+        const p = rowOffset + col * 4;
+        const l = idx * 3;
+        buf[p] = lut[l];
+        buf[p + 1] = lut[l + 1];
+        buf[p + 2] = lut[l + 2];
+        buf[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  let heatMeta = null;
+  let defaultReadText = '滚轮缩放曲线 · Shift 仅 Y · Alt 仅 X · 双击重置';
+
+  function debounce(fn, ms = 220) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), ms);
+    };
+  }
+  const rafPlot = typeof PerfUtils !== 'undefined' && PerfUtils.rafThrottle ? PerfUtils.rafThrottle(plot) : plot;
+  function renderPinnedBar() {
+    const bar = $('PinnedBar');
+    if (!pins.length || !mapping) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML =
+      '<span style="color:var(--muted);">已固定对比：</span>' +
+      pins
+        .map(
+          (idx, k) =>
+            '<span class="dw-pin-pill"><span class="dw-pin-dot" style="background:' +
+            PIN_COLORS[k % 4] +
+            '"></span>' +
+            esc(mapping.names[idx] ?? '列 ' + (idx + 1)) +
+            '<button type="button" data-unpin="' +
+            idx +
+            '" aria-label="取消固定">×</button></span>',
+        )
+        .join('') +
+      '<button type="button" id="dwClearPins" class="btn-sm">清除对比</button>';
+    for (const btn of bar.querySelectorAll('[data-unpin]')) {
+      btn.onclick = guard(() => {
+        const idx = +btn.dataset.unpin;
+        pins = pins.filter((i) => i !== idx);
+        plot();
+      });
+    }
+    const clr = $('ClearPins');
+    if (clr) {
+      clr.onclick = guard(() => {
+        pins = [];
+        plot();
+      });
+    }
+  }
+  function renderGroupBar() {
+    const bar = $('GroupBar');
+    const tabsEl = $('GroupTabs');
+    if (!book || book.sheets.length < 2) {
+      bar.hidden = true;
+      tabsEl.innerHTML = '';
+      return;
+    }
+    const groupIndices = book.sheets
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => !/^(Overview|Processing_Params|Raw_Data|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes)$/i.test(t.name.trim()));
+    if (groupIndices.length < 2) {
+      bar.hidden = true;
+      tabsEl.innerHTML = '';
+      return;
+    }
+    const cur = $('Sheet').selectedIndex;
+    const roleOf = (name) =>
+      /^Group_1$/i.test(name)
+        ? 'g1'
+        : /^Group_2$/i.test(name)
+          ? 'g2'
+          : /^Group_3$/i.test(name)
+            ? 'g3'
+            : /^Groups_Mean_Matrix$/i.test(name)
+              ? 'mean'
+              : 'other';
+    bar.hidden = false;
+    tabsEl.innerHTML = groupIndices
+      .map(
+        ({ t, i }) =>
+          '<button type="button" role="tab" class="dw-group-tab" data-sheet-idx="' +
+          i +
+          '" data-role="' +
+          roleOf(t.name) +
+          '" aria-selected="' +
+          String(i === cur) +
+          '">' +
+          esc(t.name) +
+          '</button>',
+      )
+      .join('');
+    $('ExportAllGroups').disabled = dirty;
+  }
+
+  function switchSheetPreserveSteps(idx) {
+    if (!book || !book.sheets[idx] || idx === $('Sheet').selectedIndex) return;
+    const prevSteps = steps.slice();
+    const prevView = $('View').value;
+    const prevPos = $('Position').value;
+    const prevMode = $('Mode').value;
+    $('Sheet').selectedIndex = idx;
+    state.rawRows = sheet().rows;
+    if (!dirty && mapping) {
+      try {
+        const next = compute(sheet().rows, mapping, prevSteps);
+        result = next;
+        analysis = null;
+        renderGroupBar();
+        refresh();
+        return;
+      } catch {
+        // Column count or layout differs between sheets (e.g. 73 cols vs 37 cols); re-detect and auto-apply immediately.
+      }
+    }
+    loadMap(null);
+    const autoMap = read();
+    try {
+      apply(autoMap, prevSteps);
+    } catch {
+      try {
+        apply(autoMap, []);
+      } catch {
+        $('Mapping').open = true;
+        renderGroupBar();
+        return;
+      }
+    }
+    if (prevMode) $('Mode').value = prevMode;
+    if (prevPos) $('Position').value = prevPos;
+    if (['heat', 'profile', 'curve', 'multi', 'resid'].includes(prevView)) {
+      $('View').value = prevView;
+      plot();
+    }
+    renderGroupBar();
+  }
+
   function sync() {
     actions.forEach((id) => ($(id).disabled = dirty));
     $('Undo').disabled = dirty || !undo.length;
     $('Redo').disabled = dirty || !redo.length;
+    $('Reset').disabled = dirty || !steps.length;
+    $('Preset').disabled = dirty;
+    $('QCrop').disabled = dirty;
+    $('QCropMin').disabled = dirty;
+    $('QCropMax').disabled = dirty;
+    $('QCropFull').disabled = dirty;
+    $('QCropFromView').disabled = dirty;
+    $('QOutMode').disabled = dirty;
+    $('QBgMode').disabled = dirty;
+    $('QSmoothMode').disabled = dirty;
+    $('PrevSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
+    $('NextSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
+    $('Pin').disabled = dirty || !mapping;
+    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = dirty;
+    const badge = $('MapBadge');
+    if (badge) {
+      badge.textContent = dirty ? '待应用' : '已应用';
+      badge.className = 'dw-badge ' + (dirty ? 'warn' : 'active');
+    }
     const status = { dwBatchExport: { disabled: dirty, hidden: !book || book.sheets.length < 2 } };
     for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: dirty };
     window.parent.workspaceRouter?.syncMatrixExports(status);
@@ -166,7 +912,9 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     }
     const rows = oriented();
     mark('Raw');
-    $('Metrics').textContent = rows.length + ' 行 · 前 100 行、前 60 列预览 · 修改映射后请应用';
+    $('Metrics').className = 'dw-metrics-note';
+    $('Metrics').textContent =
+      rows.length + ' 行 · 预览前 100 行、前 60 列' + (dirty ? ' · 请在左侧「数据映射与列选择」确认后点击「应用映射」' : '');
     tab(
       table([
         [
@@ -263,7 +1011,8 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       groups: selected.map((e) => e.children[2].value.trim()),
     };
   }
-  function compute(rows, m, s) {
+  let baseCache = null;
+  function compute(rows, m, s, trackChanges = false) {
     D.check(
       [m.header, m.units, m.row].every((i) => Number.isInteger(i) && i >= 0 && i <= m.headerRows),
       '列名、单位和坐标行必须位于数据起始行之前',
@@ -290,23 +1039,32 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ),
       '步骤参数或序列数无效',
     );
-    const r = D.orient(rows, m.transpose);
-    D.check(
-      r.every((row) => row.length <= 4096),
-      '数据列数过多',
-    );
-    if (m.units)
+    const mapKey = JSON.stringify([m.transpose, m.skip, m.headerRows, m.header, m.units, m.row, m.x, m.ys, m.unit, m.xUnit]);
+    let base, coords;
+    if (baseCache && baseCache.rows === rows && baseCache.mapKey === mapKey) {
+      base = baseCache.base;
+      coords = baseCache.coords;
+    } else {
+      const r = D.orient(rows, m.transpose);
       D.check(
-        m.ys.every((j) => String(r[m.units - 1][j] ?? '') === m.unit) &&
-          String(r[m.units - 1][m.x] ?? '') === m.xUnit,
-        '单位行与所选数据单位不一致，请分开处理',
+        r.every((row) => row.length <= 4096),
+        '数据列数过多',
       );
-    const coords = m.row ? m.ys.map((j) => r[m.row - 1][j]) : m.names;
-    D.check(
-      coords.every((v) => String(v ?? '').trim()),
-      '第二维坐标缺失',
-    );
-    return { ...D.process(rows, m, s), coords };
+      if (m.units)
+        D.check(
+          m.ys.every((j) => String(r[m.units - 1][j] ?? '') === m.unit) &&
+            String(r[m.units - 1][m.x] ?? '') === m.xUnit,
+          '单位行与所选数据单位不一致，请分开处理',
+        );
+      coords = m.row ? m.ys.map((j) => r[m.row - 1][j]) : m.names;
+      D.check(
+        coords.every((v) => String(v ?? '').trim()),
+        '第二维坐标缺失',
+      );
+      base = D.parseBase(rows, m);
+      baseCache = { rows, mapKey, base, coords };
+    }
+    return { ...D.process(rows, m, s, { base, trackChanges }), coords };
   }
   function start(b, m = null, s = [], index = 0) {
     if (!m)
@@ -324,12 +1082,15 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     $('Angles').checked = false;
     $('Position').value = '';
     $('Body').classList.remove('compact');
+    $('Collapse').hidden = false;
+    $('Collapse').textContent = '隐藏参数';
     $('Empty').hidden = true;
     $('Body').hidden = false;
-    $('Mapping').open = true;
+    $('WorkActions').hidden = false;
+    $('Mapping').open = !m;
     $('Name').title = b.fileName;
     $('Name').textContent =
-      b.fileName + (b.demo ? ' · 模拟数据' : b.origin ? ' · 来自 Raman / PL' : ' · 来源待确认');
+      b.fileName + (b.demo ? ' · 模拟示例' : b.origin ? ' · 来自 Raman / PL' : '');
     $('Sheet').innerHTML = b.sheets.map((t, i) => opt(i, t.name)).join('');
     $('Sheet').selectedIndex = index;
     $('Batch').innerHTML = b.sheets
@@ -352,8 +1113,20 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     redo = [];
     pins = [];
     renderSteps();
+    renderGroupBar();
     loadMap(m);
-    if (m) apply(m, s);
+    if (m) {
+      apply(m, s);
+    } else {
+      // Auto-apply clean numeric-X datasets immediately (v8.0-style instant visualization).
+      // Fall back to mapping drawer if manual column selection is needed (e.g. non-numeric col 0).
+      try {
+        apply(read(), []);
+      } catch {
+        $('Mapping').open = true;
+      }
+    }
+    renderGroupBar();
   }
   function apply(m, s) {
     const next = compute(sheet().rows, m, s);
@@ -370,28 +1143,180 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     dirty = false;
     $('Series').innerHTML = m.names.map((n, i) => opt(i, i + 1 + ' · ' + n)).join('');
     locked = false;
-    $('Lock').textContent = '锁定';
+    $('Lock').textContent = '锁定缩放';
     $('View').value = m.ys.length > 1 ? (m.row || m.ys.length > 6 ? 'heat' : 'multi') : 'curve';
     $('Mapping').open = false;
     mobile();
     refresh();
   }
+
+  /* ── Quick Spectral Pipeline Sync & Apply ── */
+  const isOutOp = (op) => op === 'hampel' || op.startsWith('out_');
+  const isBgOp = (op) => op === 'baseline' || op.startsWith('bg_');
+  const isSmoothOp = (op) => op === 'smooth' || op.startsWith('sm_');
+
+  function updateQuickAlgoUI(prefix, op, curA, curB) {
+    const paramsEl = $(prefix + 'Params');
+    const hintEl = $(prefix + 'Hint');
+    const aEl = $(prefix + 'A');
+    const bEl = $(prefix + 'B');
+    const aLbl = $(prefix + 'ALbl');
+    const bLbl = $(prefix + 'BLbl');
+    const chips = prefix === 'QSmooth' ? $('QSmoothChips') : null;
+    if (op === 'off' || op === 'baseline') {
+      paramsEl.hidden = true;
+      if (chips) chips.hidden = true;
+      hintEl.hidden = op !== 'baseline';
+      if (op === 'baseline') hintEl.textContent = '连接首尾两端点作直线扣背景。';
+      return;
+    }
+    if (op === 'smooth') {
+      paramsEl.hidden = false;
+      aEl.parentElement.hidden = false;
+      bEl.parentElement.hidden = true;
+      aLbl.textContent = '奇数窗口（点）';
+      if (document.activeElement !== aEl) aEl.value = Number.isFinite(curA) ? curA : 7;
+      hintEl.hidden = false;
+      hintEl.textContent = '等间距滑动均值平滑，窗口须为奇数。';
+      if (chips) chips.hidden = false;
+      return;
+    }
+    const algo = D.algorithms[op];
+    if (!algo) {
+      paramsEl.hidden = true;
+      hintEl.hidden = true;
+      if (chips) chips.hidden = true;
+      return;
+    }
+    paramsEl.hidden = false;
+    aEl.parentElement.hidden = !algo.p1;
+    bEl.parentElement.hidden = !algo.p2;
+    if (algo.p1) {
+      aLbl.textContent = algo.p1.lbl;
+      if (document.activeElement !== aEl) aEl.value = Number.isFinite(curA) ? curA : algo.p1.def;
+    }
+    if (algo.p2) {
+      bLbl.textContent = algo.p2.lbl;
+      if (document.activeElement !== bEl) bEl.value = Number.isFinite(curB) ? curB : algo.p2.def;
+    }
+    hintEl.hidden = !algo.hint;
+    hintEl.textContent = algo.hint || '';
+    if (chips) chips.hidden = false;
+  }
+
+  function syncQuickControls() {
+    const enabledSteps = steps.filter((s) => s.enabled);
+    const cropStep = enabledSteps.find((s) => s.op === 'crop');
+    const hStep = [...enabledSteps].reverse().find((s) => isOutOp(s.op));
+    const bgStep = [...enabledSteps].reverse().find((s) => isBgOp(s.op));
+    const smStep = [...enabledSteps].reverse().find((s) => isSmoothOp(s.op));
+
+    $('QCrop').checked = !!cropStep;
+    const minEl = $('QCropMin'),
+      maxEl = $('QCropMax');
+    if (cropStep) {
+      if (document.activeElement !== minEl) minEl.value = cropStep.a;
+      if (document.activeElement !== maxEl) maxEl.value = cropStep.b;
+    } else if (result?.original?.x?.length) {
+      const q = D.stats(result.original.x);
+      if (document.activeElement !== minEl) minEl.value = roundOutward(q.min, -1);
+      if (document.activeElement !== maxEl) maxEl.value = roundOutward(q.max, 1);
+    }
+    $('QCropVal').textContent = cropStep ? num(cropStep.a) + ' ~ ' + num(cropStep.b) : '全范围';
+    $('QCropVal').className = 'dw-badge ' + (cropStep ? 'active' : '');
+
+    const outMode = hStep ? (hStep.op === 'hampel' ? 'out_movmedian' : hStep.op) : 'off';
+    $('QOutMode').value = outMode;
+    $('QOutBody').hidden = outMode === 'off';
+    updateQuickAlgoUI('QOut', outMode, hStep?.a, hStep?.op === 'hampel' ? 3 : hStep?.b);
+    if (hStep) {
+      if (document.activeElement !== $('QOutPasses')) $('QOutPasses').value = hStep.passes || 1;
+      $('QOutFill').value = hStep.fill || 'pchip';
+    }
+    $('QOutExtra').hidden = outMode === 'off' || outMode === 'out_whitaker';
+    $('QDespikeVal').textContent = hStep ? D.ops[hStep.op].replace(/^去尖峰 · /, '') : '关闭';
+    $('QDespikeVal').className = 'dw-badge ' + (hStep ? 'active' : '');
+
+    $('QBgMode').value = bgStep ? bgStep.op : 'off';
+    updateQuickAlgoUI('QBg', $('QBgMode').value, bgStep?.a, bgStep?.b);
+    $('ShowBaselineRow').hidden = !bgStep;
+    $('QBgVal').textContent = bgStep ? D.ops[bgStep.op].replace(/^扣背景 · /, '') : '关闭';
+    $('QBgVal').className = 'dw-badge ' + (bgStep ? 'active' : '');
+
+    $('QSmoothMode').value = smStep ? smStep.op : 'off';
+    updateQuickAlgoUI('QSmooth', $('QSmoothMode').value, smStep?.a, smStep?.b);
+    $('QSmoothVal').textContent = smStep ? D.ops[smStep.op].replace(/^平滑 · /, '') : '关闭';
+    $('QSmoothVal').className = 'dw-badge ' + (smStep ? 'active' : '');
+
+    const activeNames = [];
+    if (cropStep) activeNames.push('裁剪');
+    if (hStep) activeNames.push('去尖峰');
+    if (bgStep) activeNames.push('扣背景');
+    if (smStep) activeNames.push('平滑');
+    const badge = $('QuickBadge');
+    badge.textContent = activeNames.length ? activeNames.join(' · ') : '原始数据';
+    badge.className = 'dw-badge ' + (activeNames.length ? 'active' : '');
+
+    const countBadge = $('StepCountBadge');
+    if (countBadge) {
+      countBadge.textContent = enabledSteps.length + ' 步';
+      countBadge.className = 'dw-badge ' + (enabledSteps.length ? 'active' : '');
+    }
+  }
+
+  function upsertQuickStep(kind, nextStep) {
+    D.check(!dirty, '请先应用映射');
+    const next = structuredClone(steps);
+    const match =
+      kind === 'crop'
+        ? (s) => s.op === 'crop'
+        : kind === 'hampel'
+          ? (s) => isOutOp(s.op)
+          : kind === 'bg'
+            ? (s) => isBgOp(s.op)
+            : (s) => isSmoothOp(s.op);
+    const idx = next.findIndex(match);
+    if (!nextStep) {
+      if (idx >= 0) next.splice(idx, 1);
+      else return;
+    } else if (idx >= 0) {
+      next[idx] = { ...nextStep, enabled: true, time: new Date().toISOString() };
+    } else {
+      const entry = { ...nextStep, enabled: true, time: new Date().toISOString() };
+      if (kind === 'crop') {
+        next.unshift(entry);
+      } else if (kind === 'hampel') {
+        const bgIdx = next.findIndex((s) => isBgOp(s.op) || isSmoothOp(s.op));
+        if (bgIdx >= 0) next.splice(bgIdx, 0, entry);
+        else next.push(entry);
+      } else if (kind === 'bg') {
+        const smIdx = next.findIndex((s) => isSmoothOp(s.op));
+        if (smIdx >= 0) next.splice(smIdx, 0, entry);
+        else next.push(entry);
+      } else {
+        next.push(entry);
+      }
+    }
+    change(next);
+  }
+
   function refresh() {
     $('Pin').textContent = '固定对比';
     analysis = null;
     mobile();
     if ($('View').value === 'resid') $('View').value = 'curve';
     const r = result;
+    $('Metrics').className = '';
     $('Metrics').innerHTML = [
-      ['数据点 × 序列', r.x.length + ' × ' + r.Y.length],
-      ['有效值', r.stats.reduce((n, s) => n + s.n, 0)],
-      ['质量记录', r.issues.length],
-      ['已启用步骤', steps.filter((s) => s.enabled).length],
+      ['维度', r.x.length + '×' + r.Y.length],
+      ['有效点', r.stats.reduce((n, s) => n + s.n, 0)],
+      ['步骤', steps.filter((s) => s.enabled).length],
     ]
-      .map(([k, v]) => '<span>' + k + '<b>' + v + '</b></span>')
+      .map(([k, v]) => '<div class="dw-kpi"><span>' + k + '</span><b>' + v + '</b></div>')
       .join('');
     $('Quality').classList.toggle('warn', r.issues.length > 0);
     renderSteps();
+    syncQuickControls();
     sync();
     plot();
   }
@@ -417,7 +1342,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
           (s, i) =>
             '<div><input aria-label="启用" type="checkbox" ' +
             (s.enabled ? 'checked' : '') +
-            '><button title="编辑参数">' +
+            '><button title="点击编辑此步参数">' +
             (i + 1) +
             ' · ' +
             D.ops[s.op] +
@@ -425,7 +1350,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
             [s.a, s.b].filter(Number.isFinite).join(' – ') +
             '</button><button aria-label="上移">↑</button><button aria-label="下移">↓</button><button aria-label="删除">×</button></div>',
         )
-        .join('') || '<p>原始数据 · 未应用运算</p>';
+        .join('') || '<p>当前为原始数据，未添加处理步骤</p>';
     [...$('Steps').children].forEach((el, i) => {
       if (!steps[i]) return;
       [...el.children].forEach(
@@ -454,6 +1379,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
               change(next);
             } finally {
               renderSteps();
+              syncQuickControls();
             }
           })),
       );
@@ -462,7 +1388,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
   }
   function hint() {
     const op = $('Op').value,
-      field =
+      fieldName =
         op === 'crop'
           ? '起点'
           : op === 'resample'
@@ -474,9 +1400,9 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
                 : /^(add|sub|mul|div)$/.test(op)
                   ? '常数'
                   : '';
-    $('A').parentElement.hidden = !field;
+    $('A').parentElement.hidden = !fieldName;
     $('B').parentElement.hidden = op !== 'crop';
-    $('A').parentElement.firstChild.textContent = field || '参数';
+    $('A').parentElement.firstChild.textContent = fieldName || '参数';
     $('Hint').textContent = op.startsWith('ref')
       ? '对所有选中列运算，包括参考列本身。'
       : op === 'hampel'
@@ -512,6 +1438,11 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     $('Visual').hidden = false;
     $('Table').hidden = true;
     mark('Plot');
+    syncViewPills();
+    syncWeakUI();
+    $('Collapse').hidden = true;
+  updateSwatch();
+    renderPinnedBar();
     const el = $('Chart');
     const narrow = el.clientWidth < 600;
     if (!chart) {
@@ -523,19 +1454,69 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
             return;
           }
           chart.resize();
-          $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 14 + 'px';
+          $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 'px';
         }
       }).observe(el);
-      chart.on('click', (e) => {
-        if (e.seriesType === 'heatmap') {
-          $('Position').value = chart.getOption().xAxis[e.seriesIndex].data[e.value[0]];
-          $('Series').selectedIndex = e.value[1];
+      const zr = chart.getZr();
+      zr.on('click', (ev) => {
+        if (dirty || !heatMeta) return;
+        const pt = [ev.offsetX, ev.offsetY];
+        for (let k = 0; k < 2; k++) {
+          if (!chart.containPixel({ gridIndex: k }, pt)) continue;
+          const coord = chart.convertFromPixel({ gridIndex: k }, pt);
+          if (!coord) continue;
+          const part = heatMeta.parts[k];
+          const ci = Math.max(0, Math.min(part.x.length - 1, Math.round(coord[0])));
+          const ri = Math.max(0, Math.min(part.Y.length - 1, Math.round(coord[1])));
+          $('Position').value = part.x[ci];
+          $('Series').selectedIndex = ri;
           plot();
+          return;
         }
+      });
+      zr.on('mousemove', (ev) => {
+        if (dirty || !heatMeta) return;
+        const pt = [ev.offsetX, ev.offsetY];
+        for (let k = 0; k < 2; k++) {
+          if (!chart.containPixel({ gridIndex: k }, pt)) continue;
+          const coord = chart.convertFromPixel({ gridIndex: k }, pt);
+          if (!coord) continue;
+          const part = heatMeta.parts[k];
+          const ci = Math.max(0, Math.min(part.x.length - 1, Math.round(coord[0])));
+          const ri = Math.max(0, Math.min(part.Y.length - 1, Math.round(coord[1])));
+          const xVal = part.x[ci];
+          const yCoord = heatMeta.coords[ri];
+          const vVal = part.Y[ri]?.[ci];
+          let extra = '';
+          if (heatMeta.same) {
+            const otherV = heatMeta.parts[1 - k].Y[ri]?.[ci];
+            extra = (k === 0 ? ' · 处理后 ' : ' · 原始 ') + num(otherV);
+          }
+          $('Read').textContent =
+            (k === 0 ? '[原始] ' : '[处理后] ') +
+            xTitle() +
+            ' = ' +
+            num(xVal) +
+            ' · ' +
+            mapping.second +
+            ' = ' +
+            yCoord +
+            ' · 强度 = ' +
+            num(vVal) +
+            extra;
+          return;
+        }
+        $('Read').textContent = defaultReadText;
+      });
+      zr.on('globalout', () => {
+        if (heatMeta) $('Read').textContent = defaultReadText;
       });
       el.ondblclick = () => {
         locked = false;
-        $('Lock').textContent = '锁定';
+        boxZoomOn = false;
+        lastPlotXKey = '';
+        $('Lock').textContent = '锁定缩放';
+        $('BoxZoom').setAttribute('aria-pressed', 'false');
         plot();
       };
       el.addEventListener(
@@ -580,12 +1561,35 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       grey = dark ? '#c3cedc' : '#59697b';
     const fontSize = +$('Font').value,
       width = +$('Width').value;
+    const useNonlinear = weakPeak && (weakMode === 'log' || weakMode === 'sqrt');
     const option = {
       backgroundColor: paper,
       animation: false,
       textStyle: { color: ink, fontSize },
-      tooltip: { trigger: 'axis', renderMode: 'richText', confine: true },
+      tooltip: {
+        trigger: 'axis',
+        renderMode: 'richText',
+        confine: true,
+        ...(useNonlinear
+          ? {
+              formatter: (params) => {
+                const arr = Array.isArray(params) ? params : [params];
+                if (!arr.length) return '';
+                const head = arr[0].axisValueLabel ?? (Array.isArray(arr[0].value) ? num(arr[0].value[0]) : '');
+                const lines = arr.map((p) => {
+                  const rawV = Array.isArray(p.value) && p.value.length >= 3 ? p.value[2] : p.value?.[1];
+                  return p.seriesName + ': ' + num(rawV);
+                });
+                return head + '\n' + lines.join('\n');
+              },
+            }
+          : {}),
+      },
       legend: { show: $('Legend').checked, type: 'scroll', top: 3, textStyle: { color: ink } },
+      toolbox: {
+        show: false,
+        feature: { dataZoom: { yAxisIndex: 'all', xAxisIndex: 'all' } },
+      },
       grid: [],
       xAxis: [],
       yAxis: [],
@@ -607,8 +1611,10 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       return gridIndex;
     }
     const pair = (x, y) => x.map((v, i) => [v, Number.isFinite(y[i]) ? y[i] : null]);
+    const plottedYArrays = [];
     let idx = 0;
     function line(name, x, y, color, dash = 'solid') {
+      plottedYArrays.push(y);
       option.series.push({
         name,
         type: 'line',
@@ -619,21 +1625,37 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         lineStyle: { width, type: dash },
         itemStyle: { color },
         data: pair(x, y),
+        _rawX: x,
+        _rawY: y,
       });
     }
     $('Pin').textContent = pins.includes(j) ? '取消固定' : '固定对比';
     const label = axisLabel(mapping.value, r.unit),
       raw = r.original;
     const same = r.x.length === raw.x.length && r.x.every((v, i) => raw.x[i] === v) && r.unit === mapping.unit;
-    const palette = ['#0c9788', '#b67019', '#9967cf', '#b64373'];
+    // Slice raw matrix to match the processed X interval so both heatmaps share the exact same X & Z scale for comparison
+    let rawView = raw;
+    if (r.x.length < raw.x.length && r.x.length >= 2) {
+      const xLo = Math.min(r.x[0], r.x.at(-1)),
+        xHi = Math.max(r.x[0], r.x.at(-1));
+      const keepIdx = [];
+      for (let i = 0; i < raw.x.length; i++) {
+        if (raw.x[i] >= xLo && raw.x[i] <= xHi) keepIdx.push(i);
+      }
+      if (keepIdx.length >= 2) {
+        rawView = {
+          x: keepIdx.map((i) => raw.x[i]),
+          Y: raw.Y.map((y) => keepIdx.map((i) => y[i])),
+        };
+      }
+    }
+    const alignedHeat =
+      rawView.x.length === r.x.length && rawView.x.every((v, i) => v === r.x[i]) && r.unit === mapping.unit;
+    heatMeta = null;
     if (heat) {
-      const colors = {
-        viridis: ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'],
-        cividis: ['#00224e', '#434e6c', '#7c7b78', '#bcae6c', '#fee838'],
-        gray: ['#171717', '#fafafa'],
-      }[$('Palette').value];
-      const sep = split + '%';
-      const ranges = [raw.Y, r.Y].map((Y) => {
+      const paletteName = $('Palette').value;
+      const colors = COLORMAPS[paletteName] || COLORMAPS.viridis;
+      const ranges = [rawView.Y, r.Y].map((Y) => {
         let min = Infinity,
           max = -Infinity;
         for (const y of Y)
@@ -648,37 +1670,50 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ranges.fill([Math.min(...ranges.map((v) => v[0])), Math.max(...ranges.map((v) => v[1]))]);
       option.visualMap = [];
       option.title = [];
-      option.tooltip.trigger = 'item';
-      [raw, r].forEach((part, k) => {
+      heatMeta = { parts: [rawView, r], coords: r.coords, same: alignedHeat };
+      [rawView, r].forEach((part, k) => {
         const h = axes(k ? '52%' : '2%', k ? '2%' : '52%', 36, 100 - split + '%', '');
         const nx = part.x.length,
-          ny = part.Y.length,
-          step = Math.ceil((nx * ny) / 120000);
-        const cols = part.x.map((_, i) => i).filter((i) => i % step === 0);
-        const data = [];
-        part.Y.forEach((y, c) =>
-          cols.forEach((i, p) => {
-            if (Number.isFinite(y[i])) data.push([p, c, y[i]]);
-          }),
-        );
+          ny = part.Y.length;
         const [min, max] = ranges[k];
+        let vMin = min,
+          vMax = max;
+        if (weakPeak) {
+          if (weakMode === 'clip') {
+            [vMin, vMax] = percentileBounds(part.Y, 0.02, 0.95);
+          } else if (weakMode === 'cap') {
+            vMax = min + (max - min) * (weakCap / 100);
+          } else if (useNonlinear) {
+            vMin = 0;
+            vMax = mapWeakVal(max, min, weakMode);
+          }
+        }
+        const bitmap = buildHeatmapCanvas(part, vMin, vMax, min, useNonlinear, weakMode, paletteName);
+        const modeTag = weakPeak
+          ? weakMode === 'log'
+            ? ' · Log 弱峰'
+            : weakMode === 'sqrt'
+              ? ' · Sqrt 弱峰'
+              : weakMode === 'clip'
+                ? ' · 2–95% 裁切'
+                : ' · 上限 ' + weakCap + '%'
+          : '';
         option.title.push({
           left: k ? '52%' : '2%',
-          top: 4,
+          top: 6,
           text:
-            (k ? '处理后' : '原始') +
-            (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) + '  ' + num(min) + ' – ' + num(max)) +
-            (step > 1 ? ' · 1/' + step + ' 抽样' : ''),
-          textStyle: { color: ink, fontSize: 12 },
+            (k ? '处理后矩阵' : '原始矩阵') +
+            (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) + '  ' + num(min) + ' – ' + num(max) + modeTag),
+          textStyle: { color: ink, fontSize: 12, fontWeight: 600 },
         });
         Object.assign(option.xAxis[h], {
           type: 'category',
-          data: cols.map((i) => String(part.x[i])),
-          name: narrow ? '' : xTitle() + ' · 等列宽',
+          data: part.x.map(String),
+          name: narrow ? '' : xTitle(),
           axisLabel: {
             fontSize: 11,
             hideOverlap: true,
-            interval: Math.floor(cols.length / (narrow ? 3 : 7)),
+            interval: Math.max(0, Math.floor(nx / (narrow ? 3 : 7))),
             formatter: (v) => Number(Number(v).toPrecision(4)).toString(),
           },
         });
@@ -686,7 +1721,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
           type: 'category',
           data: r.coords.map(String),
           name: mapping.second,
-          nameGap: 2,
+          nameGap: 4,
           axisLabel: {
             fontSize: 11,
             interval: 'auto',
@@ -697,36 +1732,42 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
           },
         });
         option.series.push({
-          type: 'heatmap',
-          progressive: 0,
+          type: 'custom',
+          silent: true,
+          clip: true,
+          animation: false,
           xAxisIndex: h,
           yAxisIndex: h,
-          data,
-          tooltip: {
-            formatter: (p) =>
-              xTitle() +
-              ' ' +
-              part.x[cols[p.value[0]]] +
-              '\n' +
-              mapping.second +
-              ' ' +
-              r.coords[p.value[1]] +
-              '\n' +
-              p.value[2],
+          data: [0],
+          renderItem: (_params, api) => {
+            const cell = api.size([1, 1]);
+            const tl = api.coord([0, ny - 1]);
+            const br = api.coord([nx - 1, 0]);
+            return {
+              type: 'image',
+              silent: true,
+              style: {
+                image: bitmap,
+                x: tl[0] - cell[0] / 2,
+                y: tl[1] - cell[1] / 2,
+                width: Math.max(1, br[0] - tl[0] + cell[0]),
+                height: Math.max(1, br[1] - tl[1] + cell[1]),
+              },
+            };
           },
         });
         option.visualMap.push({
           show: !narrow,
           orient: 'horizontal',
           left: k ? '82%' : '32%',
-          top: 3,
+          top: 4,
           itemWidth: 8,
           itemHeight: Math.min(100, el.clientWidth * 0.11),
           calculable: false,
           hoverLink: false,
           text: ['', ''],
-          min,
-          max: max === min ? min + 1 : max,
+          min: vMin,
+          max: vMax === vMin ? vMin + 1 : vMax,
           seriesIndex: k,
           inRange: { color: colors },
         });
@@ -734,10 +1775,10 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       idx = axes('3%', '3%', split + 10 + '%', 32, narrow ? '' : label);
       option.legend.top = split + 2 + '%';
       if (narrow) option.legend.show = false;
-      $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 14 + 'px';
+      $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 'px';
     } else idx = axes('3%', '3%', 52, 34, label);
     $('Split').hidden = !heat;
-    if (heat && same) {
+    if (heat && alignedHeat) {
       option.axisPointer = { link: [{ xAxisIndex: [0, 1] }, { yAxisIndex: [0, 1] }] };
       for (let i = 0; i < 2; i++) {
         option.xAxis[i].axisPointer = { show: true, type: 'line' };
@@ -750,7 +1791,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       if (!$('Angles').checked || !mapping.row || !coords.every(Number.isFinite) || !Number.isFinite(pos)) {
         $('View').value = 'heat';
         plot();
-        note('请先确认光学偏振角坐标行，并填写切片 X');
+        note('请先在左侧勾选光学偏振角并填写切片 X');
         return;
       }
       const i = r.x.reduce((k, t, j) => (Math.abs(t - pos) < Math.abs(r.x[k] - pos) ? j : k), 0);
@@ -799,25 +1840,44 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       Object.assign(option.yAxis[idx], { min: -bound, max: bound });
       line('原始 − 处理', r.x, y, blue);
     } else {
-      if (mapping.unit === r.unit) line('原始', raw.x, raw.Y[j], grey, 'dashed');
+      if (mapping.unit === r.unit) {
+        if (r.x.length < raw.x.length) {
+          const xLo = Math.min(r.x[0], r.x.at(-1)),
+            xHi = Math.max(r.x[0], r.x.at(-1));
+          const rx = [],
+            ry = [];
+          for (let i = 0; i < raw.x.length; i++) {
+            if (raw.x[i] >= xLo && raw.x[i] <= xHi) {
+              rx.push(raw.x[i]);
+              ry.push(raw.Y[j][i]);
+            }
+          }
+          if (rx.length) line('原始', rx, ry, grey, 'dashed');
+        } else {
+          line('原始', raw.x, raw.Y[j], grey, 'dashed');
+        }
+      }
+      if (mapping.unit === r.unit && r.baseline?.[j] && $('ShowBaseline').checked) {
+        line('扣除基线', r.x, r.baseline[j], '#f59e0b', 'dashed');
+      }
       line('处理 · ' + mapping.names[j], r.x, r.Y[j], blue);
       const others = view === 'multi' ? r.Y.map((_, i) => i).slice(0, 32) : pins;
       others.forEach((c, k) => {
         if (c !== j)
-          line(c + 1 + ' · ' + mapping.names[c], r.x, r.Y[c], palette[k % 4], k % 2 ? 'dotted' : 'solid');
+          line(c + 1 + ' · ' + mapping.names[c], r.x, r.Y[c], PIN_COLORS[k % 4], k % 2 ? 'dotted' : 'solid');
       });
       if (same)
-        for (const [op, symbol, color] of [
-          ['hampel', 'diamond', '#df4d42'],
-          ['linear', 'triangle', '#159681'],
-          ['pchip', 'triangle', '#159681'],
+        for (const [pred, labelName, symbol, color] of [
+          [(op) => op === 'hampel' || op.startsWith('out_'), '去尖峰', 'diamond', '#df4d42'],
+          [(op) => op === 'linear', '线性补缺', 'triangle', '#159681'],
+          [(op) => op === 'pchip', 'PCHIP 补缺', 'triangle', '#159681'],
         ]) {
           const data = r.changes
-            .filter((c) => c[1] === op && c[3] === mapping.ys[j] + 1)
+            .filter((c) => pred(c[1]) && c[3] === mapping.ys[j] + 1)
             .map((c) => [c[4], c[6]]);
           if (data.length)
             option.series.push({
-              name: D.ops[op] + ' · 步骤值',
+              name: labelName + ' · 修正点',
               type: 'scatter',
               symbol,
               itemStyle: { color },
@@ -827,14 +1887,50 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
             });
         }
     }
-    const zoom = locked ? chart.getOption()?.dataZoom : null;
+    if (weakPeak && view !== 'resid' && plottedYArrays.length) {
+      let yMin = Infinity,
+        yMax = -Infinity;
+      for (const arr of plottedYArrays) {
+        for (const v of arr) {
+          if (Number.isFinite(v)) {
+            if (v < yMin) yMin = v;
+            if (v > yMax) yMax = v;
+          }
+        }
+      }
+      if (Number.isFinite(yMin) && Number.isFinite(yMax) && yMax > yMin) {
+        if (useNonlinear) {
+          for (const s of option.series) {
+            if (s.type === 'line' && s._rawX && s._rawY) {
+              s.data = s._rawX.map((xv, k) => [xv, mapWeakVal(s._rawY[k], yMin, weakMode), s._rawY[k]]);
+            } else if (s.type === 'scatter' && s.yAxisIndex === idx) {
+              s.data = s.data.map(([xv, yv]) => [xv, mapWeakVal(yv, yMin, weakMode), yv]);
+            }
+          }
+          option.yAxis[idx].name =
+            (option.yAxis[idx].name ? option.yAxis[idx].name + ' ' : '') +
+            (weakMode === 'log' ? '[Log10 弱峰]' : '[Sqrt 弱峰]');
+        } else if (weakMode === 'clip') {
+          const [lo, hi] = percentileBounds(plottedYArrays, 0.02, 0.95);
+          option.yAxis[idx].min = lo;
+          option.yAxis[idx].max = hi;
+        } else if (weakMode === 'cap') {
+          option.yAxis[idx].min = yMin;
+          option.yAxis[idx].max = yMin + (yMax - yMin) * (weakCap / 100);
+        }
+      }
+    }
+    const curXKey = view + '|' + r.x.length + '|' + r.x[0] + '|' + r.x.at(-1);
+    const keepZoom = locked || (curXKey === lastPlotXKey && chart.getOption()?.dataZoom?.length);
+    const zoom = keepZoom ? chart.getOption()?.dataZoom : null;
+    lastPlotXKey = curXKey;
     option.dataZoom = ['x', 'y'].map((a, i) => ({
       type: 'inside',
       [a + 'AxisIndex']: [idx],
       filterMode: 'none',
       zoomOnMouseWheel: false,
       moveOnMouseWheel: false,
-      moveOnMouseMove: !locked,
+      moveOnMouseMove: !locked && !boxZoomOn,
       start: zoom?.[i]?.start ?? 0,
       end: zoom?.[i]?.end ?? 100,
     }));
@@ -846,7 +1942,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
           filterMode: 'none',
           zoomOnMouseWheel: false,
           moveOnMouseWheel: false,
-          moveOnMouseMove: !locked,
+          moveOnMouseMove: !locked && !boxZoomOn,
           start: zoom?.[i + 2]?.start ?? 0,
           end: zoom?.[i + 2]?.end ?? 100,
         });
@@ -854,11 +1950,23 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     chart.narrowMode = narrow;
     chart.resize();
     chart.setOption(option, true);
-    $('Read').textContent =
+    if (heat) $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 'px';
+    if (boxZoomOn) {
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true });
+    }
+    defaultReadText =
+      (weakPeak && view !== 'resid'
+        ? '弱峰视图（' +
+          ({ log: '对数 Log10', sqrt: '平方根 Sqrt', clip: '分位裁切 2–95%', cap: '压顶上限 ' + weakCap + '%' }[
+            weakMode
+          ]) +
+          '，悬停读数为原始强度）· '
+        : '') +
       (r.stats[j].n < r.x.length ? '缺失值 ' + (r.x.length - r.stats[j].n) + ' 处，留空显示 · ' : '') +
       (view === 'multi' && r.Y.length > 32 ? '叠加前 32 列及当前列 · ' : '') +
-      (heat ? '点击热图选列，双图按行列比例联动 · ' : '') +
+      (heat ? '悬停热图查看实时读数，点击切换切片列与 X 位置 · ' : '') +
       '滚轮缩放曲线 · Shift 仅 Y · Alt 仅 X · 双击重置';
+    $('Read').textContent = defaultReadText;
   }
   function statistics(r, m) {
     return [
@@ -882,18 +1990,86 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       ...r.x.map((x, i) => [x, ...r.Y.map((y) => y[i])]),
     ];
   }
+  function summarizeSteps(stepList) {
+    const active = (stepList || []).filter((s) => s.enabled);
+    if (!active.length) return '原始数据（未启用滤波或扣背景）';
+    return active
+      .map((s) => {
+        const label = D.ops[s.op] || s.op;
+        const ps = [s.a, s.b].filter(Number.isFinite);
+        return ps.length ? label + '(' + ps.join(', ') + ')' : label;
+      })
+      .join(' → ');
+  }
+  function sheetTabRole(name) {
+    if (/^Group_1$/i.test(name)) return 1;
+    if (/^Group_2$/i.test(name)) return 2;
+    if (/^Group_3$/i.test(name)) return 3;
+    if (/^Groups_Mean_Matrix$/i.test(name)) return 'mean';
+    return 'filtered';
+  }
+  function outlierSummaryRows(r, m, sheetName = '') {
+    const outCounts = new Array(m.ys.length).fill(0);
+    const colToIdx = new Map(m.ys.map((c, idx) => [c + 1, idx]));
+    for (const ch of r.changes) {
+      if (ch[1] === 'hampel' || String(ch[1]).startsWith('out_')) {
+        const j = colToIdx.get(ch[3]);
+        if (j != null) outCounts[j]++;
+      }
+    }
+    const nPts = Math.max(1, r.x.length);
+    const sameGrid = r.x.length === r.original.x.length && r.x.every((v, i) => v === r.original.x[i]);
+    return m.names.map((name, j) => {
+      let rms = null;
+      if (sameGrid) {
+        let sq = 0,
+          cnt = 0;
+        for (let i = 0; i < r.x.length; i++) {
+          const a = r.original.Y[j][i],
+            b = r.Y[j][i];
+          if (Number.isFinite(a) && Number.isFinite(b)) {
+            sq += (a - b) ** 2;
+            cnt++;
+          }
+        }
+        if (cnt > 0) rms = Math.sqrt(sq / cnt);
+      }
+      const row = [j + 1, name, r.coords[j], outCounts[j], Number(((outCounts[j] / nPts) * 100).toFixed(3)), rms];
+      return sheetName ? [sheetName, ...row] : row;
+    });
+  }
   function workbook(r, m, t) {
     const groups = [...new Set(m.groups.filter(Boolean))],
       roles = ['axis', ...m.groups.map((g) => (g ? groups.indexOf(g) + 1 : 'filtered'))];
     const rows = processed(r, m);
     const tabs = [];
-    function add(name, data, tabRole = 'support', columnRoles) {
-      tabs.push({ name, rows: data, freezeAxis: true, tabRole, columnRoles });
+    function add(name, data, tabRole = 'support', columnRoles, headerRows = 1) {
+      tabs.push({ name, rows: data, freezeAxis: true, tabRole, columnRoles, headerRows });
     }
+    const summaryText = summarizeSteps(steps);
+    const hasBaseline = Array.isArray(r.baseline) && r.baseline.length === r.Y.length;
+    const sparseChanges = r.changes.filter(
+      (c) => c[1] === 'hampel' || String(c[1]).startsWith('out_') || c[1] === 'linear' || c[1] === 'pchip',
+    );
+    const sheetGuide = [
+      'Overview: 数据来源、算法参数与工作表导览',
+      'Processed_Data: 处理后光谱矩阵（可直接导入 OriginPro 绘二维图）',
+      hasBaseline ? 'Baseline_Curves: 扣背景算法拟合的逐列基线曲线' : '',
+      'Outlier_Summary: 各列异常点剔除计数、占比与 RMS 残差',
+      'Statistics: 各序列基本统计量',
+      groups.length ? 'Mean_Summary: 同组重复序列均值与标准误' : '',
+      'Raw_Data: 未经修改的原始输入表',
+      'Processing_Log: 完整处理步骤与时间戳溯源',
+    ]
+      .filter(Boolean)
+      .join('；');
     add(
       'Overview',
       [
         ['Field', 'Value'],
+        ['Processing_Status', steps.some((s) => s.enabled) ? 'FILTERED / 已处理' : 'RAW / 原始数据'],
+        ['Processing_Summary', summaryText],
+        ['Workbook_Sheet_Guide', sheetGuide],
         ['File', book.fileName],
         ['SHA256', book.hash],
         ['Sheet', t.name],
@@ -901,7 +2077,9 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ['Source_Metadata', JSON.stringify(book.origin || {})],
         ['Spectral_Mode', $('Mode').value],
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-        ['Version', parent.POLARISVIEW_VERSION || '9.0.0'],
+        ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
+        ['Outlier_And_Gap_Edits', sparseChanges.length],
+        ['Version', parent.POLARISVIEW_VERSION || '9.1.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -912,9 +2090,26 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       ],
       'reference',
     );
-    add('Raw_Data', t.rows);
-    add('Processed_Data', rows, 'filtered', roles);
-    tabs.at(-1).headerRows = m.row ? 2 : 1;
+    add('Processed_Data', rows, sheetTabRole(t.name), roles, m.row ? 2 : 1);
+    if (hasBaseline) {
+      const baseRows = [
+        [axisLabel(m.title, m.xUnit), ...m.names.map((n) => axisLabel(n + ' Baseline', m.unit))],
+        ...(m.row
+          ? [
+              [
+                $('Angles').checked ? 'Angle_deg' : m.second,
+                ...r.coords.map((c) => ($('Angles').checked ? D.num(c) : c)),
+              ],
+            ]
+          : []),
+        ...r.x.map((x, i) => [x, ...r.baseline.map((b) => b[i])]),
+      ];
+      add('Baseline_Curves', baseRows, 'baseline', ['axis', ...m.names.map(() => 'baseline')], m.row ? 2 : 1);
+    }
+    add('Outlier_Summary', [
+      ['Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual'],
+      ...outlierSummaryRows(r, m),
+    ]);
     add('Statistics', statistics(r, m));
     if (groups.length) {
       const members = groups.map((g) => m.groups.flatMap((v, i) => (v === g ? [i] : [])));
@@ -934,15 +2129,16 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ['axis', ...groups.flatMap((_, i) => Array(4).fill(i + 1))],
       );
     }
+    add('Raw_Data', t.rows);
     add('Quality_Report', [['Row', 'Column', 'Issue'], ...r.issues]);
     add('Row_Map', [
       ['X', m.transpose ? 'Source columns' : 'Source rows'],
       ...r.x.map((v, i) => [v, r.ids[i] ?? 'resampled']),
     ]);
-    if (r.changes.length)
+    if (sparseChanges.length)
       add('Modified_Points', [
         ['Step', 'Operation', 'Input row', 'Input column', 'X', 'Before', 'After'],
-        ...r.changes,
+        ...sparseChanges.slice(0, 50000),
       ]);
     add('Processing_Log', [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...r.log]);
     return tabs;
@@ -1025,32 +2221,67 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ['Overview', 'Processing_Params'].includes(t.name) &&
         t.rows.some((r) => ['Source', 'Data_Type'].includes(r[0]) && /simulation|模拟|示例/i.test(r[1])),
     );
-    const preferred = sheets.findIndex(
-      (t) => t.name === 'Raw_Data' && t.rows.length >= 2 && t.rows.some((r) => r.length >= 2),
-    );
-    start({ fileName: file.name, hash, sheets, demo }, null, [], preferred >= 0 ? preferred : index);
+    const isMetaSheet = (name) =>
+      /^(Overview|Processing_Params|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
+        String(name || '').trim(),
+      );
+    const hasData = (t) => t.rows.length >= 2 && t.rows.some((r) => r.length >= 2);
+    const preferredOrder = ['Group_1', 'Groups_Mean_Matrix', 'Processed_Spectrum_Matrix', 'Filtered_Data', 'Raw_Data'];
+    let preferred = -1;
+    for (const targetName of preferredOrder) {
+      const idx = sheets.findIndex((t) => t.name === targetName && hasData(t));
+      if (idx >= 0) {
+        preferred = idx;
+        break;
+      }
+    }
+    if (preferred < 0) preferred = sheets.findIndex((t) => !isMetaSheet(t.name) && hasData(t));
+    if (preferred < 0) preferred = index;
+    start({ fileName: file.name, hash, sheets, demo }, null, [], preferred);
   }
   function polarDemo() {
     ++request;
     const angles = Array.from({ length: 37 }, (_, i) => 10 * i);
-    const rows = [
+    const header = [
       ['X', ...angles.map((a) => a + '°')],
       ['Angle_deg', ...angles],
     ];
-    for (let i = 0; i < 321; i++) {
-      const x = i / 40;
-      rows.push([
-        x,
-        ...angles.map((deg) => {
-          const a = (deg * Math.PI) / 180;
-          return (
-            0.05 * x +
-            0.12 +
-            Math.exp(-((x - 3) ** 2) / 0.48) * (0.2 + Math.cos(a - 0.4) ** 2) +
-            0.6 * Math.exp(-((x - 5.8) ** 2) / 0.28) * (0.3 + Math.sin(a + 0.15) ** 2) +
-            0.02 * Math.cos(17 * x + 4 * a)
-          );
-        }),
+    const makeGroupRows = (groupIdx) => {
+      const rows = header.map((r) => r.slice());
+      const bgSlope = 0.05 + groupIdx * 0.018;
+      const noiseAmp = [0.015, 0.032, 0.055][groupIdx];
+      const phaseShift = [0, 0.03, -0.05][groupIdx];
+      for (let i = 0; i < 321; i++) {
+        const x = i / 40;
+        rows.push([
+          x,
+          ...angles.map((deg, c) => {
+            const a = (deg * Math.PI) / 180;
+            let val =
+              bgSlope * x +
+              0.12 +
+              0.04 * groupIdx +
+              Math.exp(-((x - 3) ** 2) / 0.48) * (0.2 + Math.cos(a - 0.4 + phaseShift) ** 2) +
+              0.6 * Math.exp(-((x - 5.8) ** 2) / 0.28) * (0.3 + Math.sin(a + 0.15) ** 2) +
+              0.08 * Math.exp(-((x - 4.4) ** 2) / 0.12) * (0.15 + Math.cos(a + 0.7) ** 2) +
+              noiseAmp * Math.cos(17 * x + 4 * a + groupIdx * 1.9);
+            // Add realistic cosmic spikes in Group_2 and Group_3 so user can compare despiking & pick best group
+            if (groupIdx === 1 && i === 152 && c === 10) val += 2.6;
+            if (groupIdx === 2 && ((i === 95 && c === 6) || (i === 210 && c === 22))) val += 3.4;
+            return val;
+          }),
+        ]);
+      }
+      return rows;
+    };
+    const g1 = makeGroupRows(0);
+    const g2 = makeGroupRows(1);
+    const g3 = makeGroupRows(2);
+    const meanRows = header.map((r) => r.slice());
+    for (let i = 2; i < g1.length; i++) {
+      meanRows.push([
+        g1[i][0],
+        ...angles.map((_, c) => (g1[i][c + 1] + g2[i][c + 1] + g3[i][c + 1]) / 3),
       ]);
     }
     const m = {
@@ -1067,10 +2298,22 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       row: 2,
       second: '光学角 (°)',
       ys: angles.map((_, i) => i + 1),
-      names: rows[0].slice(1),
+      names: header[0].slice(1),
       groups: angles.map(() => ''),
     };
-    start({ fileName: 'Polarization_demo.csv', demo: true, sheets: [{ name: 'Data', rows }] }, m);
+    start(
+      {
+        fileName: 'Polarization_demo.csv',
+        demo: true,
+        sheets: [
+          { name: 'Group_1', rows: g1 },
+          { name: 'Group_2', rows: g2 },
+          { name: 'Group_3', rows: g3 },
+          { name: 'Groups_Mean_Matrix', rows: meanRows },
+        ],
+      },
+      m,
+    );
     $('Position').value = '3';
     $('View').value = 'profile';
     plot();
@@ -1122,7 +2365,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.0.0',
+      version: parent.POLARISVIEW_VERSION || '9.1.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -1232,7 +2475,220 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       if (p.locked) $('Lock').click();
     }
   }
+
+  /* ── Quick Pipeline Event Bindings ── */
+  $('Preset').onchange = guard(() => {
+    const key = $('Preset').value;
+    $('Preset').value = '';
+    if (!key || !Object.hasOwn(PRESETS, key)) return;
+    D.check(!dirty, '请先应用映射');
+    const now = new Date().toISOString();
+    const keepCrop = key !== 'raw' ? steps.filter((s) => s.op === 'crop' && s.enabled) : [];
+    const next = [...keepCrop, ...PRESETS[key].map((s) => ({ ...s, enabled: true, time: now }))];
+    change(next);
+  });
+
+  function applyQuickCrop() {
+    if (!$('QCrop').checked) {
+      upsertQuickStep('crop', null);
+      return;
+    }
+    const lo = $('QCropMin').valueAsNumber;
+    const hi = $('QCropMax').valueAsNumber;
+    D.check(Number.isFinite(lo) && Number.isFinite(hi) && lo < hi, '请填写递增的 X 裁剪区间');
+    upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
+  }
+  const debouncedCrop = debounce(() => {
+    if (!$('QCrop').checked) return;
+    const lo = $('QCropMin').valueAsNumber;
+    const hi = $('QCropMax').valueAsNumber;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi) return;
+    try {
+      note();
+      upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
+    } catch (e) {
+      note(e.message);
+    }
+  }, 140);
+  $('QCrop').onchange = guard(applyQuickCrop);
+  $('QCropMin').oninput = debouncedCrop;
+  $('QCropMax').oninput = debouncedCrop;
+  $('QCropMin').onchange = guard(() => {
+    if ($('QCrop').checked) applyQuickCrop();
+  });
+  $('QCropMax').onchange = guard(() => {
+    if ($('QCrop').checked) applyQuickCrop();
+  });
+  $('QCropFull').onclick = guard(() => {
+    D.check(!dirty && result?.original?.x?.length, '请先载入数据');
+    const q = D.stats(result.original.x);
+    $('QCropMin').value = roundOutward(q.min, -1);
+    $('QCropMax').value = roundOutward(q.max, 1);
+    if ($('QCrop').checked) applyQuickCrop();
+  });
+  $('QCropFromView').onclick = guard(() => {
+    D.check(!dirty && result?.x?.length && chart, '请先载入数据并打开图表');
+    const dz = chart.getOption()?.dataZoom || [];
+    const xDz = dz.length >= 4 ? dz[2] : dz[0];
+    const startPct = xDz?.start ?? 0;
+    const endPct = xDz?.end ?? 100;
+    const xs = result.x;
+    const i0 = Math.max(0, Math.min(xs.length - 1, Math.floor((xs.length - 1) * (startPct / 100))));
+    const i1 = Math.max(0, Math.min(xs.length - 1, Math.ceil((xs.length - 1) * (endPct / 100))));
+    const lo = Math.min(xs[i0], xs[i1]);
+    const hi = Math.max(xs[i0], xs[i1]);
+    D.check(Number.isFinite(lo) && Number.isFinite(hi) && lo < hi, '当前视图范围不足两点');
+    $('QCrop').checked = true;
+    $('QCropMin').value = roundOutward(lo, -1);
+    $('QCropMax').value = roundOutward(hi, 1);
+    applyQuickCrop();
+  });
+
+  function applyQuickOut() {
+    const op = $('QOutMode').value;
+    if (op === 'off') {
+      upsertQuickStep('hampel', null);
+      return;
+    }
+    const algo = D.algorithms[op];
+    let a = algo?.p1 ? $('QOutA').valueAsNumber : null;
+    if (algo?.window && Number.isFinite(a)) {
+      a = Math.max(3, Math.round(a));
+      if (a % 2 === 0) a += 1;
+      if (document.activeElement !== $('QOutA')) $('QOutA').value = a;
+    }
+    const b = algo?.p2 ? $('QOutB').valueAsNumber : null;
+    const passes = Math.max(1, Math.min(4, Math.round($('QOutPasses').valueAsNumber || 1)));
+    const fill = $('QOutFill').value || 'pchip';
+    upsertQuickStep('hampel', { op, a, b, passes, fill });
+  }
+  const debouncedOut = debounce(guard(applyQuickOut), 140);
+  $('QOutMode').onchange = guard(() => {
+    const op = $('QOutMode').value;
+    $('QOutBody').hidden = op === 'off';
+    $('QOutExtra').hidden = op === 'off' || op === 'out_whitaker';
+    updateQuickAlgoUI('QOut', op);
+    applyQuickOut();
+  });
+  $('QOutA').oninput = debouncedOut;
+  $('QOutB').oninput = debouncedOut;
+  $('QOutA').onchange = guard(applyQuickOut);
+  $('QOutB').onchange = guard(applyQuickOut);
+  $('QOutPasses').onchange = guard(applyQuickOut);
+  $('QOutFill').onchange = guard(applyQuickOut);
+  $('QOutChips').onclick = guard((e) => {
+    const btn = e.target.closest('[data-thresh]');
+    if (!btn) return;
+    const val = +btn.dataset.thresh;
+    const op = $('QOutMode').value;
+    if (op === 'off') return;
+    if (op === 'out_whitaker' || op === 'out_median') {
+      $('QOutA').value = op === 'out_whitaker' ? Math.round(val * 1.8 * 10) / 10 : val;
+    } else if (op === 'out_iqr') {
+      $('QOutB').value = Math.round(val * 0.6 * 10) / 10;
+    } else {
+      $('QOutB').value = val;
+    }
+    applyQuickOut();
+  });
+
+  function applyQuickBg() {
+    const op = $('QBgMode').value;
+    if (op === 'off') {
+      upsertQuickStep('bg', null);
+      return;
+    }
+    if (op === 'baseline') {
+      upsertQuickStep('bg', { op: 'baseline', a: null, b: null });
+      return;
+    }
+    const algo = D.algorithms[op];
+    upsertQuickStep('bg', {
+      op,
+      a: algo?.p1 ? $('QBgA').valueAsNumber : null,
+      b: algo?.p2 ? $('QBgB').valueAsNumber : null,
+    });
+  }
+  $('QBgMode').onchange = guard(() => {
+    const op = $('QBgMode').value;
+    updateQuickAlgoUI('QBg', op);
+    applyQuickBg();
+  });
+  const debouncedBg = debounce(guard(applyQuickBg), 140);
+  const debouncedSmooth = debounce(guard(applyQuickSmooth), 140);
+  $('QBgA').oninput = debouncedBg;
+  $('QBgB').oninput = debouncedBg;
+  $('QBgA').onchange = guard(applyQuickBg);
+  $('QBgB').onchange = guard(applyQuickBg);
+
+  function applyQuickSmooth() {
+    const op = $('QSmoothMode').value;
+    if (op === 'off') {
+      upsertQuickStep('smooth', null);
+      return;
+    }
+    if (op === 'smooth') {
+      let w = Math.round($('QSmoothA').valueAsNumber || 7);
+      if (w < 3) w = 3;
+      if (w % 2 === 0) w += 1;
+      $('QSmoothA').value = w;
+      upsertQuickStep('smooth', { op: 'smooth', a: w, b: null });
+      return;
+    }
+    const algo = D.algorithms[op];
+    let a = algo?.p1 ? $('QSmoothA').valueAsNumber : null;
+    if (algo?.window && Number.isFinite(a)) {
+      a = Math.max(3, Math.round(a));
+      if (a % 2 === 0) a += 1;
+      $('QSmoothA').value = a;
+    }
+    upsertQuickStep('smooth', {
+      op,
+      a,
+      b: algo?.p2 ? $('QSmoothB').valueAsNumber : null,
+    });
+  }
+  $('QSmoothMode').onchange = guard(() => {
+    const op = $('QSmoothMode').value;
+    updateQuickAlgoUI('QSmooth', op);
+    applyQuickSmooth();
+  });
+  $('QSmoothA').oninput = debouncedSmooth;
+  $('QSmoothB').oninput = debouncedSmooth;
+  $('QSmoothA').onchange = guard(applyQuickSmooth);
+  $('QSmoothB').onchange = guard(applyQuickSmooth);
+
+  $('QSmoothChips').onclick = guard((e) => {
+    const btn = e.target.closest('.dw-chip');
+    if (!btn) return;
+    const mult = +btn.dataset.strength;
+    const op = $('QSmoothMode').value;
+    if (op === 'off') return;
+    if (op === 'smooth') {
+      let w = Math.max(3, Math.round(7 * mult));
+      if (w % 2 === 0) w += 1;
+      $('QSmoothA').value = w;
+    } else {
+      const algo = D.algorithms[op];
+      if (!algo?.p1) return;
+      let val = algo.p1.def * mult;
+      if (algo.window) {
+        val = Math.max(algo.p1.min, Math.min(algo.p1.max, Math.round(val)));
+        if (val % 2 === 0) val += 1;
+      } else if (algo.p1.int) {
+        val = Math.max(algo.p1.min, Math.min(algo.p1.max, Math.round(val)));
+      } else {
+        val = Math.max(algo.p1.min, Math.min(algo.p1.max, Number(val.toPrecision(3))));
+      }
+      $('QSmoothA').value = val;
+    }
+    applyQuickSmooth();
+  });
+
+  /* ── Standard Controls Event Bindings ── */
   click('Choose', () => $('File').click());
+  click('WelcomePull', () => $('Pull').click());
+  click('WelcomePolar', () => $('Polar').click());
   click('Open', () => $('File').click());
   $('File').onchange = guard(() => {
     const file = $('File').files[0];
@@ -1248,13 +2704,57 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
   click('Polar', polarDemo);
   click('Try', demo);
   $('Sheet').onchange = guard(() => {
+    const idx = $('Sheet').selectedIndex;
+    const prevSteps = steps.slice();
     state.rawRows = sheet().rows;
-    dirty = true;
-    sync();
-    steps = [];
-    renderSteps();
-    $('Mapping').open = true;
+    if (!dirty && mapping) {
+      try {
+        const next = compute(sheet().rows, mapping, prevSteps);
+        result = next;
+        analysis = null;
+        renderGroupBar();
+        refresh();
+        return;
+      } catch {
+        // Re-detect mapping for different sheet structure
+      }
+    }
     loadMap(null);
+    try {
+      apply(read(), prevSteps);
+    } catch {
+      try {
+        apply(read(), []);
+      } catch {
+        $('Mapping').open = true;
+      }
+    }
+    renderGroupBar();
+  });
+  $('GroupTabs').onclick = guard((e) => {
+    const btn = e.target.closest('[data-sheet-idx]');
+    if (!btn) return;
+    switchSheetPreserveSteps(+btn.dataset.sheetIdx);
+  });
+  click('ExportAllGroups', () => {
+    D.check(!dirty && mapping, '请先确认映射');
+    const sigOf = (t) => {
+      const r = D.orient(t.rows, mapping.transpose);
+      return JSON.stringify([
+        r.reduce((w, a) => Math.max(w, a.length), 0),
+        ...[mapping.header, mapping.units].filter(Boolean).map((i) => [mapping.x, ...mapping.ys].map((j) => r[i - 1]?.[j])),
+      ]);
+    };
+    const curSig = sigOf(sheet());
+    const boxes = [...$('Batch').querySelectorAll('input[type="checkbox"]')];
+    const groupIdxSet = new Set(
+      [...$('GroupTabs').querySelectorAll('[data-sheet-idx]')].map((b) => b.dataset.sheetIdx),
+    );
+    boxes.forEach((cb) => {
+      const t = book.sheets[+cb.value];
+      cb.checked = groupIdxSet.has(cb.value) && t && sigOf(t) === curSig;
+    });
+    batch(false);
   });
   $('Fields').oninput = guard(() => {
     if (!dirty) invalidate();
@@ -1307,7 +2807,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
   click('Quality', () =>
     tab(
       table([['源行', '源列', '质量提示'], ...result.issues.slice(0, 1000)]) +
-        '<p>最多预览 1000 条，Excel 包含全部记录。</p>',
+        '<p style="padding:8px 10px;color:var(--muted);font-size:12px;">最多预览 1000 条，Excel 包含全部记录。</p>',
     ),
   );
   click('Stats', () => tab(table(statistics(result, mapping))));
@@ -1331,8 +2831,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
   function batch(align) {
     const selected = [...$('Batch').querySelectorAll(':checked')].map((e) => book.sheets[+e.value]);
     D.check(selected.length, '请勾选工作表');
-    const tabs = [],
-      m = mapping,
+    const m = mapping,
       signature = (t) => {
         const r = D.orient(t.rows, m.transpose);
         return JSON.stringify([
@@ -1341,16 +2840,67 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ]);
       };
     const computed = [];
-    selected.forEach((t, i) => {
+    const groupTabs = [];
+    const outSummary = [['Sheet', 'Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual']];
+    const statSummary = [['Sheet', '序列', 'N', 'Mean', 'SD', 'SEM', 'Min', 'Median', 'Max']];
+    selected.forEach((t) => {
       D.check(signature(t) === signature(sheet()), t.name + ' 的表头、单位或列数不一致，已取消整个批次');
       const r = compute(t.rows, m, steps);
       computed.push(r);
-      tabs.push(...workbook(r, m, t).map((s) => ({ ...s, name: i + 1 + '_' + s.name })));
+      const role = sheetTabRole(t.name);
+      groupTabs.push({
+        name: t.name.slice(0, 31),
+        rows: processed(r, m),
+        freezeAxis: true,
+        headerRows: m.row ? 2 : 1,
+        tabRole: role,
+        columnRoles: ['axis', ...m.names.map(() => role)],
+      });
+      outSummary.push(...outlierSummaryRows(r, m, t.name));
+      r.stats.forEach((s, j) => statSummary.push([t.name, m.names[j], ...Object.values(s)]));
     });
+    const summaryText = summarizeSteps(steps);
+    const tabs = [
+      {
+        name: 'Overview',
+        tabRole: 'reference',
+        freezeAxis: true,
+        rows: [
+          ['Field', 'Value'],
+          ['Processing_Status', steps.some((s) => s.enabled) ? 'BATCH FILTERED / 批量已处理' : 'BATCH RAW / 批量原始数据'],
+          ['Processing_Summary', summaryText],
+          ['Processed_Group_Sheets', selected.map((t) => t.name).join(', ')],
+          [
+            'Workbook_Sheet_Guide',
+            'Overview: 批量处理参数与溯源；' +
+              selected.map((t) => t.name).join(' / ') +
+              ': 各分组处理后光谱矩阵（可直接导入 OriginPro）；Outlier_Summary: 各组异常点与残差统计；Statistics: 各组统计量；Processing_Log: 处理步骤记录。',
+          ],
+          ['File', book.fileName],
+          ['SHA256', book.hash],
+          ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
+          ['Spectral_Mode', $('Mode').value],
+          ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.1.0'],
+          ['Export UTC', new Date().toISOString()],
+          ['X', axisLabel(m.title, m.xUnit)],
+          ['Y', axisLabel(m.value, result.unit)],
+        ],
+      },
+      ...groupTabs,
+      { name: 'Outlier_Summary', rows: outSummary, freezeAxis: true, tabRole: 'support' },
+      { name: 'Statistics', rows: statSummary, freezeAxis: true, tabRole: 'support' },
+      {
+        name: 'Processing_Log',
+        rows: [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...(computed[0]?.log || [])],
+        freezeAxis: true,
+        tabRole: 'support',
+      },
+    ];
     if (align) {
       D.check(computed.length >= 2, '请选择至少两张表');
       const merged = D.align(computed);
-      tabs.unshift({
+      tabs.splice(1, 0, {
         name: 'Aligned',
         rows: [
           [
@@ -1361,6 +2911,7 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
         ],
         columnRoles: ['axis', ...selected.flatMap((t, i) => m.names.map(() => i + 1))],
         freezeAxis: true,
+        tabRole: 'mean',
       });
       tabs.push({
         name: 'Alignment',
@@ -1370,6 +2921,8 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
           ['Start', merged.x[0]],
           ['End', merged.x.at(-1)],
         ],
+        freezeAxis: true,
+        tabRole: 'support',
       });
     }
     download(
@@ -1379,16 +2932,62 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
   }
   click('BatchExport', () => batch(false));
   click('Align', () => batch(true));
+
+  $('WeakSelect').onchange = guard(() => {
+    const val = $('WeakSelect').value;
+    if (val === 'linear') {
+      weakPeak = false;
+    } else {
+      weakPeak = true;
+      weakMode = val;
+    }
+    syncWeakUI();
+    if (!dirty) plot();
+  });
+  $('WeakCap').oninput = guard(() => {
+    weakCap = +$('WeakCap').value;
+    $('WeakCapVal').textContent = weakCap + '%';
+    if (!dirty && weakPeak && weakMode === 'cap') rafPlot();
+  });
+  $('ViewTabs').onclick = guard((e) => {
+    const btn = e.target.closest('.dw-view-pill');
+    if (!btn) return;
+    $('View').value = btn.dataset.view;
+    plot();
+  });
+  click('PrevSeries', () => {
+    const sel = $('Series');
+    if (!sel.options.length) return;
+    sel.selectedIndex = (sel.selectedIndex - 1 + sel.options.length) % sel.options.length;
+    plot();
+  });
+  click('NextSeries', () => {
+    const sel = $('Series');
+    if (!sel.options.length) return;
+    sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+    plot();
+  });
   $('Position').onchange = guard(() => {
     if (!dirty && $('View').value === 'profile') plot();
   });
   $('Angles').onchange = guard(() => {
     if (!dirty && $('View').value === 'profile') plot();
   });
+  $('ShowBaseline').onchange = guard(plot);
   $('Series').onchange = guard(() => {
     plot();
   });
-  for (const id of ['View', 'Font', 'Width', 'Ticks', 'Legend', 'Palette']) $(id).onchange = guard(plot);
+  for (const id of ['View', 'Font', 'Width', 'Ticks', 'Legend']) $(id).onchange = guard(plot);
+  $('Palette').onchange = guard(() => {
+    try {
+      localStorage.setItem('polaris.data.palette', $('Palette').value);
+    } catch {}
+    plot();
+  });
+  try {
+    const savedPal = localStorage.getItem('polaris.data.palette');
+    if (savedPal && COLORMAPS[savedPal]) $('Palette').value = savedPal;
+  } catch {}
   click('Pin', () => {
     const j = $('Series').selectedIndex;
     if (pins.includes(j)) pins = pins.filter((i) => i !== j);
@@ -1396,23 +2995,33 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
       D.check(pins.length < 4, '最多固定 4 条');
       pins.push(j);
     }
-    $('View').value = 'curve';
+    if (!['curve', 'heat'].includes($('View').value)) $('View').value = 'curve';
     plot();
-    note('固定对比 · ' + (pins.map((i) => mapping.names[i]).join('、') || '无'));
+  });
+  click('BoxZoom', () => {
+    boxZoomOn = !boxZoomOn;
+    $('BoxZoom').setAttribute('aria-pressed', String(boxZoomOn));
+    if (!dirty && chart) {
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: boxZoomOn });
+      plot();
+    }
   });
   click('Restore', () => $('Chart').ondblclick());
   click('Auto', () => chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 1, start: 0, end: 100 }));
   click('Lock', () => {
     locked = !locked;
-    $('Lock').textContent = locked ? '解锁' : '锁定';
+    $('Lock').textContent = locked ? '解锁缩放' : '锁定缩放';
     plot();
   });
   function mobile() {
-    if (innerWidth <= 850 && !dirty) $('Body').classList.add('compact');
+    if (innerWidth <= 900 && !dirty) $('Body').classList.add('compact');
   }
-  window.matchMedia('(max-width:850px)').addEventListener('change', mobile);
+  window.matchMedia('(max-width:900px)').addEventListener('change', mobile);
   click('Back', () => $('Body').classList.add('compact'));
-  click('Collapse', () => $('Body').classList.toggle('compact'));
+  click('Collapse', () => {
+    const compact = $('Body').classList.toggle('compact');
+    $('Collapse').textContent = compact ? '展开参数' : '隐藏参数';
+  });
   click('Full', () =>
     document.fullscreenElement ? document.exitFullscreen() : $('Stage').requestFullscreen(),
   );
@@ -1427,16 +3036,26 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     };
   }
   drag('Resize', (e) =>
-    root.style.setProperty('--panel', Math.max(245, Math.min(innerWidth * 0.45, e.clientX)) + 'px'),
+    root.style.setProperty('--panel', Math.max(260, Math.min(innerWidth * 0.45, e.clientX)) + 'px'),
   );
   drag('Split', (e) => {
     const b = $('Chart').getBoundingClientRect();
     split = Math.max(30, Math.min(68, ((e.clientY - b.top) * 100) / b.height));
-    plot();
+    rafPlot();
   });
   new MutationObserver(() => {
     if (!dirty && !$('Visual').hidden) plot();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  document.addEventListener('pointerdown', (e) => {
+    for (const pop of root.querySelectorAll('details.dw-popover[open]')) {
+      if (!pop.contains(e.target)) pop.open = false;
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      for (const pop of root.querySelectorAll('details.dw-popover[open]')) pop.open = false;
+    }
+  });
   document.addEventListener(
     'keydown',
     (e) => {
@@ -1621,6 +3240,10 @@ ${button('Pin', '固定对比')}${button('Auto', '适配 Y')}${button('Lock', '�
     D.check(payload, '请先在 Raman / PL 中载入数据');
     parent.workspaceRouter.transfer('matrix', payload);
   });
+  $('Collapse').hidden = true;
+  updateSwatch();
+  syncViewPills();
+  syncWeakUI();
   root.hidden = false;
   MF.app = {
     state,

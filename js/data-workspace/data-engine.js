@@ -42,13 +42,17 @@
   function grid(x) {
     const h = x[1] - x[0];
     let mono = !!h,
-      uniform = true;
+      uniform = true,
+      smoothGrid = !!h,
+      prev = h;
     for (let i = 1; i < x.length; i++) {
       const d = x[i] - x[i - 1];
       if (Math.sign(d) !== Math.sign(h)) mono = false;
       if (Math.abs(d - h) > Math.abs(h) * 1e-6) uniform = false;
+      if (i > 1 && Math.abs(d - prev) > Math.max(Math.abs(prev), Math.abs(d)) * 0.05) smoothGrid = false;
+      prev = d;
     }
-    return { mono, uniform };
+    return { mono, uniform, smoothGrid: mono && smoothGrid };
   }
   function integral(x, y) {
     check(y.every(finite), '积分区间有缺失值，请先修复或裁剪');
@@ -116,14 +120,31 @@
   };
   const algorithms = {};
   for (const [mode, label] of Object.entries({
+    whitaker: 'Whitaker-Hayes 差分',
+    movmedian: 'Hampel 滑动中位数',
+    posspike: '单向正尖峰',
+    iqr: '滑动四分位距 IQR',
+    movmean: '滑动均值标准差',
+    median: '全局中位数 MAD',
+  })) {
+    const meta = MF.outliers.OUTLIER_META[mode];
+    ops['out_' + mode] = '去尖峰 · ' + label;
+    algorithms['out_' + mode] = { ...meta, mode, outlier: true, window: !!meta.p1?.window };
+  }
+  for (const [mode, label] of Object.entries({
     asls: 'AsLS',
     airpls: 'airPLS',
     arpls: 'arPLS',
+    rubberband: '橡皮筋下凸包',
     imodpoly: 'IModPoly',
+    modpoly: 'ModPoly',
     poly: '多项式',
     snip: 'SNIP',
     rollingball: '滚球',
     linear: '端点平均',
+    colPct: '逐列低分位数',
+    colMin: '逐列低点归零',
+    const: '固定常数',
   })) {
     const meta = MF.baseline.BASELINE_META[mode];
     ops['bg_' + mode] = '扣背景 · ' + label;
@@ -132,15 +153,18 @@
   for (const [mode, label] of Object.entries({
     sgolay: 'Savitzky–Golay',
     whittaker: 'Whittaker',
-    bilateral: '双边',
-    wavelet: '小波',
+    bilateral: '双边保峰',
+    tv: '全变分保边 TV',
+    medsg: '中值+SG 混合',
+    wavelet: '小波软阈值',
     loess: 'LOESS',
     lowess: 'LOWESS',
     rloess: 'RLOESS',
     rlowess: 'RLOWESS',
     gaussian: '高斯',
-    fft: 'FFT',
-    ema: 'EMA',
+    blackman: 'Blackman 窗',
+    fft: 'FFT 低通',
+    ema: 'EMA 指数平均',
     movmedian: '滑动中位数',
   })) {
     const meta = MF.smoothing.SMOOTH_META[mode],
@@ -159,12 +183,16 @@
       hint: meta.hint,
     };
   }
-  function filter(y, x, algo, a, b) {
-    const { mono, uniform } = grid(x);
+  function filter(y, x, algo, a, b, outBase, stepMeta) {
+    const { mono, uniform, smoothGrid } = grid(x);
     check(mono && y.every(finite) && x.length >= 3, '请先处理缺失值、折返及重复坐标，至少需要 3 点');
     check(
-      uniform || ['loess', 'lowess', 'rloess', 'rlowess', 'imodpoly', 'poly', 'linear'].includes(algo.mode),
-      '该算法要求等间距采样，请先重采样',
+      uniform ||
+        smoothGrid ||
+        ['loess', 'lowess', 'rloess', 'rlowess', 'imodpoly', 'modpoly', 'poly', 'rubberband', 'linear', 'colPct', 'colMin', 'const'].includes(
+          algo.mode,
+        ),
+      '该算法要求等间距或平滑单调采样，请先重采样',
     );
     for (const [p, v] of [
       [algo.p1, a],
@@ -176,16 +204,19 @@
           p.lbl + ' 超出允许范围',
         );
     if (algo.window) check(a % 2 === 1 && a <= x.length, '窗口须为奇数且不能超过数据长度');
-    if (algo.mode === 'sgolay') check(b < a, '阶数须小于窗口');
-    if (['imodpoly', 'poly'].includes(algo.mode)) check(a < x.length, '阶数须小于样本量');
+    if (algo.mode === 'sgolay' || algo.mode === 'medsg') check(b < a, '阶数须小于窗口');
+    if (['imodpoly', 'modpoly', 'poly'].includes(algo.mode)) check(a < x.length, '阶数须小于样本量');
     if (['snip', 'rollingball', 'linear'].includes(algo.mode)) check(2 * a <= x.length, '半窗或端点长度过大');
-    const values = algo.baseline
-      ? MF.baseline.estimateBaselineCurve(y, x, algo.mode, a, b)
-      : MF.smoothing.smoothColumn(y, x, algo.mode, a, b);
+    const values = algo.outlier
+      ? MF.outliers.despikeColumn(y, x, algo.mode, a, b, stepMeta?.passes || 1, stepMeta?.fill || 'pchip')
+      : algo.baseline
+        ? MF.baseline.estimateBaselineCurve(y, x, algo.mode, a, b)
+        : MF.smoothing.smoothColumn(y, x, algo.mode, a, b);
     check(values?.length === y.length && values.every(finite), '算法未返回完整有限数值，未应用本步');
+    if (algo.baseline && outBase) outBase.push(Array.from(values));
     return Array.from(values, (v, i) => (algo.baseline ? y[i] - v : v));
   }
-  function process(raw, m, steps = []) {
+  function parseBase(raw, m) {
     const rows = orient(raw, m.transpose),
       w = rows.reduce((v, r) => Math.max(v, r.length), 0);
     const cols = m.ys,
@@ -200,12 +231,9 @@
         [m.x, ...cols].every((j) => Number.isInteger(j) && j >= 0 && j < w),
       '请指定有效且不重复的 X 和 Y 列',
     );
-    check(Array.isArray(steps) && steps.length <= 100, '处理步骤过多');
     const issues = [],
-      changes = [],
-      log = [],
       seen = new Set();
-    let x = [],
+    const x = [],
       ids = [],
       Y = cols.map(() => []);
     const loc = (i, j) => (m.transpose ? [j + 1, i + 1] : [i + 1, j + 1]);
@@ -244,6 +272,21 @@
     Y.forEach((y, j) => {
       if (!y.some(finite)) issues.push(['', cols[j] + 1, '整列无有效数据']);
     });
+    return { x, Y, ids, issues, skipped };
+  }
+  function process(raw, m, steps = [], opts = {}) {
+    check(Array.isArray(steps) && steps.length <= 100, '处理步骤过多');
+    const cols = m.ys;
+    const base = opts.base || parseBase(raw, m);
+    const trackAll = opts.trackChanges !== false;
+    const issues = base.issues.slice(),
+      changes = [],
+      log = [];
+    let x = base.x,
+      ids = base.ids,
+      Y = base.Y,
+      baseline = null;
+    const skipped = base.skipped;
     const original = { x, Y, ids };
     let unit = m.unit || '';
     for (const step of steps) {
@@ -256,15 +299,15 @@
         log.push([op, '停用 ' + JSON.stringify({ a, b }), from, from, 0, step.time]);
         continue;
       }
-      const { mono, uniform } = grid(x);
+      const { mono, uniform, smoothGrid } = grid(x);
       if (
         ['linear', 'pchip', 'resample', 'area', 'd1', 'd2', 'sum', 'baseline', 'smooth', 'hampel'].includes(op)
       )
         check(mono, '请先处理折返或重复 X，必要时分段分析');
       if (['smooth', 'hampel'].includes(op))
         check(
-          uniform && Number.isInteger(a) && a >= 3 && a % 2 === 1 && a <= Math.min(501, x.length),
-          '窗口须为不超过点数且 ≤501 的奇数，至少 3，要求等间距采样',
+          (uniform || smoothGrid) && Number.isInteger(a) && a >= 3 && a % 2 === 1 && a <= Math.min(501, x.length),
+          '窗口须为不超过点数且 ≤501 的奇数，至少 3，要求等间距或平滑单调采样',
         );
       if (['add', 'sub', 'mul', 'div', 'crop', 'resample'].includes(op)) check(finite(a), '参数必须为有限数');
       let affected = 0;
@@ -278,6 +321,7 @@
         x = order.map((i) => x[i]);
         ids = order.map((i) => ids[i]);
         Y = Y.map((y) => order.map((i) => y[i]));
+        if (baseline) baseline = baseline.map((bRow) => order.map((i) => bRow[i]));
       } else if (op === 'merge') {
         const groups = new Map();
         x.forEach((v, i) => {
@@ -288,6 +332,7 @@
         ids = g.map((t) => t.map((i) => ids[i]).join(','));
         x = [...groups.keys()];
         Y = Y.map((y) => g.map((t) => stats(t.map((i) => y[i])).mean ?? NaN));
+        baseline = null;
         affected = from - x.length;
       } else if (op === 'resample') {
         const span = x.at(-1) - x[0],
@@ -303,12 +348,14 @@
         Y = Y.map((y) => interp(x, y, target, 'linear'));
         x = target;
         ids = x.map(() => null);
+        baseline = null;
         affected = n;
       } else {
         const ref = previous[a - 1];
         if (op.startsWith('ref')) check(ref, '无效参考列，请输入选中序列的序号');
+        const stepBase = [];
         Y = previous.map((y, j) => {
-          if (algorithms[op]) return filter(y, x, algorithms[op], a, b);
+          if (algorithms[op]) return filter(y, x, algorithms[op], a, b, stepBase, step);
           if (op === 'linear' || op === 'pchip') {
             const z = interp(x, y, x, op);
             return y.map((v, i) => (finite(v) ? v : z[i]));
@@ -317,7 +364,9 @@
           if (op === 'd1' || op === 'd2') return diff(x, y, op === 'd2');
           if (op === 'baseline') {
             check(finite(y[0]) && finite(y.at(-1)), '端点缺失');
-            return y.map((v, i) => v - y[0] - ((y.at(-1) - y[0]) * (x[i] - x[0])) / (x.at(-1) - x[0]));
+            const bRow = x.map((xi) => y[0] + ((y.at(-1) - y[0]) * (xi - x[0])) / (x.at(-1) - x[0]));
+            stepBase.push(bRow);
+            return y.map((v, i) => v - bRow[i]);
           }
           if (op === 'hampel' || op === 'smooth')
             return y.map((v, i) => {
@@ -347,6 +396,10 @@
             return den ? (v - (op === 'range' ? s.min : op === 'z' ? s.mean : 0)) / den : NaN;
           });
         });
+        if (stepBase.length === Y.length) {
+          if (!baseline) baseline = stepBase;
+          else baseline = baseline.map((prev, j) => prev.map((v, i) => v + stepBase[j][i]));
+        }
         const xu = m.xUnit || 'X',
           yu = unit || 'Y';
         if (['max', 'abs', 'range', 'z', 'refDiv'].includes(op)) unit = '1';
@@ -354,12 +407,15 @@
         if (op === 'area') unit = '1/(' + xu + ')';
         if (op === 'd1' || op === 'd2') unit = '(' + yu + ')/(' + xu + ')' + (op === 'd2' ? '²' : '');
         if (op === 'sum') unit = '(' + yu + ')·(' + xu + ')';
+        const sparseOp = op === 'hampel' || op.startsWith('out_') || op === 'linear' || op === 'pchip';
         Y.forEach((y, j) =>
           y.forEach((v, i) => {
             if (!finite(v)) v = y[i] = NaN;
             if (!Object.is(v, previous[j][i])) {
               affected++;
-              changes.push([log.length + 1, op, oldIds[i], cols[j] + 1, x[i], previous[j][i], v]);
+              if (trackAll || sparseOp) {
+                changes.push([log.length + 1, op, oldIds[i], cols[j] + 1, x[i], previous[j][i], v]);
+              }
               if (!finite(v)) issues.push([oldIds[i], cols[j] + 1, op + ' 结果未定义']);
             }
           }),
@@ -367,7 +423,7 @@
       }
       log.push([op, JSON.stringify({ a, b }), from, x.length, affected, step.time]);
     }
-    return { x, Y, ids, original, issues, changes, log, unit, stats: Y.map(stats), skipped };
+    return { x, Y, ids, original, issues, changes, log, unit, stats: Y.map(stats), skipped, baseline };
   }
   function align(sets) {
     check(
@@ -380,5 +436,5 @@
     check(x.length >= 2, '公共区间内不足两个参考点');
     return { x, Y: sets.flatMap((r) => r.Y.map((y) => interp(r.x, y, x, 'linear'))) };
   }
-  MF.data = { algorithms, align, process, stats, ops, orient, grid, interp, integral, check, num };
+  MF.data = { algorithms, align, parseBase, process, stats, ops, orient, grid, interp, integral, check, num };
 })(globalThis.PolarisData);

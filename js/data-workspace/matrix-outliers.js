@@ -88,6 +88,130 @@
     return mask;
   }
 
+  function despikeWhitakerHayes(y, thresh, m) {
+    const n = y.length;
+    const out = Float64Array.from(y);
+    if (n < 5) return out;
+    const d = new Float64Array(n - 1);
+    for (let i = 0; i < n - 1; i++) d[i] = y[i + 1] - y[i];
+    const med = medianOf(d);
+    const devs = new Float64Array(n - 1);
+    for (let i = 0; i < n - 1; i++) devs[i] = Math.abs(d[i] - med);
+    const mad = medianOf(devs);
+    if (mad <= 1e-12) return out;
+    const scale = 0.6744897501960817 / mad;
+    const mask = new Uint8Array(n);
+    const zLim = Math.max(1.5, thresh || 6);
+    for (let i = 0; i < n - 1; i++) {
+      if (Math.abs((d[i] - med) * scale) > zLim) {
+        mask[i] = 1;
+        mask[i + 1] = 1;
+      }
+    }
+    const half = Math.max(1, Math.min(20, Math.round(m || 3)));
+    for (let i = 0; i < n; i++) {
+      if (!mask[i]) continue;
+      let sum = 0, cnt = 0;
+      for (let k = Math.max(0, i - half); k <= Math.min(n - 1, i + half); k++) {
+        if (!mask[k] && Number.isFinite(y[k])) { sum += y[k]; cnt++; }
+      }
+      if (cnt > 0) out[i] = sum / cnt;
+    }
+    return out;
+  }
+
+  function detectPositiveSpikes(y, win, thresh) {
+    const n = y.length;
+    const mask = new Uint8Array(n);
+    if (n < 5) return mask;
+    const half = Math.max(1, (win | 1) >> 1);
+    const madScale = 1.482602218505602;
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+      const buf = [];
+      for (let k = lo; k <= hi; k++) buf.push(y[k]);
+      const med = medianOf(buf);
+      const sigma = madScale * medianOf(buf.map(v => Math.abs(v - med)));
+      if (sigma > 1e-12 && (y[i] - med) > thresh * sigma) mask[i] = 1;
+    }
+    return mask;
+  }
+
+  function detectIqrOutliers(y, win, factor) {
+    const n = y.length;
+    const mask = new Uint8Array(n);
+    if (n < 5) return mask;
+    const half = Math.max(2, (win | 1) >> 1);
+    const kMul = Math.max(0.5, factor || 2);
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+      const buf = [];
+      for (let k = lo; k <= hi; k++) buf.push(y[k]);
+      const q1 = percentileOf(buf, 25);
+      const q3 = percentileOf(buf, 75);
+      const iqr = q3 - q1;
+      if (iqr > 1e-12 && (y[i] > q3 + kMul * iqr || y[i] < q1 - kMul * iqr)) mask[i] = 1;
+    }
+    return mask;
+  }
+
+  function despikeColumn(y, x, mode, p1, p2, passes = 1, fillMethod = 'pchip') {
+    if (!y || y.length < 5) return Float64Array.from(y || []);
+    const rounds = Math.max(1, Math.min(4, Math.round(passes || 1)));
+    const fill = fillMethod === 'linear' ? 'linear' : 'pchip';
+    let cur = Float64Array.from(y);
+    for (let r = 0; r < rounds; r++) {
+      if (mode === 'whitaker') {
+        cur = despikeWhitakerHayes(cur, p1 || 6, p2 || 3);
+      } else {
+        let mask;
+        if (mode === 'posspike') mask = detectPositiveSpikes(cur, p1 || 7, p2 || 3.5);
+        else if (mode === 'iqr') mask = detectIqrOutliers(cur, p1 || 9, p2 || 2.0);
+        else if (mode === 'movmean') mask = detectOutliersColumn(cur, 'movmean', p1 || 7, p2 || 3.5);
+        else if (mode === 'median') mask = detectOutliersColumn(cur, 'median', 7, p1 || 4.0);
+        else mask = detectOutliersColumn(cur, 'movmedian', p1 || 7, p2 || 3.5);
+        let any = false;
+        for (let i = 0; i < mask.length; i++) if (mask[i]) { any = true; break; }
+        if (!any) break;
+        cur = fillMaskedValues(x, cur, mask, fill);
+      }
+    }
+    return cur;
+  }
+
+  const OUTLIER_META = {
+    whitaker: {
+      p1: { lbl: '差分 Z 阈值 (2~25)', def: 6, min: 1.5, max: 30, step: 0.5 },
+      p2: { lbl: '邻域修复半宽 (点)', def: 3, min: 1, max: 15, int: true },
+      hint: 'Whitaker-Hayes (2018)：基于一阶差分修正 Z-Score，精准剔除拉曼/PL 宇宙射线尖峰且极少损伤窄特征峰。'
+    },
+    movmedian: {
+      p1: { lbl: '奇数窗口 (点)', def: 7, min: 3, max: 101, int: true, window: true },
+      p2: { lbl: 'MAD 阈值倍数', def: 3.5, min: 1, max: 15, step: 0.1 },
+      hint: 'Hampel 滑动中位数 MAD + PCHIP 保形插值：通用稳健去尖峰，窗长建议大于尖峰宽度的 2 倍。'
+    },
+    posspike: {
+      p1: { lbl: '奇数窗口 (点)', def: 7, min: 3, max: 101, int: true, window: true },
+      p2: { lbl: '正尖峰阈值 (σ)', def: 3.5, min: 1, max: 15, step: 0.1 },
+      hint: '单向正尖峰剔除：仅剔除向上突起的 CCD 宇宙射线尖峰，保留向下噪声与真实谷底。'
+    },
+    iqr: {
+      p1: { lbl: '奇数窗口 (点)', def: 9, min: 5, max: 101, int: true, window: true },
+      p2: { lbl: 'IQR 围栏倍数 k', def: 2.0, min: 0.5, max: 10, step: 0.1 },
+      hint: '滑动四分位距 (Tukey IQR)：非参数分布无关检测，对偏态噪声和局部孤立坏点表现稳定。'
+    },
+    movmean: {
+      p1: { lbl: '奇数窗口 (点)', def: 7, min: 3, max: 101, int: true, window: true },
+      p2: { lbl: '标准差阈值倍数', def: 3.5, min: 1, max: 15, step: 0.1 },
+      hint: '滑动均值标准差 + PCHIP 插值：适合高斯噪声背景下的孤立离群点剔除。'
+    },
+    median: {
+      p1: { lbl: '全局 MAD 阈值', def: 4.5, min: 1, max: 20, step: 0.1 },
+      p2: null,
+      hint: '全局中位数 MAD：按整列统一阈值检测极端异常值，适合背底较平坦的数据。'
+    }
+  };
+
   function fillMaskedValues(x, y, mask, fillMethod) {
     const n = y.length;
     const out = Float64Array.from(y);
@@ -161,5 +285,5 @@
   };
 
   MF.math = { medianOf, percentileOf, solveLinearSystem };
-  MF.outliers = { detectOutliersColumn, fillMaskedValues, OUTLIER_HINTS };
+  MF.outliers = { detectOutliersColumn, fillMaskedValues, despikeColumn, OUTLIER_META, OUTLIER_HINTS };
 })();
