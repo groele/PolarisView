@@ -96,7 +96,8 @@
     source.hidden = !hasSource;
     const unit = $('xUnitOut').value === 'same' ? $('xUnitIn').value : $('xUnitOut').value;
     source.textContent = [state.sourceFileName || state.fileName, state.activeSheetName,
-      X_UNIT_LABELS[unit], state.dataKind === 'simulation' ? '示例' : ''].filter(Boolean).join(' · ');
+      X_UNIT_LABELS[unit], state.dataKind === 'simulation' ? '示例' : state.dataKind === 'unknown' ? '来源待确认' : ''].filter(Boolean).join(' · ');
+    source.title = source.textContent;
     $('matrixPhase').dataset.phase = next;
     $('matrixPhase').textContent = phaseLabels[next];
     $('dirtyNote').hidden = !detail;
@@ -109,6 +110,11 @@
       $('btnExportPng').disabled = Boolean(state.viewError);
     }
     syncParentExports();
+  }
+
+  function dataTypeLabel() {
+    if (state.dataKind === 'simulation') return '仿真示例数据 (Simulation)';
+    return state.dataKind === 'unknown' ? '来源待确认 (Unknown)' : '派生光谱矩阵 (Derived Matrix)';
   }
 
   function outputName(suffix, extension) {
@@ -210,7 +216,9 @@
     const fmt = v => (Number.isFinite(v) ? Number(v.toPrecision(5)) : '—');
     const warns = [];
     if (q.skipped > 0) warns.push(`已跳过 ${q.skipped} 行非数值 X`);
-    if (q.nanCells > 0) warns.push(`含 ${q.nanCells} 个空值或非数值单元格，已插值填补`);
+    $('missingHint').hidden = !q.nanCells;
+    if (q.shortRows) warns.push(`${q.shortRows} 行列数不足，按空白保留缺列`);
+    if (q.nanCells) warns.push(`裁剪前缺失 ${q.nanCells} 点，输出保留空白 ${q.retained} 点、插值 ${q.filled} 点`);
     if (q.dup > 0) warns.push(`X 存在 ${q.dup} 处重复值`);
     if (q.cv > 0.05) warns.push(`X 步长非均匀 (变异系数 ${(q.cv * 100).toFixed(1)}%)，局部回归类算法更合适`);
     if ($('sortAsc').value === '0' && q.descending > 0) warns.push('X 非单调递增，建议开启自动升序');
@@ -240,13 +248,15 @@
       xLaserNm: $('xExcitationNm').valueAsNumber,
       sortAsc: $('sortAsc').value === '1',
       cropEnabled: $('chkCropX').checked,
-      cropMin: Number($('cropMin').value),
-      cropMax: Number($('cropMax').value),
+      cropMin: $('cropMin').valueAsNumber,
+      cropMax: $('cropMax').valueAsNumber,
       outMethod: $('outlierMethod').value,
       outWin: Number($('outlierWindow').value) || 7,
       outThresh: Number($('outlierThresh').value) || 3.5,
       outPasses: Math.max(1, Math.min(4, Number($('outlierPasses').value) || 1)),
       outFill: $('outlierFill').value,
+      missing: $('missingPolicy').value,
+      gapLimit: MF.renderer.parseOptNum('gapLimit'),
       bgMode: $('bgMode').value,
       bgVal: Number($('bgVal').value),
       bgParam2: Number($('bgParam2').value),
@@ -305,8 +315,9 @@
     try {
       detectHeaderRows(true);
       const hRows = headerCount();
-      const detectedUnit = detectSourceXUnit(state.rawRows.slice(0, hRows), state.rawRows.slice(hRows));
-      if ($('xUnitIn')) $('xUnitIn').value = detectedUnit;
+      const detectedUnit = hRows ? declaredXUnit(state.rawRows[0]?.[0]) : null;
+      if ($('xUnitIn')) $('xUnitIn').value = detectedUnit || 'unknown';
+      $('missingPolicy').value = 'keep';
       if ($('xUnitOut')) $('xUnitOut').value = 'same';
       $('colStart').value = '';
       $('colEnd').value = '';
@@ -318,6 +329,14 @@
     }
     if (inputCtrl) inputCtrl.refreshDependentUi();
     $('btnAutoSuggest').disabled = false;
+    state.colRange = null;
+    state.quality = null;
+    $('dataQuality').style.display = 'none';
+    $('missingHint').hidden = true;
+    $('colStart').removeAttribute('max');
+    $('colEnd').removeAttribute('max');
+    inputCtrl.resetHistory();
+    renderPreview();
     setPhase('loaded');
   }
 
@@ -332,10 +351,16 @@
     }, 0);
   }
 
-  function processCurrentMatrix() {
+  function processCurrentMatrix(precomputed = null) {
     const t0 = performance.now();
+    if (!$('xUnitIn').value || $('xUnitIn').value === 'unknown') {
+      const guess = detectSourceXUnit([], state.rawRows.slice(headerCount()));
+      renderPreview();
+      setPhase('pending', `文件未声明 X 单位。按数值估计可能为 ${X_UNIT_LABELS[guess]}，请核对仪器设置并选择原始 X 单位。`);
+      return;
+    }
     const opts = readEngineOptions();
-    const res = MF.engine.processMatrix(state.rawRows, opts, true);
+    const res = precomputed || MF.engine.processMatrix(state.rawRows, opts, true);
     if (res.error) { setPhase('error', res.error); return; }
 
     const { headerRows, colRange, xFullRange, quality, xUnitLabel, globalP1,
@@ -344,6 +369,11 @@
     const nPts = x.length;
     const nSeries = Ywork.length;
 
+    if (processedRows !== state.rawRows || state.colRange?.[0] !== colRange[0] || state.colRange?.[1] !== colRange[1]) {
+      state.pinnedCols = [];
+      state.selectedCol = 0;
+      state.selectedXIdx = null;
+    }
     state.colRange = colRange;
     state.xFullRange = xFullRange;
     state.quality = quality;
@@ -358,7 +388,7 @@
     state.outlierMasks = outlierMasks;
     state.outlierCounts = outlierCounts;
     state.selectedCol = Math.min(state.selectedCol, nSeries - 1);
-    if (!state.selectedXIdx || state.selectedXIdx >= nPts) {
+    if (state.selectedXIdx == null || state.selectedXIdx >= nPts) {
       let bestI = 0, bestV = -Infinity;
       for (let i = 0; i < nPts; i++) {
         let sum = 0;
@@ -405,8 +435,8 @@
       inputCtrl.updateBgUi(false);
       inputCtrl.updateCropUi();
       if (!$('chkCropX').checked && state.xFullRange && state._cropInitFor !== state.fileName) {
-        $('cropMin').value = String(Number(state.xFullRange[0].toPrecision(6)));
-        $('cropMax').value = String(Number(state.xFullRange[1].toPrecision(6)));
+        $('cropMin').value = String(state.xFullRange[0]);
+        $('cropMax').value = String(state.xFullRange[1]);
         state._cropInitFor = state.fileName;
       }
       inputCtrl.validateCrossFields();
@@ -472,17 +502,23 @@
     }
     const previousUnit = declaredXUnit(state.rawRows[0]?.[0]);
     const nextUnit = declaredXUnit(rows[0]?.[0]);
-    if (nextUnit && previousUnit !== nextUnit) {
-      $('xUnitIn').value = nextUnit;
+    if (!nextUnit || previousUnit !== nextUnit) {
+      $('xUnitIn').value = nextUnit || 'unknown';
       $('chkCropX').checked = false;
       state._cropInitFor = null;
       inputCtrl?.refreshDependentUi();
     }
+    ++importRequest;
     state.activeSheetName = sheetName;
+    const formulaCount = state.workbook.sheetDiagnostics?.[sheetName]?.formulaCells;
+    $('fileStatus').textContent = formulaCount ? `当前工作表含 ${formulaCount} 个公式单元格，按工作簿缓存读入。` : '';
     if ($('sheetSelect')) $('sheetSelect').value = sheetName;
     state.rawRows = rows;
     clearXYZInputs();
     detectHeaderRows(true);
+    inputCtrl.cancelScheduledRun();
+    inputCtrl.resetHistory();
+    renderPreview();
     renderGroupTabs();
     runProcessing();
   }
@@ -494,13 +530,17 @@
       return;
     }
     if (isBatchExporting) return;
+    const request = importRequest;
+    const task = processingTask;
+    const workbook = state.workbook;
     const opts = readEngineOptions();
     const narrative = buildProcessingNarrative(opts);
     const groupSheets = [];
+    const gaps = [gapHeader];
     const outSummary = [['SheetName', 'ColIndex', 'HeaderRow1', 'HeaderRow2', 'OutlierCount', 'OutlierPercent']];
-    const units = new Set(state.groupSheetNames.map(name => declaredXUnit(state.workbook.readSheetRows(name)[0]?.[0])).filter(Boolean));
-    if (units.size > 1) {
-      inputCtrl?.toast('各工作表的横轴单位不同。请逐组处理或先统一单位。');
+    const units = state.groupSheetNames.map(name => declaredXUnit(workbook.readSheetRows(name)[0]?.[0]));
+    if (units.some(unit => unit !== opts.xUnitIn)) {
+      inputCtrl?.toast('分组横轴单位缺失或不一致，请先逐组确认。');
       return;
     }
     isBatchExporting = true;
@@ -510,12 +550,19 @@
         const shName = state.groupSheetNames[idx];
         inputCtrl?.toast(`正在处理 ${shName} (${idx + 1}/${total})...`);
         await new Promise(resolve => setTimeout(resolve, 0));
-        const rows = state.workbook.readSheetRows(shName);
+        if (request !== importRequest || task !== processingTask || workbook !== state.workbook || !requireCurrentResult()) {
+          inputCtrl.toast('数据或参数已更改，已取消批量导出。');
+          return;
+        }
+        const rows = workbook.readSheetRows(shName);
+        const firstData = rows.findIndex(row => String(row[0] ?? '').trim() && Number.isFinite(Number(row[0])));
+        if (firstData !== opts.headerRows) throw new Error(shName + ' 的题头行数与当前设置不一致。');
         const res = MF.engine.processMatrix(rows, opts, false);
         if (res.error) {
           inputCtrl?.toast('无法用当前参数处理工作表 ' + shName + '，没有导出部分结果。');
           return;
         }
+        appendGaps(gaps, shName, res);
         const outRows = [...res.headerRows];
         for (let i = 0; i < res.x.length; i++) {
           const row = [res.x[i]];
@@ -548,12 +595,15 @@
         ['Processing_Status', `【已处理 / BATCH FILTERED · ${state.groupSheetNames.join(', ')}】`],
         ['Processing_Summary', `【重要提示】本工作簿包含全部周期分组 (${state.groupSheetNames.join(', ')}) 的二维滤波结果（源文件：${state.sourceFileName || state.fileName}）。处理流程：${narrative.summary}`],
         ['ProcessedGroupSheets', state.groupSheetNames.join(', ')],
-        ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
+        ['Data_Type', dataTypeLabel()],
         ['Workbook_Sheet_Guide', 'Processing_Params [首表]: 处理方式、算法类型与参数溯源；Group_1 [蓝] / Group_2 [棕] / Group_3 [青] / Groups_Mean_Matrix [紫]: 各周期处理后矩阵 (首列灰蓝为 X 轴)；Outlier_Summary [灰]: 各列异常点统计。'],
         ['Exported_UTC', new Date().toISOString()],
-        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.0.0'],
+        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.1.0'],
         ['InputFile', state.fileName],
         ['SourceFile', state.sourceFileName],
+        ['Source_SHA256', state.source?.sources?.map(source => source.sha256).filter(Boolean).join(', ') || ''],
+        ['HeaderRows', opts.headerRows],
+        ['DataColumns', `${opts.colStart ?? 1}..${opts.colEnd ?? 'end'}`],
         ['XUnitConversion', narrative.unitOutLabel],
         ['OutlierMethod', opts.outMethod],
         ['OutlierMethod_Label', narrative.outLabel],
@@ -561,6 +611,10 @@
         ['OutlierThreshold', opts.outThresh],
         ['OutlierPasses', opts.outPasses],
         ['OutlierFill', opts.outFill],
+        ['MissingPolicy', opts.missing],
+        ['MaxConsecutiveGap', opts.gapLimit ?? 'unlimited'],
+        ['InputUnit', opts.xUnitIn],
+        ['SortAscending', String(opts.sortAsc)],
         ['BackgroundMode', opts.bgMode],
         ['BackgroundMode_Label', narrative.bgLabel],
         ['BackgroundParam1', opts.bgMode === 'off' || opts.bgMode === 'colMin' ? '' : opts.bgVal],
@@ -574,6 +628,7 @@
       const sheets = [
         { name: 'Processing_Params', rows: paramRows, headerRows: 1, tabRole: 'reference' },
         ...groupSheets,
+        ...gapSheets(gaps),
         {
           name: 'Outlier_Summary',
           rows: outSummary,
@@ -585,6 +640,8 @@
       MF.io.downloadBlob(MF.io.buildXlsxBlob(sheets), ExportNames.file(state.sourceFileName || state.fileName,
         'all_groups_filtered', 'xlsx', { simulated: state.dataKind === 'simulation' }));
       if (inputCtrl) inputCtrl.toast(`已批量滤波并导出 ${state.groupSheetNames.length} 个 Group 工作表`);
+    } catch (error) {
+      inputCtrl.toast('批量导出已取消：' + error.message);
     } finally {
       isBatchExporting = false;
     }
@@ -776,7 +833,7 @@
         const preferred = ['Filtered_Data', 'Processed_Spectrum_Matrix', 'Group_1', 'Groups_Mean_Matrix'];
         const tabNames = [...new Set([...preferred.filter(name => workbook.sheetNames.includes(name)), ...workbook.sheetNames])];
         for (const name of tabNames) {
-          if (/metadata|notes|params|summary/i.test(name)) continue;
+          if (/metadata|notes|params|summary|^Missing_Values$/i.test(name)) continue;
           const candidate = workbook.readSheetRows(name);
           if (hasSpectralRows(candidate)) { sheetName = name; rows = candidate; break; }
         }
@@ -790,7 +847,9 @@
       state.sourceFileName = file.name;
       const sha256 = digest && Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       state.source = { sources: [{ fileName: file.name, sizeBytes: file.size, sha256, hashBasis: 'original_file_bytes' }] };
-      state.dataKind = 'derived';
+      const metadata = workbook?.readSheetRows('Processing_Params') || [];
+      const kind = metadata.find(row => row[0] === 'Data_Type')?.[1];
+      state.dataKind = /仿真|simulation/i.test(kind || '') ? 'simulation' : 'unknown';
       $('xExcitationNm').value = '';
       state.workbook = workbook;
       state.activeSheetName = sheetName;
@@ -829,6 +888,23 @@
     MF.io.downloadBlob(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), outputName('filtered', 'csv'));
   }
 
+  const gapHeader = ['Sheet', 'X', 'SourceColumn', 'Status', 'OutputIntensity'];
+  function appendGaps(rows, sheet, result) {
+    if (!result.quality.nanCells) return;
+    result.Ywork.forEach((col, j) => {
+      for (let i = 0; i < col.length; i++) {
+        if (Number.isFinite(col[i])) continue;
+        const value = result.Yfilt[j][i];
+        const filled = Number.isFinite(value);
+        rows.push([sheet, result.x[i], result.colRange[0] + j, filled ? 'interpolated' : 'missing', filled ? value : '']);
+      }
+    });
+  }
+
+  function gapSheets(rows) {
+    return rows.length > 1 ? [{ name: 'Missing_Values', rows, headerRows: 1, tabRole: 'support' }] : [];
+  }
+
   function exportXlsx() {
     if (!requireCurrentResult()) return;
     const opts = readEngineOptions();
@@ -863,6 +939,7 @@
       'Processing_Params [首表]: 本次二维滤波的处理方式、算法类型与完整参数溯源',
       `Filtered_Data [${roleColorDesc} + 灰蓝 X 轴]: ${sheetTag} 经过异常点剔除、背景扣除与平滑后的光谱矩阵`,
       hasBaseline ? 'Baseline_Curves [暖琥珀底色]: 算法拟合并扣除的逐列背景基线' : '',
+      state.quality.nanCells ? 'Missing_Values：缺失强度的位置、处理状态与输出值' : '',
       'Outlier_Summary [浅灰底色]: 各列检测并插值替换的异常点统计'
     ].filter(Boolean).join('；');
     const paramRows = [
@@ -870,15 +947,15 @@
       ['Processing_Status', state.activeSheetName ? `【已处理 / FILTERED · ${state.activeSheetName}】` : '【已处理 / FILTERED】'],
       ['Processing_Summary', `【重要提示】本工作簿为二维光谱矩阵滤波处理结果（导出分组/工作表：${sheetTag}，源文件：${state.sourceFileName || state.fileName}）。处理流程：${narrative.summary}`],
       ['Exported_Group_Sheet', sheetTag],
-      ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
+      ['Data_Type', dataTypeLabel()],
       ['Workbook_Sheet_Guide', sheetGuide],
       ['Exported_UTC', new Date().toISOString()],
-      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.0.0'],
+      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.1.0'],
       ['InputFile', state.fileName],
       ['SourceFile', state.sourceFileName],
       ['SourceSheet', state.activeSheetName],
-      ['Source_SHA256', state.source?.sources?.length === 1 ? state.source.sources[0].sha256 || '' : ''],
-      ['HeaderRows', state.headerRows.length],
+      ['Source_SHA256', state.source?.sources?.map(source => source.sha256).filter(Boolean).join(', ') || ''],
+      ['HeaderRows', opts.headerRows],
       ['Points', state.x.length],
       ['Columns', state.Yfilt.length],
       ['DataColumns', state.colRange ? `${state.colRange[0]}..${state.colRange[1]} of ${state.colRange[2]}` : 'all'],
@@ -889,6 +966,10 @@
       ['OutlierThreshold', opts.outThresh],
       ['OutlierPasses', opts.outPasses],
       ['OutlierFill', opts.outFill],
+      ['MissingPolicy', opts.missing],
+      ['MaxConsecutiveGap', opts.gapLimit ?? 'unlimited'],
+      ['InputUnit', opts.xUnitIn],
+      ['SortAscending', String(opts.sortAsc)],
       ['BackgroundMode', opts.bgMode],
       ['BackgroundMode_Label', narrative.bgLabel],
       ['BackgroundParam1', opts.bgMode === 'off' || opts.bgMode === 'colMin' ? '' : opts.bgVal],
@@ -902,10 +983,13 @@
       ['ViewRangeY', `${$('viewYMin').value || 'auto'}..${$('viewYMax').value || 'auto'}`],
       ['ViewRangeZ', `${$('viewZMin').value || 'auto'}..${$('viewZMax').value || 'auto'}`]
     ];
+    const gaps = [gapHeader];
+    appendGaps(gaps, sheetTag, state);
     const dataCols = Array.from({ length: state.Yfilt.length + 1 }, (_, c) => c === 0 ? 'axis' : dataRole);
     const sheets = [
       { name: 'Processing_Params', rows: paramRows, headerRows: 1, tabRole: 'reference' },
       { name: 'Filtered_Data', rows: filtRows, headerRows: state.headerRows.length || 1, freezeAxis: true, tabRole: dataRole, columnRoles: dataCols },
+      ...gapSheets(gaps),
       { name: 'Outlier_Summary', rows: outSummary, headerRows: 1, tabRole: 'support', columnRoles: outSummary[0].map((_, c) => c === 0 ? 'axis' : 'support') }
     ];
     if (hasBaseline) {
@@ -980,10 +1064,102 @@
     };
   }
 
-  function restoreArchiveSnapshot(snap) {
+  const rangeIds = ['viewXMin', 'viewXMax', 'viewYMin', 'viewYMax', 'viewZMin', 'viewZMax'];
+
+  function buildProject() {
+    if (!requireCurrentResult() || state.viewError) throw new Error('请先确认处理参数和显示范围，再保存项目。');
+    const sheets = state.workbook
+      ? state.workbook.sheetNames.map(name => ({ name, rows: state.workbook.readSheetRows(name) }))
+      : [{ name: '', rows: state.rawRows }];
+    return {
+      app: 'PolarisView', type: 'polarisview_matrix_snapshot', schemaVersion: 1,
+      version: window.parent?.POLARISVIEW_VERSION, savedAt: new Date().toISOString(),
+      fileName: state.fileName, sourceFileName: state.sourceFileName, source: state.source,
+      dataKind: state.dataKind, activeSheetName: state.activeSheetName, sheets,
+      sheetDiagnostics: state.workbook?.sheetDiagnostics,
+      ...exportArchiveSnapshot(),
+      ranges: Object.fromEntries(rangeIds.map(id => [id, $(id).value])),
+      pinnedCols: [...state.pinnedCols], selectedCol: state.selectedCol, selectedXIdx: state.selectedXIdx,
+      sliceMode: state.sliceMode, rightMode: state.rightMode
+    };
+  }
+
+  function restoreProject(snap) {
+    const previous = inputCtrl.readParams();
+    const rows = snap.sheets.find(sheet => sheet.name === snap.activeSheetName).rows;
+    if (!hasSpectralRows(rows)) throw new Error('项目中缺少有效光谱数据。');
+    for (const id of Object.keys(previous)) {
+      const el = $(id), value = snap.params[id];
+      if (typeof value !== typeof previous[id] ||
+          (el.options && !Array.from(el.options).some(option => option.value === value)) ||
+          (el.type === 'number' && value !== '' && !Number.isFinite(Number(value)))) {
+        throw new Error('二维滤波项目参数无效：' + id);
+      }
+    }
+    let result;
+    try {
+      inputCtrl.writeParams(snap.params, false);
+      const opts = readEngineOptions();
+      const background = MF.baseline.BASELINE_META[opts.bgMode];
+      for (const id of Object.keys(previous)) {
+        if ((id === 'bgVal' && !background?.p1) || (id === 'bgParam2' && !background?.p2)) continue;
+        const el = $(id);
+        if (el.type !== 'number' || el.disabled || id === 'colStart' || id === 'colEnd') continue;
+        if ((el.value === '' && !el.dataset.optional) || el.validity.rangeOverflow || el.validity.rangeUnderflow ||
+            (el.dataset.int && el.value && !Number.isInteger(el.valueAsNumber))) {
+          throw new Error('滤波参数超出范围：' + id);
+        }
+      }
+      result = MF.engine.processMatrix(rows, opts);
+      if (result.error) throw new Error(result.error);
+      if (snap.selectedXIdx >= result.x.length || [snap.selectedCol, ...snap.pinnedCols].some(j => j >= result.Yfilt.length)) {
+        throw new Error('保存的切片位置已超出矩阵范围。');
+      }
+    } catch (error) {
+      inputCtrl.writeParams(previous, false);
+      throw error;
+    }
+    ++importRequest;
+    ++processingTask;
+    inputCtrl.cancelScheduledRun();
+    const sheetMap = new Map(snap.sheets.map(sheet => [sheet.name, sheet.rows]));
+    const workbook = snap.activeSheetName ? {
+      sheetNames: [...sheetMap.keys()], readSheetRows: name => sheetMap.get(name) || [],
+      sheetDiagnostics: snap.sheetDiagnostics
+    } : null;
+    Object.assign(state, {
+      fileName: snap.fileName, sourceFileName: snap.sourceFileName, source: snap.source,
+      dataKind: snap.dataKind, activeSheetName: snap.activeSheetName, rawRows: rows, workbook,
+      _cropInitFor: snap.fileName
+    });
+    $('sheetSelect').replaceChildren(...snap.sheets.map(sheet => new Option(sheet.name || '文本数据', sheet.name)));
+    $('sheetSelect').value = snap.activeSheetName;
+    $('colStart').removeAttribute('max');
+    $('colEnd').removeAttribute('max');
+    $('sheetSelect').disabled = !workbook;
+    $('btnAutoSuggest').disabled = false;
+    $('fileStatus').textContent = '已从项目恢复原始矩阵并重新计算';
+    $('fileStatus').dataset.error = 'false';
+    clearXYZInputs();
+    renderGroupTabs();
+    restoreArchiveSnapshot(snap, false);
+    for (const id of rangeIds) $(id).value = snap.ranges[id];
+    setPhase('loaded');
+    processCurrentMatrix(result);
+    inputCtrl.resetHistory();
+    state.pinnedCols = [...snap.pinnedCols];
+    state.selectedCol = snap.selectedCol;
+    state.selectedXIdx = snap.selectedXIdx;
+    $('sliceColSelect').value = String(state.selectedCol);
+    renderPinnedSlicesBar();
+    $(snap.rightMode === 'residual' ? 'btnRightModeResid' : 'btnRightModeFilt').click();
+    $(snap.sliceMode === 'y' ? 'btnSliceModeY' : 'btnSliceModeX').click();
+  }
+
+  function restoreArchiveSnapshot(snap, applyParams = true) {
     if (!snap || typeof snap !== 'object' || !inputCtrl) return false;
-    if (snap.params && typeof snap.params === 'object') inputCtrl.writeParams(snap.params);
-    if (snap.colormap && $('colormapSelect')?.querySelector(`option[value="${snap.colormap}"]`)) {
+    if (applyParams && snap.params && typeof snap.params === 'object') inputCtrl.writeParams(snap.params);
+    if (Array.from($('colormapSelect').options).some(option => option.value === snap.colormap)) {
       $('colormapSelect').value = snap.colormap;
     }
     if (snap.autoRun !== undefined && $('chkAutoRun')) $('chkAutoRun').checked = Boolean(snap.autoRun);
@@ -991,7 +1167,7 @@
     if (snap.logScale !== undefined && $('chkLogScale')) $('chkLogScale').checked = Boolean(snap.logScale);
     if (snap.showOutliers !== undefined && $('chkShowOutliers')) $('chkShowOutliers').checked = Boolean(snap.showOutliers);
     syncRunButtonVisibility();
-    if (state.rawRows.length) runProcessing();
+    if (applyParams && state.rawRows.length) runProcessing();
     return true;
   }
 
@@ -1046,6 +1222,19 @@
       }
     });
     inputCtrl.init();
+    if (window.parent !== window) {
+      document.addEventListener('keydown', event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+        const key = event.key.toLowerCase();
+        const button = key === 'o' ? 'btnOpenProjectFile' : key === 's'
+          ? (event.shiftKey ? 'btnSaveProjectAs' : 'btnSaveProjectArchive') : null;
+        const target = button && window.parent.document.getElementById(button);
+        if (target) {
+          event.preventDefault();
+          target.click();
+        }
+      });
+    }
 
     const dz = $('dropzone'), fi = $('fileInput');
     $('btnChooseMatrix').addEventListener('click', () => fi.click());
@@ -1279,7 +1468,7 @@
     state, runProcessing, loadDemoData, acceptExternalMatrix,
     sendFilteredToRaman, sendPeakProfileToSingle, switchToSheet,
     exportAllGroupsXlsx, pullFromRaman, onParentActivate, syncParentExports,
-    exportArchiveSnapshot, restoreArchiveSnapshot, bootstrap
+    buildProject, restoreProject, exportArchiveSnapshot, restoreArchiveSnapshot, bootstrap
   };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootstrap);

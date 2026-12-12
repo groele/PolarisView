@@ -40,6 +40,7 @@
 
   function declaredXUnit(header) {
     const h0 = String(header || '').toLowerCase();
+    if (/\b(?:mev|kev|μm|um|pixel|pixels)\b|像素/.test(h0)) return null;
     if (/\bev\b|energy|能量/.test(h0)) return 'ev';
     if (/\bnm\b|wavelength|波长/.test(h0)) return 'nm';
     if (/abs.*(?:cm|wavenumber)|绝对波数/.test(h0)) return 'abs_cm';
@@ -83,7 +84,9 @@
     const hRows = opts.headerRows;
     const headerRowsAll = rawRows.slice(0, hRows);
     const dataRowsAll = rawRows.slice(hRows);
-    const nColsAll = Math.max(headerRowsAll[0]?.length || 0, dataRowsAll[0]?.length || 0);
+    const nColsAll = rawRows.reduce((width, row) => Math.max(width, row.length), 0);
+
+    const shortRows = dataRowsAll.filter(row => row.length < nColsAll).length;
     if (nColsAll < 2) {
       return { error: '数据列数不足。第 1 列应为 X，第 2 列起为强度。' };
     }
@@ -102,7 +105,8 @@
       return o;
     });
 
-    const xUnitIn = opts.xUnitIn || 'cm';
+    const xUnitIn = opts.xUnitIn;
+    if (!Object.hasOwn(X_UNIT_LABELS, xUnitIn)) return { error: '请在「原始 X 单位」中确认光谱轴单位。' };
     const xUnitOut = opts.xUnitOut || 'same';
     const xLaserNm = opts.xLaserNm;
     const doConvertX = xUnitOut !== 'same' && xUnitOut !== xUnitIn;
@@ -114,20 +118,20 @@
     for (let ri = 0; ri < dataRowsAll.length; ri++) {
       const r = dataRowsAll[ri];
       const rawX = Number(r[0]);
-      if (r[0] === '' || r[0] === null || !Number.isFinite(rawX)) continue;
+      if (!String(r[0] ?? '').trim() || !Number.isFinite(rawX)) continue;
       const xv = doConvertX ? convertXValue(rawX, xUnitIn, xUnitOut, xLaserNm) : rawX;
       if (!Number.isFinite(xv)) continue;
       const ys = new Float64Array(colMap.length);
       for (let j = 0; j < colMap.length; j++) {
         const cell = r[colMap[j]];
-        const v = (cell === '' || cell === null || cell === undefined) ? NaN : Number(cell);
+        const v = (!String(cell ?? '').trim()) ? NaN : Number(cell);
         ys[j] = Number.isFinite(v) ? v : NaN;
       }
       parsed.push({ x: xv, ys });
     }
     if (!headerRows.length) headerRows.push([X_UNIT_LABELS[xUnitIn], ...colMap.map(c => `Spec_${c}`)]);
-    if (doConvertX) {
-      headerRows[0][0] = X_UNIT_LABELS[xUnitOut] || headerRows[0][0];
+    if (doConvertX || declaredXUnit(headerRows[0][0]) !== xUnitIn) {
+      headerRows[0][0] = X_UNIT_LABELS[doConvertX ? xUnitOut : xUnitIn];
     }
     if (parsed.length < 3 || (doConvertX && parsed.length !== dataRowsAll.length)) {
       return { error: '有效横轴点不足，或横轴换算会丢失数据行。请核对单位、激发波长和坐标。' };
@@ -159,7 +163,7 @@
     const quality = {
       rows: parsed.length,
       skipped: dataRowsAll.length - parsed.length,
-      nanCells,
+      nanCells, shortRows, filled: 0, retained: 0,
       dup,
       descending,
       xmn,
@@ -171,8 +175,9 @@
     };
 
     if (opts.cropEnabled) {
-      const lo = Math.min(opts.cropMin, opts.cropMax) - 1e-9;
-      const hi = Math.max(opts.cropMin, opts.cropMax) + 1e-9;
+      if (![opts.cropMin, opts.cropMax].every(Number.isFinite)) return { error: '请填写有效的裁剪上下限。' };
+      const lo = Math.min(opts.cropMin, opts.cropMax);
+      const hi = Math.max(opts.cropMin, opts.cropMax);
       const cropped = parsed.filter(p => p.x >= lo && p.x <= hi);
       if (cropped.length < 3) return { error: '裁剪后至少需要三个有效横轴点。' };
       parsed = cropped;
@@ -188,6 +193,8 @@
     const outlierMasks = new Array(nSeries);
     const outlierCounts = new Array(nSeries);
     const validCols = new Uint8Array(nSeries);
+    const preserve = !opts.missing || opts.missing === 'keep';
+    const rawOnly = opts.outMethod === 'none' && opts.bgMode === 'off' && opts.smType === 'none';
     let totalOutliers = 0;
 
     for (let j = 0; j < nSeries; j++) {
@@ -199,7 +206,9 @@
         if (Number.isFinite(v)) finiteCount++;
       }
       Ywork[j] = col;
-      if (finiteCount < 3) {
+      const gaps = nPts - finiteCount;
+      if (finiteCount < 3 || (gaps && preserve && rawOnly)) {
+        quality.retained += gaps;
         Ydespiked[j] = Float64Array.from(col);
         outlierMasks[j] = new Uint8Array(nPts);
         outlierCounts[j] = 0;
@@ -208,13 +217,29 @@
       }
       validCols[j] = 1;
       const nanMask = new Uint8Array(nPts);
-      for (let i = 0; i < nPts; i++) if (!Number.isFinite(col[i])) nanMask[i] = 1;
-      let clean = MF.outliers.fillMaskedValues(x, col, nanMask, opts.outFill);
+      let consecutive = 0;
+      for (let i = 0; i < nPts; i++) {
+        if (Number.isFinite(col[i])) {
+          consecutive = 0;
+          continue;
+        }
+        nanMask[i] = 1;
+        consecutive++;
+        if (opts.gapLimit && consecutive > opts.gapLimit) {
+          return { error: `第 ${colMap[j]} 条光谱的连续缺失超过 ${opts.gapLimit} 点，已暂停处理。请核查原始数据。` };
+        }
+      }
+      if (preserve) quality.retained += gaps;
+      else quality.filled += gaps;
+      let clean = MF.outliers.fillMaskedValues(x, col, nanMask, preserve ? 'linear' : opts.missing);
       const totalMask = new Uint8Array(nPts);
       for (let pass = 0; pass < opts.outPasses; pass++) {
         const mPass = MF.outliers.detectOutliersColumn(clean, opts.outMethod, opts.outWin, opts.outThresh);
         let hit = 0;
-        for (let i = 0; i < nPts; i++) if (mPass[i]) { totalMask[i] = 1; hit++; }
+        for (let i = 0; i < nPts; i++) {
+          if (nanMask[i]) mPass[i] = 0;
+          if (mPass[i]) { totalMask[i] = 1; hit++; }
+        }
         if (!hit) break;
         clean = MF.outliers.fillMaskedValues(x, clean, mPass, opts.outFill);
       }
@@ -285,7 +310,7 @@
       opts.headerRows, opts.colStart, opts.colEnd,
       opts.xUnitIn, opts.xUnitOut, opts.xLaserNm, opts.sortAsc,
       opts.cropEnabled, opts.cropEnabled ? opts.cropMin : null, opts.cropEnabled ? opts.cropMax : null,
-      opts.outMethod, opts.outWin, opts.outThresh, opts.outPasses, opts.outFill
+      opts.outMethod, opts.outWin, opts.outThresh, opts.outPasses, opts.outFill, opts.missing, opts.gapLimit, opts.smType === 'none' && opts.bgMode === 'off'
     ]);
     const s2Key = JSON.stringify([s1Key, opts.bgMode, opts.bgVal, opts.bgParam2]);
 
@@ -325,9 +350,14 @@
         continue;
       }
       const bgSubtracted = s2.YbgSub[j];
-      const filt = MF.smoothing.smoothColumn(bgSubtracted, s1.x, opts.smType, opts.smParam, opts.sgOrder);
+      const filt = Float64Array.from(MF.smoothing.smoothColumn(bgSubtracted, s1.x, opts.smType, opts.smParam, opts.sgOrder));
       const resid = new Float64Array(nPts);
       for (let i = 0; i < nPts; i++) {
+        if (!Number.isFinite(col[i])) {
+          if (!opts.missing || opts.missing === 'keep') filt[i] = NaN;
+          resid[i] = NaN;
+          continue;
+        }
         const d = bgSubtracted[i] - filt[i];
         if (Number.isFinite(d)) { sumSqResid += d * d; totalCount++; }
         resid[i] = Number.isFinite(col[i]) && Number.isFinite(filt[i]) ? (col[i] - filt[i]) : NaN;

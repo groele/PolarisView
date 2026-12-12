@@ -106,9 +106,12 @@ class RamanIoController {
 
   readWorkbookMatrix(book, fileName, selectedSheet) {
     if (!selectedSheet && book.sheetNames.includes('Processed_Spectrum_Matrix')) selectedSheet = 'Processed_Spectrum_Matrix';
+    if (!selectedSheet && book.sheetNames.includes('Filtered_Data')) selectedSheet = 'Filtered_Data';
+    const type = book.sheets.Processing_Params?.find(row => row[0] === 'Data_Type')?.[1];
     for (const sheetName of selectedSheet ? [selectedSheet] : book.sheetNames) {
       try {
         const matrix = XlsxReader.buildSpectralMatrix(book.sheets[sheetName], `${fileName} [${sheetName}]`);
+        if (/仿真|simulation/i.test(type || '')) matrix.isDemo = true;
         return { matrix, sheetName };
       } catch (err) {
         if (selectedSheet) throw err;
@@ -263,7 +266,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '8.0.0',
+      version: window.POLARISVIEW_VERSION || '8.1.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,

@@ -97,13 +97,20 @@
       if (!mask[i] && Number.isFinite(y[i])) { gx.push(x[i]); gy.push(y[i]); }
     }
     if (gx.length < 2 || gx.length === n) return out;
+    if (gx[0] > gx.at(-1)) {
+      gx.reverse();
+      gy.reverse();
+    }
+    for (let k = 1; k < gx.length; k++) {
+      if (gx[k] <= gx[k - 1]) throw new Error('插值需要严格单调的 X 坐标，请先处理重复点或排序。');
+    }
     const m = gx.length;
     let d = null;
     if (fillMethod === 'pchip' && m >= 3) {
       const h = new Float64Array(m - 1);
       const delta = new Float64Array(m - 1);
       for (let k = 0; k < m - 1; k++) {
-        h[k] = Math.max(1e-12, gx[k + 1] - gx[k]);
+        h[k] = gx[k + 1] - gx[k];
         delta[k] = (gy[k + 1] - gy[k]) / h[k];
       }
       d = new Float64Array(m);
@@ -117,14 +124,19 @@
       d[0] = delta[0];
       d[m - 1] = delta[m - 2];
     }
-    let p = 0;
+
     for (let i = 0; i < n; i++) {
       if (!mask[i] && Number.isFinite(y[i])) continue;
       const xi = x[i];
       if (xi <= gx[0]) { out[i] = gy[0]; continue; }
       if (xi >= gx[m - 1]) { out[i] = gy[m - 1]; continue; }
-      while (p < m - 2 && gx[p + 1] < xi) p++;
-      const dx = Math.max(1e-12, gx[p + 1] - gx[p]);
+      let p = 0, upper = m - 1;
+      while (upper - p > 1) {
+        const mid = Math.floor((p + upper) / 2);
+        if (gx[mid] <= xi) p = mid;
+        else upper = mid;
+      }
+      const dx = gx[p + 1] - gx[p];
       const t = (xi - gx[p]) / dx;
       if (d) {
         const t2 = t * t;

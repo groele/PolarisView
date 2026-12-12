@@ -170,7 +170,7 @@ try {
     doc.getElementById('btnMatrixParameters').click();
     const narrowParams = doc.activeElement === parameters && layout.scrollTop > 0;
     doc.getElementById('btnMatrixPreview').click();
-    const narrowPreview = win.innerWidth === 390 && narrowParams && doc.activeElement === stage &&
+    const narrowPreview = win.innerWidth === 390 && doc.body.scrollWidth <= win.innerWidth && narrowParams && doc.activeElement === stage &&
       layout.scrollTop === 0 && stage.getBoundingClientRect().top >= 0;
     frame.style.cssText = frameStyle;
     await sleep(100);
@@ -332,6 +332,18 @@ try {
     const pulledPlFile = win.MatrixFilter.app.state.fileName;
     const pulledPlGroups = win.MatrixFilter.app.state.groupSheetNames;
     const st = win.MatrixFilter.app.state;
+    const batchDownloads = [];
+    const originalDownload = win.MatrixFilter.io.downloadBlob;
+    win.MatrixFilter.io.downloadBlob = blob => batchDownloads.push(blob);
+    await win.MatrixFilter.app.exportAllGroupsXlsx();
+    const batchBook = batchDownloads.length && await win.MatrixFilter.io.parseXlsxWorkbook(await batchDownloads[0].arrayBuffer());
+    const groupExportVerified = Boolean(batchBook && pulledPlGroups.every(name => batchBook.sheetNames.includes(name)));
+    const interrupted = win.MatrixFilter.app.exportAllGroupsXlsx();
+    win.MatrixFilter.app.loadDemoData();
+    await interrupted;
+    const batchCancelled = batchDownloads.length === 1;
+    win.MatrixFilter.io.downloadBlob = originalDownload;
+    await sleep(150);
     const upload = async (fileName, text) => {
       const input = doc.getElementById('fileInput');
       const files = new win.DataTransfer();
@@ -345,6 +357,10 @@ try {
     doc.getElementById('bgMode').value = 'off';
     doc.getElementById('smoothType').value = 'none';
     await upload('样片.A  90 Deg.txt', '1.501234567,1.23456789e-8,2\\n1.502234567,3,4\\n1.503234567,5,6');
+    const unitPending = doc.getElementById('xUnitIn').value === 'unknown' && doc.getElementById('btnExportCsv').disabled;
+    doc.getElementById('xUnitIn').value = 'ev';
+    doc.getElementById('xUnitIn').dispatchEvent(new win.Event('change'));
+    await sleep(180);
     const noFalseAngle = doc.getElementById('btnSendToSingle').disabled && st.x.length === 3;
     const exported = [];
     const download = win.MatrixFilter.io.downloadBlob;
@@ -414,6 +430,60 @@ try {
     await sleep(120);
     const readyAfterRun = doc.getElementById('matrixPhase').dataset.phase === 'ready' && !doc.getElementById('btnExportCsv').disabled;
 
+    const app = win.MatrixFilter.app;
+    const run = async () => {
+      app.runProcessing();
+      await sleep(100);
+    };
+    await upload('descending.csv', 'X (nm),A,B\\nAngle_deg,0,90\\n505,50,5\\n504,40,4\\n503,,3\\n502,20,2\\n501,10,1');
+    doc.getElementById('sortAsc').value = '0';
+    await run();
+    const gapKept = Number.isNaN(st.Yfilt[0][2]) && st.quality.retained === 1;
+    for (const policy of ['linear', 'pchip']) {
+      doc.getElementById('missingPolicy').value = policy;
+      await run();
+      if (st.Yfilt[0][2] !== 30 || st.quality.filled !== 1) throw new Error('Descending interpolation: ' + policy);
+    }
+    doc.getElementById('btnPinSlice').click();
+    const pinCreated = st.pinnedCols.length === 1;
+    await upload('ragged.csv', 'X (eV),A\\n1.123456,1\\n1.2,2,20\\n1.3,3,30\\n1.4,4,40\\n1.987654,5,50');
+    const pinsReset = pinCreated && !st.pinnedCols.length;
+    doc.getElementById('chkCropX').checked = true;
+    doc.getElementById('btnCropFull').click();
+    await run();
+    const fullPrecisionCrop = st.x.length === 5 && st.x[0] === 1.123456 && st.x[4] === 1.987654;
+    const raggedPreserved = st.Yfilt.length === 2 && Number.isNaN(st.Yfilt[1][0]) && st.Yfilt[1][4] === 50;
+    win.MatrixFilter.io.downloadBlob = (blob, name) => exported.push({ blob, name });
+    doc.getElementById('btnExportXlsx').click();
+    const gapBook = await win.MatrixFilter.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
+    doc.getElementById('btnPinSlice').click();
+    const savedMatrix = await window.ProjectArchive.saveCurrentProject('Matrix audit', 'round trip');
+    const gapLogged = gapBook.readSheetRows('Missing_Values')[1][3] === 'missing';
+    app.loadDemoData();
+    await sleep(200);
+    doc.getElementById('btnExportXlsx').click();
+    await upload('simulation.xlsx', exported.at(-1).blob);
+    const simulationKept = st.fileName === 'simulation.xlsx' && st.dataKind === 'simulation';
+    win.MatrixFilter.io.downloadBlob = download;
+    const restoredMatrix = await window.ProjectArchive.openRecord(savedMatrix, 'full');
+    if (!restoredMatrix) throw new Error(document.getElementById('projectArchiveStatus').textContent);
+    const matrixRoundTrip = restoredMatrix && st.fileName === 'ragged.csv' && st.pinnedCols[0] === 0 &&
+      st.x[0] === 1.123456 && st.x[4] === 1.987654 && Number.isNaN(st.Yfilt[1][0]) && st.Yfilt[1][4] === 50;
+    const invalid = structuredClone(savedMatrix);
+    invalid.payload.selectedCol = 500;
+    delete invalid.payloadSha256;
+    const oldRows = st.rawRows;
+    const invalidRejected = !(await window.ProjectArchive.openRecord(invalid, 'full')) && oldRows === st.rawRows;
+
+    await upload('long-gap.csv', 'X (nm),A,B\\n501,10,1\\n502,,2\\n503,,3\\n504,40,4\\n505,50,5');
+    doc.getElementById('missingPolicy').value = 'linear';
+    doc.getElementById('gapLimit').value = '1';
+    await run();
+    const gapLimitRejected = doc.getElementById('matrixPhase').dataset.phase === 'error' &&
+      doc.getElementById('btnExportCsv').disabled;
+    doc.getElementById('gapLimit').value = '2';
+    await run();
+    const gapLimitRecovered = st.Yfilt[0][1] === 20 && st.Yfilt[0][2] === 30;
     return {
       embedded: doc.body.classList.contains('is-embedded'),
       dims: demoDims,
@@ -443,7 +513,7 @@ try {
       pullBtnEnabled,
       pulledPlFile,
       pulledPlGroups,
-      checks: { emptyIsClear, parametersKeepPreview, parametersKeepSlice, sliceStaysInView, rawTableInPreview, narrowPreview,
+      checks: { gapLimitRejected, gapLimitRecovered, groupExportVerified, batchCancelled, matrixRoundTrip, invalidRejected, unitPending, gapKept, pinsReset, fullPrecisionCrop, raggedPreserved, gapLogged, simulationKept, emptyIsClear, parametersKeepPreview, parametersKeepSlice, sliceStaysInView, rawTableInPreview, narrowPreview,
         cmapExpanded: cmapCount >= 18 && magmaApplied, contrastOn, contrastOff, hostMatrixExportsOk, xlsxStyledAndDescribed,
         noFalseAngle, precisionKept, namesMatch, rejectsStaleExport, badImportPreserved, transferPrecision,
         plottedPhysicalX, tinyLabels, rejectsSignedLog, residualCorrect, rejectsEmptyView, validViewRestored, pendingKeepsResult, readyAfterRun }

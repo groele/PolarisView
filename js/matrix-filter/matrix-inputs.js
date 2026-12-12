@@ -7,7 +7,7 @@
   const PARAM_IDS = [
     'headerRows', 'sortAsc', 'colStart', 'colEnd',
     'xUnitIn', 'xUnitOut', 'xExcitationNm',
-    'outlierMethod', 'outlierWindow', 'outlierThresh', 'outlierPasses', 'outlierFill',
+    'missingPolicy', 'gapLimit', 'outlierMethod', 'outlierWindow', 'outlierThresh', 'outlierPasses', 'outlierFill',
     'bgMode', 'bgVal', 'bgParam2', 'chkShowBaseline',
     'smoothType', 'smoothParam', 'sgOrder',
     'chkCropX', 'cropMin', 'cropMax'
@@ -22,14 +22,15 @@
     cosmic:       { outlierMethod: 'movmedian', outlierWindow: 5,  outlierThresh: 3,   outlierPasses: 3, outlierFill: 'pchip', bgMode: 'off',    smoothType: 'sgolay',    smoothParam: 7,    sgOrder: 2 },
     pl_broad:     { outlierMethod: 'movmedian', outlierWindow: 11, outlierThresh: 4,   outlierPasses: 1, outlierFill: 'pchip', xUnitOut: 'ev', bgMode: 'imodpoly', bgVal: 2, bgParam2: 60,   smoothType: 'whittaker', smoothParam: 2000, sgOrder: 2 },
     despike_only: { outlierMethod: 'movmedian', outlierWindow: 7,  outlierThresh: 3.5, outlierPasses: 2, outlierFill: 'pchip', bgMode: 'off',    smoothType: 'none',      smoothParam: 9,    sgOrder: 3 },
-    raw:          { outlierMethod: 'none',      outlierWindow: 7,  outlierThresh: 3.5, outlierPasses: 1, outlierFill: 'pchip', bgMode: 'off',    smoothType: 'none',      smoothParam: 9,    sgOrder: 3 }
+    raw:          { missingPolicy: 'keep', outlierMethod: 'none',      outlierWindow: 7,  outlierThresh: 3.5, outlierPasses: 1, outlierFill: 'pchip', bgMode: 'off',    smoothType: 'none',      smoothParam: 9,    sgOrder: 3 }
   };
 
   function createInputController(ctx) {
     const { state, runProcessing, renderPreview } = ctx;
     let suppressEvents = false;
     let autoRunTimer = null;
-    let undoStack = [];
+    const undoStack = [];
+    const redoStack = [];
     let lastCommitted = null;
     let dirty = false;
     let defaultParams = null;
@@ -53,7 +54,7 @@
       return p;
     }
 
-    function writeParams(p) {
+    function writeParams(p, validate = true) {
       suppressEvents = true;
       try {
         for (const id of ['smoothType', 'outlierMethod', 'bgMode']) {
@@ -68,7 +69,7 @@
           else el.value = String(p[id]);
         }
         refreshDependentUi();
-        document.querySelectorAll('.sidebar input[type="number"]').forEach(el => validateField(el, true));
+        if (validate) document.querySelectorAll('.sidebar input[type="number"]').forEach(el => validateField(el, true));
       } finally {
         suppressEvents = false;
       }
@@ -599,6 +600,8 @@
       if (suppressEvents) return;
       const now = readParams();
       if (lastCommitted && !sameParams(now, lastCommitted)) {
+        redoStack.length = 0;
+        $('btnRedoParams').disabled = true;
         undoStack.push(lastCommitted);
         if (undoStack.length > 50) undoStack.shift();
         $('btnUndoParams').disabled = false;
@@ -609,14 +612,23 @@
       scheduleRun(immediate);
     }
 
-    function undoParams() {
-      const prev = undoStack.pop();
+    function resetHistory() {
+      undoStack.length = redoStack.length = 0;
+      $('btnUndoParams').disabled = $('btnRedoParams').disabled = true;
+      lastCommitted = readParams();
+    }
+
+    function moveHistory(redo) {
+      const prev = (redo ? redoStack : undoStack).pop();
       if (!prev) return;
-      writeParams(prev);
+      const destination = redo ? undoStack : redoStack;
+      destination.push(readParams());
+      writeParams(prev, false);
       lastCommitted = prev;
       persistParams();
       $('btnUndoParams').disabled = !undoStack.length;
-      toast('已撤销上一次参数修改');
+      $('btnRedoParams').disabled = !redoStack.length;
+      toast(redo ? '已重做参数修改' : '已撤销上一次参数修改');
       scheduleRun(true);
     }
 
@@ -718,12 +730,13 @@
         });
       });
 
-      ['sortAsc', 'outlierMethod', 'outlierFill', 'chkCropX', 'xUnitIn', 'xUnitOut'].forEach(id => {
+      ['sortAsc', 'missingPolicy', 'outlierMethod', 'outlierFill', 'chkCropX', 'xUnitIn', 'xUnitOut'].forEach(id => {
         $(id).addEventListener('change', () => {
           if (suppressEvents) return;
           if (id === 'xUnitIn' || id === 'xUnitOut') {
             ctx.clearXYZInputs();
             state._cropInitFor = null;
+            $('chkCropX').checked = false;
           }
           refreshDependentUi();
           commitChange(true);
@@ -791,9 +804,11 @@
       });
 
       $('btnAutoSuggest').addEventListener('click', autoSuggestParams);
-      $('btnUndoParams').addEventListener('click', undoParams);
+      $('btnUndoParams').addEventListener('click', () => moveHistory(false));
+      $('btnRedoParams').addEventListener('click', () => moveHistory(true));
       $('btnResetAll').addEventListener('click', () => {
-        writeParams({ ...defaultParams, headerRows: $('headerRows').value });
+        writeParams({ ...defaultParams, headerRows: $('headerRows').value,
+          xUnitIn: $('xUnitIn').value, xExcitationNm: $('xExcitationNm').value });
         $('suggestNote').style.display = 'none';
         commitChange(true);
         toast('已恢复默认参数');
@@ -838,14 +853,14 @@
       });
       $('btnCropFull').addEventListener('click', () => {
         if (!state.xFullRange) return;
-        $('cropMin').value = String(Number(state.xFullRange[0].toPrecision(6)));
-        $('cropMax').value = String(Number(state.xFullRange[1].toPrecision(6)));
+        $('cropMin').value = String(state.xFullRange[0]);
+        $('cropMax').value = String(state.xFullRange[1]);
         validateCrossFields();
         commitChange(true);
       });
       $('btnCropFromView').addEventListener('click', () => {
-        const a = MF.renderer.parseOptNum('viewXMin') ?? Number($('viewXMin').placeholder);
-        const b = MF.renderer.parseOptNum('viewXMax') ?? Number($('viewXMax').placeholder);
+        const a = MF.renderer.parseOptNum('viewXMin') ?? state.xFullRange?.[0];
+        const b = MF.renderer.parseOptNum('viewXMax') ?? state.xFullRange?.[1];
         if (!Number.isFinite(a) || !Number.isFinite(b)) return;
         $('cropMin').value = String(a);
         $('cropMax').value = String(b);
@@ -872,7 +887,7 @@
           if (state.rawRows.length && !hasInvalid()) runProcessing();
         } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
           const tag = document.activeElement?.tagName;
-          if (tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); undoParams(); }
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); moveHistory(e.shiftKey); }
         }
       });
 
@@ -888,6 +903,8 @@
       init,
       toast,
       readParams,
+      writeParams,
+      resetHistory,
       refreshDependentUi,
       updateBgUi,
       updateCropUi,
