@@ -196,6 +196,7 @@ class WorkspaceRouter {
       document.getElementById(id).style.display = this.mode === 'single' && id === activeTab ? 'block' : 'none';
     }
 
+    document.getElementById('matrixBtnClear').hidden = this.mode !== 'matrix';
     const hasExports = analysisMode || this.mode === 'matrix';
     const menu = document.getElementById('workspaceExports');
     menu.open = false;
@@ -273,6 +274,10 @@ class WorkspaceRouter {
       onThemeChange: syncTheme
     };
     if (mode === 'matrix') {
+      const clear = document.getElementById('matrixBtnClear');
+      clear.addEventListener('click', () => {
+        if (this.mode === 'matrix') frame.contentWindow?.PolarisData?.app?.clearData();
+      });
       const exportMap = [
         ['matrixBtnExportPng', 'dwPng'],
         ['matrixBtnExportXlsx', 'dwExcel'],
@@ -286,6 +291,7 @@ class WorkspaceRouter {
         });
       }
       this.syncMatrixExports = status => {
+        clear.disabled = !frame.contentWindow?.PolarisData?.app?.state.rawRows.length;
         const s = status || {};
         for (const [hostId, childId] of exportMap) {
           const hostBtn = document.getElementById(hostId);

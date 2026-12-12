@@ -278,6 +278,10 @@
   <section class="dw-welcome-card">
     <small>01　导入数据</small>
     <h2>打开实验矩阵或 XY 数据</h2>
+    <div id="dwCleared" role="status" hidden>
+      已清空当前数据
+      ${button('UndoClear', '撤销清空', 'btn-sm', '15 秒内可恢复，导入新数据后失效')}
+    </div>
     <p>支持直接拖放本地文件，导入后自动识别坐标并立即呈现可视化对比。</p>
     <button type="button" id="dwChoose" class="dw-dropzone">
       <span class="dw-drop-icon" aria-hidden="true">↑</span>
@@ -1157,6 +1161,7 @@
       b.sheets[index].rows.every((r) => r.length <= 4096) || m?.transpose,
       '数据超出 4096 列，先在源文件中转置',
     );
+    discardCleared();
     book = b;
     autoFullRange = fullRange;
     state.fileName = b.fileName;
@@ -2970,6 +2975,64 @@
   });
 
   /* ── Standard Controls Event Bindings ── */
+  let cleared = null, clearTimer;
+  function discardCleared() {
+    clearTimeout(clearTimer);
+    cleared = null;
+    $('Cleared').hidden = true;
+  }
+  function clearData() {
+    if (!book) return;
+    ++request;
+    ++calculationId;
+    calculating = false;
+    pendingSteps = null;
+    releasePreview();
+    // Store references only until the grace period expires or another workbook is accepted.
+    cleared = { book, index: activeSheetIndex, project: !dirty && result ? buildProject() : null, undo, redo };
+    clearTimer = setTimeout(discardCleared, 15000);
+    dirty = true;
+    book = result = mapping = analysis = baseCache = heatMeta = null;
+    activeSheetIndex = -1;
+    steps = [];
+    undo = [];
+    redo = [];
+    pins = [];
+    for (const key of Object.keys(stageCache)) delete stageCache[key];
+    state.rawRows = [];
+    state.fileName = '';
+    lastDuration = null;
+    lastPlotXKey = '';
+    locked = boxZoomOn = false;
+    $('BoxZoom').setAttribute('aria-pressed', 'false');
+    chart?.clear();
+    $('File').value = '';
+    $('Name').textContent = '通用 XY 与二维光谱矩阵';
+    $('Name').title = '';
+    $('SourceTitle').textContent = '数据来源';
+    for (const id of ['Sheet', 'Batch', 'Cols', 'Steps', 'Series', 'Table', 'Metrics', 'PinnedBar', 'Selection', 'Read'])
+      $(id).replaceChildren();
+    for (const pop of root.querySelectorAll('details.dw-popover[open]')) pop.open = false;
+    for (const id of ['Body', 'Visual', 'WorkActions', 'Collapse', 'ComputeStatus']) $(id).hidden = true;
+    root.removeAttribute('aria-busy');
+    $('Empty').hidden = $('Cleared').hidden = false;
+    renderGroupBar();
+    note();
+    sync();
+    $('Choose').focus();
+  }
+  click('UndoClear', () => {
+    if (!cleared) return;
+    const saved = cleared;
+    if (saved.project) restoreProject(saved.project);
+    else {
+      ++request;
+      start(saved.book, null, [], saved.index);
+    }
+    undo = saved.undo;
+    redo = saved.redo;
+    sync();
+  });
   click('Choose', () => $('File').click());
   click('WelcomePull', () => $('Pull').click());
   click('WelcomePolar', () => $('Polar').click());
@@ -3410,7 +3473,7 @@
         e.stopImmediatePropagation();
         $(e.shiftKey ? 'Redo' : 'Undo').click();
       }
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && book) {
         e.preventDefault();
         e.stopImmediatePropagation();
         $('Apply').click();
@@ -3579,6 +3642,7 @@
   MF.app = {
     state,
     ready: true,
+    clearData,
     buildProject,
     restoreProject,
     load,

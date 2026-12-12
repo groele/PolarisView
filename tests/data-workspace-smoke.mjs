@@ -372,7 +372,25 @@ try {
     await sleep(150);
     const latestWins = dw('ComputeStatus').hidden && !dw('Excel').disabled &&
       general.buildProject().steps.at(-1).a === 11 && dw('Metrics').textContent.includes('ms');
-    return {simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    const clear = document.getElementById('matrixBtnClear');
+    const clearPlaced = clear.previousElementSibling.id === 'themeToggle' && !clear.hidden && !clear.disabled;
+    clear.click();
+    const cleared = clear.disabled && general.result === null && !general.state.rawRows.length &&
+      !general.state.fileName && !dw('Empty').hidden && dw('Body').hidden &&
+      document.getElementById('matrixBtnExportXlsx').disabled && !window.ProjectArchive.detectActiveProjectContext();
+    dw('UndoClear').click();
+    const undoClear = general.buildProject().steps.at(-1).a === 11 && general.result.Y.length === 12;
+    const repeatFile = new win.File(['X,A\\n1,10\\n2,20\\n3,30'], 'again.csv');
+    clear.click();
+    await general.load(repeatFile);
+    const a = general.state.rawRows;
+    clear.click();
+    await general.load(repeatFile);
+    const reimport = general.state.rawRows !== a && general.result.Y[0][2] === 30 &&
+      general.result.log.length === 0 && dw('Cleared').hidden && !clear.disabled;
+    document.getElementById('btnWorkspaceRaman').click();
+    const scopedClear = clear.hidden && window.ramanStudio.matrix.rowCount === count;
+    return {clearPlaced, cleared, undoClear, reimport, scopedClear, simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));
