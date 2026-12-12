@@ -1074,7 +1074,17 @@ body.is-embedded #dwRoot .dw-export-sep {
 #dwRoot #dwResultsMenu.warn summary::before {
   content: ''; width: 6px; height: 6px; background: #e08a12; border-radius: 50%;
 }
-#dwRoot #dwDisplayMenu .dw-cmap-wrap { display: flex; margin-bottom: 8px; }
+#dwRoot #dwPaletteControl { position: relative; }
+#dwRoot #dwPalette { padding-left: 24px; width: 108px; }
+#dwRoot #dwCmapSwatch {
+  position: absolute; left: 8px; width: 9px; height: 18px;
+  border-radius: 2px; pointer-events: none;
+}
+@container (max-width: 886px) {
+  #dwRoot #dwPalette { width: 41px; padding-left: 18px; color: transparent; }
+  #dwRoot #dwPalette option, #dwRoot #dwPalette optgroup { color: var(--text); }
+  #dwRoot #dwCmapSwatch { width: 14px; }
+}
 #dwRoot #dwRestore { width: 100%; margin-bottom: 6px; }
 #dwRoot #dwSelection { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #dwRoot #dwViewTabs button { background: transparent; border-color: transparent; font-size: 12px; padding: 3px 8px; }

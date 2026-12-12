@@ -219,8 +219,6 @@
 
   const VIEW_TABS = [
     ['heat', '矩阵'],
-    ['profile', '剖面'],
-    ['curve', '单列'],
     ['multi', '多曲线'],
     ['resid', '残差'],
   ];
@@ -508,6 +506,8 @@
           </div>
           <select id="dwView" aria-label="图表视图" hidden>
             ${VIEW_TABS.map(([v, lbl]) => opt(v, lbl)).join('')}
+            <option value="profile">偏振剖面</option>
+            <option value="curve">曲线</option>
           </select>
           <span id="dwSelection" role="status" aria-live="polite"></span>
           <div class="dw-series-nav">
@@ -519,22 +519,8 @@
         </div>
         <div class="dw-plot-group">
           <label class="dw-mark-toggle" title="红点标出原始矩阵中修复的位置，红叉标出当前谱列的原始强度"><input id="dwShowOutliers" type="checkbox" checked>标记异常点 <b id="dwMarkCount"></b></label>
-          <select id="dwWeakSelect" aria-label="弱峰显示模式" title="弱峰显示模式（仅改变显示，不影响计算与导出）">
-            <option value="linear" selected>线性显示</option>
-            <option value="log">弱峰 · 对数 Log</option>
-            <option value="sqrt">弱峰 · 平方根 Sqrt</option>
-            <option value="clip">弱峰 · 裁切 2–95%</option>
-            <option value="cap">弱峰 · 压顶放大</option>
-          </select>
-          <span class="dw-weak-range" id="dwWeakCapWrap" hidden>
-            <input type="range" id="dwWeakCap" min="1" max="100" step="1" value="20" aria-label="弱峰显示上限比例">
-            <strong id="dwWeakCapVal">20%</strong>
-          </span>
-          <details class="dw-popover" id="dwDisplayMenu">
-            <summary>显示设置</summary>
-            <div class="dw-popover-menu">
-          <span class="dw-cmap-wrap">
-            <select id="dwPalette" aria-label="热图色标" title="热图色标">
+          <span id="dwPaletteControl" class="dw-cmap-wrap">
+            <select id="dwPalette" aria-label="热图色标" title="切换两张热图的配色">
               <optgroup label="感知均匀">
                 <option value="viridis" selected>Viridis</option>
                 <option value="plasma">Plasma</option>
@@ -551,6 +537,20 @@
             </select>
             <span class="dw-cmap-swatch" id="dwCmapSwatch" aria-hidden="true"></span>
           </span>
+          <select id="dwWeakSelect" aria-label="弱峰显示模式" title="弱峰显示模式（仅改变显示，不影响计算与导出）">
+            <option value="linear" selected>线性显示</option>
+            <option value="log">弱峰 · 对数 Log</option>
+            <option value="sqrt">弱峰 · 平方根 Sqrt</option>
+            <option value="clip">弱峰 · 裁切 2–95%</option>
+            <option value="cap">弱峰 · 压顶放大</option>
+          </select>
+          <span class="dw-weak-range" id="dwWeakCapWrap" hidden>
+            <input type="range" id="dwWeakCap" min="1" max="100" step="1" value="20" aria-label="弱峰显示上限比例">
+            <strong id="dwWeakCapVal">20%</strong>
+          </span>
+          <details class="dw-popover" id="dwDisplayMenu">
+            <summary>显示设置</summary>
+            <div class="dw-popover-menu">
               ${button('Restore', '重置缩放', 'btn-sm', '重置缩放视图')}
               <div class="dw-popover-actions">
                 ${button('BoxZoom', '框选放大', 'btn-sm', '拖拽矩形框选放大峰位')}
@@ -648,12 +648,14 @@
   }
   function updateSwatch() {
     const colors = COLORMAPS[$('Palette').value] || COLORMAPS.viridis;
-    $('CmapSwatch').style.background = 'linear-gradient(90deg, ' + colors.join(', ') + ')';
+    $('CmapSwatch').style.background = 'linear-gradient(0deg, ' + colors.join(', ') + ')';
   }
   function syncViewPills() {
     const v = $('View').value;
     for (const btn of $('ViewTabs').querySelectorAll('.dw-view-pill')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.view === v));
+      const mode = v === 'profile' ? 'heat' : v === 'curve' ? 'multi' : v;
+      btn.setAttribute('aria-pressed', String(btn.dataset.view === mode));
+      if (btn.dataset.view === 'multi') btn.textContent = mapping?.ys.length === 1 ? '曲线' : '多曲线';
     }
   }
   function syncWeakUI() {
@@ -1142,7 +1144,10 @@
     const data = cooperative ? D.processCooperative(rows, m, s, options) : D.process(rows, m, s, options);
     return data?.then ? data.then(r => ({ ...r, coords })) : { ...data, coords };
   }
-  function start(b, m = null, s = [], index = 0) {
+  // The full range follows each sheet until the user sets explicit bounds.
+  // Avoid a redundant crop step that would truncate wider sheets during batch export.
+  let autoFullRange = true;
+  function start(b, m = null, s = [], index = 0, fullRange = true) {
     if (!m)
       D.check(
         b.sheets[index].rows.some((r) => r.length >= 2),
@@ -1153,6 +1158,7 @@
       '数据超出 4096 列，先在源文件中转置',
     );
     book = b;
+    autoFullRange = fullRange;
     state.fileName = b.fileName;
     $('Mode').value = b.origin?.mode || 'none';
     $('Angles').checked = false;
@@ -1234,7 +1240,7 @@
     $('View').value = m.ys.length > 1 ? (m.row || m.ys.length > 6 ? 'heat' : 'multi') : 'curve';
     try {
       const pref = localStorage.getItem('polaris.data.view');
-      if (['curve', 'multi', 'heat', 'resid'].includes(pref) || (pref === 'profile' && $('Angles').checked))
+      if (['multi', 'heat', 'resid'].includes(pref))
         $('View').value = pref;
     } catch {}
     $('Mapping').open = false;
@@ -1305,7 +1311,7 @@
     const bgStep = [...enabledSteps].reverse().find((s) => isBgOp(s.op));
     const smStep = [...enabledSteps].reverse().find((s) => isSmoothOp(s.op));
 
-    $('QCrop').checked = !!cropStep;
+    $('QCrop').checked = !!cropStep || (autoFullRange && !steps.some(s => s.op === 'crop'));
     const minEl = $('QCropMin'),
       maxEl = $('QCropMax');
     if (cropStep) {
@@ -1317,7 +1323,7 @@
       if (document.activeElement !== maxEl) maxEl.value = roundOutward(q.max, 1);
     }
     $('QCropVal').textContent = cropStep ? num(cropStep.a) + ' ~ ' + num(cropStep.b) : '全范围';
-    $('QCropVal').className = 'dw-badge ' + (cropStep ? 'active' : '');
+    $('QCropVal').className = 'dw-badge ' + ($('QCrop').checked ? 'active' : '');
 
     const outMode = hStep ? (hStep.op === 'hampel' ? 'out_movmedian' : hStep.op) : 'off';
     $('QOutMode').value = outMode;
@@ -1653,7 +1659,7 @@
       chart = echarts.init(el);
       new ResizeObserver(() => {
         if (el.clientWidth) {
-          if (el.clientWidth < 600 !== chart.narrowMode && !dirty) {
+          if (el.clientWidth !== chart.plotWidth && !dirty && !$('Visual').hidden) {
             plot();
             return;
           }
@@ -1766,6 +1772,7 @@
       view = previewRaw && $('View').value === 'resid' ? 'curve' : $('View').value,
       profile = view === 'profile',
       heat = view === 'heat' || profile;
+    $('PaletteControl').hidden = !heat;
     const style = getComputedStyle(root),
       ink = style.color,
       paper = getComputedStyle($('Stage')).backgroundColor;
@@ -1896,11 +1903,16 @@
       });
       if (mapping.unit === r.unit)
         ranges.fill([Math.min(...ranges.map((v) => v[0])), Math.max(...ranges.map((v) => v[1]))]);
-      option.visualMap = [];
+      const scales = [];
+      const gutter = narrow ? 45 : 68;
+      const scaleLabel = value => {
+        const short = String(Number(value.toPrecision(narrow ? 2 : 4)));
+        return short.length <= (narrow ? 5 : 8) ? short : value.toExponential(narrow ? 0 : 1).replace('e+', 'e');
+      };
       option.title = [];
       heatMeta = { parts: [rawView, r], coords: r.coords, same: alignedHeat, marks: showMarks ? marks.byColumn : null };
       [rawView, r].forEach((part, k) => {
-        const h = axes(k ? '52%' : '2%', k ? '2%' : '52%', narrow ? 38 : 48, 100 - split + '%', '');
+        const h = axes(k ? '51%' : '1%', k ? gutter : el.clientWidth / 2 + gutter, narrow ? 32 : 48, 100 - split + '%', '');
         const nx = part.x.length,
           ny = part.Y.length;
         const [min, max] = ranges[k];
@@ -1931,9 +1943,8 @@
           top: 2,
           text:
             (k && !previewRaw ? '处理后矩阵' : '原始矩阵') +
-            (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) +
-              (el.clientWidth < 820 ? '' : '  ' + num(min) + ' – ' + num(max) + modeTag)),
-          textStyle: { color: ink, fontSize: 12, fontWeight: 600, width: el.clientWidth * (narrow ? 0.41 : 0.28), overflow: 'truncate' },
+            (narrow ? '' : ((k ? r.unit : mapping.unit) ? ' · ' + (k ? r.unit : mapping.unit) : '') + modeTag),
+          textStyle: { color: ink, fontSize: 12, fontWeight: 600, width: el.clientWidth * 0.44, overflow: 'truncate' },
         });
         Object.assign(option.xAxis[h], {
           type: 'category',
@@ -1997,22 +2008,34 @@
             };
           },
         });
-        option.visualMap.push({
-          show: !narrow,
-          orient: 'horizontal',
-          left: k ? '82%' : '32%',
-          top: 4,
-          itemWidth: 8,
-          itemHeight: Math.min(100, el.clientWidth * 0.11),
-          calculable: false,
-          hoverLink: false,
-          text: ['', ''],
-          min: vMin,
-          max: vMax === vMin ? vMin + 1 : vMax,
-          seriesIndex: k,
-          inRange: { color: colors },
+        // Draw outside the clipped bitmap, using the actual grid bounds after zoom and resize.
+        const gradient = new echarts.graphic.LinearGradient(0, 1, 0, 0,
+          colors.map((color, i) => ({ offset: i / (colors.length - 1), color })));
+        scales.push({
+          id: 'intensity-scale-' + k, type: 'custom', silent: true, clip: false,
+          xAxisIndex: h, yAxisIndex: h, data: [0], tooltip: { show: false },
+          renderItem: ({ coordSys: grid }) => {
+            const x = grid.x + grid.width + 6, y = grid.y, width = narrow ? 6 : 10;
+            const children = [{ type: 'rect', shape: { x, y, width, height: grid.height },
+              style: { fill: vMax === vMin ? colors[0] : gradient } }];
+            const ticks = vMax === vMin ? [0] : grid.height > 100 && !narrow ? [0, 0.5, 1] : [0, 1];
+            for (const t of ticks) {
+              const mapped = vMin + (vMax - vMin) * t;
+              const value = !useNonlinear ? mapped : t === 1 ? max :
+                min + (weakMode === 'log' ? 10 ** mapped - 1 : mapped ** 2);
+              const py = y + (1 - t) * grid.height;
+              children.push({ type: 'text', style: {
+                text: scaleLabel(value), x: x + width + (narrow ? 2 : 5), y: py,
+                verticalAlign: t === 1 ? 'top' : t === 0 ? 'bottom' : 'middle',
+                fill: ink, font: (narrow ? '9px' : '11px') + ' sans-serif',
+              } });
+            }
+            return { type: 'group', children };
+          },
         });
       });
+      // Keep the two heatmaps first for the profile cursor and hit testing.
+      option.series.push(...scales);
       if (showMarks) {
         const indices = new Map(rawView.ids.map((id, i) => [id, i]));
         const data = [];
@@ -2209,7 +2232,7 @@
           end: zoom?.[i + 2]?.end ?? 100,
         });
       }
-    chart.narrowMode = narrow;
+    chart.plotWidth = el.clientWidth;
     chart.resize();
     chart.setOption(option, true);
     if (heat) $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 'px';
@@ -2393,10 +2416,6 @@
     }
     add('Raw_Data', t.rows);
     add('Quality_Report', [['Row', 'Column', 'Issue'], ...r.issues]);
-    add('Row_Map', [
-      ['X', m.transpose ? 'Source columns' : 'Source rows'],
-      ...r.x.map((v, i) => [v, r.ids[i] ?? 'resampled']),
-    ]);
     if (sparseChanges.length)
       add('Modified_Points', [
         ['Step', 'Operation', 'Input row', 'Input column', 'X', 'Before', 'After'],
@@ -2577,7 +2596,7 @@
       m,
     );
     $('Position').value = '3';
-    $('View').value = 'profile';
+    $('View').value = 'heat';
     plot();
   }
   function demo() {
@@ -2635,6 +2654,7 @@
       steps,
       series: $('Series').selectedIndex,
       pins,
+      autoFullRange,
       showOutliers: $('ShowOutliers').checked,
       view: $('View').value,
       integration: !!analysis,
@@ -2672,6 +2692,7 @@
         typeof p.position === 'string' &&
         (!p.position || Number.isFinite(D.num(p.position))) &&
         Array.isArray(p.style) &&
+        (p.autoFullRange === undefined || typeof p.autoFullRange === 'boolean') &&
         (p.showOutliers === undefined || typeof p.showOutliers === 'boolean') &&
         Number.isFinite(p.style[5]) && p.style[5] >= 30 &&
         p.style[5] <= 68 &&
@@ -2720,6 +2741,7 @@
       p.params,
       p.steps,
       index,
+      p.autoFullRange === true,
     );
     pins = p.pins.slice();
     $('Series').selectedIndex = p.series;
@@ -2756,6 +2778,9 @@
 
   function applyQuickCrop() {
     if (!$('QCrop').checked) {
+      autoFullRange = false;
+      $('QCropVal').classList.remove('active');
+      clearErrors([$('QCropMin'), $('QCropMax')]);
       upsertQuickStep('crop', null);
       return;
     }
@@ -2788,7 +2813,11 @@
     const q = D.stats(result.original.x);
     $('QCropMin').value = roundOutward(q.min, -1);
     $('QCropMax').value = roundOutward(q.max, 1);
-    if ($('QCrop').checked) applyQuickCrop();
+    if ($('QCrop').checked) {
+      autoFullRange = true;
+      upsertQuickStep('crop', null);
+      syncQuickControls();
+    }
   });
   $('QCropFromView').onclick = guard(() => {
     D.check(!dirty && result?.x?.length && chart, '请先载入数据并打开图表');
@@ -3247,7 +3276,7 @@
       D.check(pins.length < 4, '最多固定 4 条');
       pins.push(j);
     }
-    if (!['curve', 'heat'].includes($('View').value)) $('View').value = 'curve';
+    if (!['curve', 'heat'].includes($('View').value)) $('View').value = mapping.ys.length > 1 ? 'heat' : 'curve';
     plot();
   });
   click('BoxZoom', () => {

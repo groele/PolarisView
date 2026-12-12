@@ -188,7 +188,7 @@ try {
     dw('Excel').click();
     win.PolarisData.io.downloadBlob = download;
     const genericWorkbook = await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
-    const genericExcel = genericWorkbook.readSheetRows('Mean_Summary')[2][1] === 3 &&
+    const genericExcel = !genericWorkbook.sheetNames.includes('Row_Map') && genericWorkbook.readSheetRows('Mean_Summary')[2][1] === 3 &&
       genericWorkbook.readSheetRows('Processed_Data')[3][2] === 6 &&
       genericWorkbook.readSheetRows('Raw_Data')[1][0] === 'a' && exported.at(-1).name === 'trial.time_processed.xlsx';
     const confirmTransfer = async () => {
@@ -225,6 +225,10 @@ try {
     dw('Stats').click();
     const tableNav = !dw('ResultsMenu').open && !dw('Plot').hidden && !dw('Table').hidden;
     dw('Plot').click();
+    const simpleViews = [...dw('ViewTabs').children].map(el => el.dataset.view).join() === 'heat,multi,resid';
+    const fullRange = dw('QCrop').checked && general.result.x.length === 321 &&
+      dw('QCropMin').valueAsNumber <= 0 && dw('QCropMax').valueAsNumber >= 8;
+    dw('QCrop').click();
     const firstGroup = activeGroup('Group_1');
     dw('Series').selectedIndex = 10;
     await dw('Series').onchange();
@@ -239,12 +243,31 @@ try {
     await dw('Sheet').onchange();
     const sheetGroup = activeGroup('Group_3') && general.result.Y[6][95] > 3;
     general.restoreProject(savedGroup);
-    const restoredGroup = activeGroup('Group_2') && dw('Series').selectedIndex === 10;
+    const restoredGroup = !dw('QCrop').checked && activeGroup('Group_2') && dw('Series').selectedIndex === 10;
     const chartForGroups = win.echarts.getInstanceByDom(dw('Chart'));
+    const scales = chartForGroups.getZr().storage.getDisplayList().filter(el =>
+      el.type === 'rect' && el.style.fill?.colorStops && el.shape.height > el.shape.width * 3);
+    const verticalBars = scales.length === 2 && scales.every((bar, k) => {
+      const rect = chartForGroups.getModel().getComponent('grid', k).coordinateSystem.getRect();
+      return bar.shape.x > rect.x + rect.width && Math.abs(rect.height - bar.shape.height) < 1 &&
+        bar.style.fill.y > bar.style.fill.y2;
+    });
+    const paletteVisible = dw('Palette').getBoundingClientRect().width > 0 && !dw('DisplayMenu').open;
     const guides = chartForGroups.getZr().storage.getDisplayList().filter(el => el.type === 'line' &&
       el.style.lineDash?.[0] === 6 && el.style.lineWidth === 1.5);
     const linkedGuides = guides.length === 2 && guides.every((line, k) =>
       Math.abs(line.shape.y1 - chartForGroups.convertToPixel({gridIndex:k}, [0,10])[1]) < 1);
+    const originalY = general.result.Y;
+    dw('Palette').value = 'plasma';
+    await dw('Palette').onchange();
+    dw('WeakSelect').value = 'log';
+    await dw('WeakSelect').onchange();
+    const logLabels = chartForGroups.getZr().storage.getDisplayList()
+      .filter(el => el.type === 'tspan').map(el => Number(el.style.text));
+    const maxIntensity = Math.max(...general.result.stats.map(stat => stat.max));
+    const logScale = originalY === general.result.Y && logLabels.includes(Number(maxIntensity.toPrecision(4)));
+    dw('WeakSelect').value = 'linear';
+    await dw('WeakSelect').onchange();
     const small = [['X','A','B'], [0,1,2], [1,3,4]];
     const large = [['X','C','D','E'], [0,5,6,7], [1,8,9,10]];
     general.acceptExternalMatrix({ sheetNames: ['Group_1', 'Processed_Spectrum_Matrix'],
@@ -263,7 +286,12 @@ try {
     dw('Excel').click();
     win.PolarisData.io.downloadBlob = download;
     const polarBook=await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
-    const preservedAngles=polarBook.readSheetRows('Processed_Data')[1][37]===360 && polarBook.readSheetRows('Integration').length===38;
+    const preservedAngles=!polarBook.sheetNames.includes('Row_Map') && polarBook.readSheetRows('Processed_Data')[1][37]===360 && polarBook.readSheetRows('Integration').length===38;
+    win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
+    dw('ExportAllGroups').click();
+    win.PolarisData.io.downloadBlob = download;
+    const batchBook = await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
+    const cleanBatch = !batchBook.sheetNames.includes('Row_Map') && batchBook.sheetNames.includes('Group_2');
     const canvas = dw('Chart').querySelector('canvas');
     const chartVisible = canvas.width > 0 && canvas.height > 0;
     const rect = canvas.getBoundingClientRect();
@@ -298,8 +326,8 @@ try {
     await dw('View').onchange();
     dw('QCropMin').value = 3;
     dw('QCropMax').value = 17;
-    dw('QCrop').checked = true;
-    await dw('QCrop').onchange();
+    const defaultCrop = dw('QCrop').checked;
+    await dw('QCropMax').onchange();
     dw('QOutMode').value = 'out_posspike';
     await dw('QOutMode').onchange();
     const instance = win.echarts.getInstanceByDom(dw('Chart'));
@@ -344,7 +372,7 @@ try {
     await sleep(150);
     const latestWins = dw('ComputeStatus').hidden && !dw('Excel').disabled &&
       general.buildProject().steps.at(-1).a === 11 && dw('Metrics').textContent.includes('ms');
-    return {menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));
