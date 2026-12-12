@@ -196,19 +196,21 @@
     const robW = new Float64Array(n).fill(1);
     const out = new Float64Array(n);
     const iters = Math.max(1, robustIters || 1);
+    const A = Array.from({ length: p }, () => new Float64Array(p));
+    const b = new Float64Array(p), pows = new Float64Array(2 * deg + 1);
+    const scratch = Array.from({ length: p }, () => new Float64Array(p + 1));
 
     for (let it = 0; it < iters; it++) {
       for (let i = 0; i < n; i++) {
         const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
         const maxD = Math.max(1e-12, Math.max(Math.abs(x[i] - x[lo]), Math.abs(x[hi] - x[i])));
-        const A = Array.from({ length: p }, () => new Array(p).fill(0));
-        const b = new Array(p).fill(0);
+        A.forEach(row => row.fill(0));
+        b.fill(0);
         for (let k = lo; k <= hi; k++) {
           const u = (x[k] - x[i]) / maxD;
           const wBase = tricube ? Math.pow(Math.max(0, 1 - Math.abs(u) ** 3), 3) : 1;
           const w = wBase * robW[k];
           if (w <= 0) continue;
-          const pows = new Array(2 * deg + 1);
           pows[0] = 1;
           for (let d = 1; d <= 2 * deg; d++) pows[d] = pows[d - 1] * u;
           for (let r = 0; r < p; r++) {
@@ -216,8 +218,8 @@
             for (let c = 0; c < p; c++) A[r][c] += w * pows[r + c];
           }
         }
-        const sol = MF.math.solveLinearSystem(A, b);
-        out[i] = (sol && Number.isFinite(sol[0])) ? sol[0] : y[i];
+        const sol = MF.math.solveLinearSystem(A, b, scratch);
+        out[i] = Number.isFinite(sol) ? sol : y[i];
       }
       if (it < iters - 1) {
         const absRes = new Float64Array(n);
@@ -231,6 +233,79 @@
       }
     }
     return out;
+  }
+
+  const sgKernelCache = new Map();
+  function sgKernel(win, deg) {
+    const key = win + '|' + deg;
+    if (sgKernelCache.has(key)) return sgKernelCache.get(key);
+    const half = win >> 1, p = deg + 1;
+    const A = Array.from({ length: p }, () => new Array(p).fill(0));
+    for (let k = -half; k <= half; k++) {
+      const u = k / half;
+      for (let r = 0; r < p; r++) for (let c = 0; c < p; c++) A[r][c] += Math.pow(u, r + c);
+    }
+    const e0 = new Array(p).fill(0); e0[0] = 1;
+    const z = MF.math.solveLinearSystem(A, e0);
+    let kernel = null;
+    if (z) {
+      kernel = new Float64Array(win);
+      for (let k = -half; k <= half; k++) {
+        const u = k / half;
+        let s = 0;
+        for (let r = 0; r < p; r++) s += z[r] * Math.pow(u, r);
+        kernel[k + half] = s;
+      }
+    }
+    sgKernelCache.set(key, kernel);
+    return kernel;
+  }
+  function isUniformGrid(x) {
+    const n = x.length;
+    if (n < 3) return false;
+    const h = x[1] - x[0];
+    if (Math.abs(h) < 1e-12) return false;
+    for (let i = 2; i < n; i++) if (Math.abs(x[i] - x[i - 1] - h) > Math.abs(h) * 1e-9) return false;
+    return true;
+  }
+  function sgolayFast(y, x, win, deg) {
+    const n = y.length, half = win >> 1;
+    const kernel = isUniformGrid(x) ? sgKernel(win, deg) : null;
+    if (!kernel || n < win + 2) return localPolySmooth(y, x, win, deg, false, 1);
+    const out = new Float64Array(n);
+    for (let i = half; i < n - half; i++) {
+      let s = 0;
+      for (let k = 0; k < win; k++) s += kernel[k] * y[i - half + k];
+      out[i] = s;
+    }
+    const edge = localPolySmoothRange(y, x, win, deg, [[0, half], [n - half, n]]);
+    for (const [i, v] of edge) out[i] = v;
+    return out;
+  }
+  function localPolySmoothRange(y, x, win, deg, ranges) {
+    const n = y.length, half = win >> 1, p = deg + 1;
+    const res = [];
+    for (const [a, b] of ranges) {
+      for (let i = Math.max(0, a); i < Math.min(n, b); i++) {
+        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
+        const maxD = Math.max(1e-12, Math.max(Math.abs(x[i] - x[lo]), Math.abs(x[hi] - x[i])));
+        const A = Array.from({ length: p }, () => new Array(p).fill(0));
+        const bb = new Array(p).fill(0);
+        for (let k = lo; k <= hi; k++) {
+          const u = (x[k] - x[i]) / maxD;
+          let pw = 1;
+          const pows = [1];
+          for (let d = 1; d <= 2 * deg; d++) { pw *= u; pows.push(pw); }
+          for (let r = 0; r < p; r++) {
+            bb[r] += pows[r] * y[k];
+            for (let c = 0; c < p; c++) A[r][c] += pows[r + c];
+          }
+        }
+        const sol = MF.math.solveLinearSystem(A, bb);
+        res.push([i, sol && Number.isFinite(sol[0]) ? sol[0] : y[i]]);
+      }
+    }
+    return res;
   }
 
   function smoothColumn(y, x, type, param, extraParam) {
@@ -261,12 +336,7 @@
       return out;
     }
     if (type === 'movmedian') {
-      for (let i = 0; i < n; i++) {
-        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
-        const buf = [];
-        for (let k = lo; k <= hi; k++) buf.push(y[k]);
-        out[i] = MF.math.medianOf(buf);
-      }
+      MF.math.slidingOrder(y, half, (a, i) => { out[i] = MF.math.sortedMedian(a); });
       return out;
     }
     if (type === 'gaussian') {
@@ -304,14 +374,9 @@
     }
     if (type === 'medsg') {
       const medWin = Math.min(win, 5);
-      const mHalf = medWin >> 1;
       const pre = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        const buf = [];
-        for (let k = Math.max(0, i - mHalf); k <= Math.min(n - 1, i + mHalf); k++) buf.push(y[k]);
-        pre[i] = MF.math.medianOf(buf);
-      }
-      return localPolySmooth(pre, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1), false, 1);
+      MF.math.slidingOrder(y, medWin >> 1, (a, i) => { pre[i] = MF.math.sortedMedian(a); });
+      return sgolayFast(pre, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1));
     }
     if (type === 'tv') {
       // 1D Chambolle-style Total Variation denoising (edge/peak preserving)
@@ -339,7 +404,7 @@
       }
       return out;
     }
-    if (type === 'sgolay') return localPolySmooth(y, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1), false, 1);
+    if (type === 'sgolay') return sgolayFast(y, x, win, Math.min(Math.max(1, Math.round(extraParam || 3)), win - 1));
     if (type === 'lowess') return localPolySmooth(y, x, win, 1, true, 1);
     if (type === 'loess') return localPolySmooth(y, x, win, Math.min(2, win - 1), true, 1);
     if (type === 'rlowess') return localPolySmooth(y, x, win, 1, true, Math.max(2, Math.min(5, Math.round(extraParam || 3))));
@@ -387,5 +452,5 @@
     none:      { kind: 'linear', min: 0, max: 1, step: 0.1 }
   };
 
-  MF.smoothing = { smoothColumn, SMOOTH_META, SMOOTH_RANGE };
+  MF.smoothing = { smoothColumn, SMOOTH_META, SMOOTH_RANGE, _localPolySmooth: localPolySmooth };
 })();

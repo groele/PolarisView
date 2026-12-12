@@ -233,6 +233,8 @@
     ${button('Collapse', '隐藏参数', 'btn-sm')}
     <span id="dwName">通用 XY 与二维光谱矩阵</span>
     <div id="dwMetrics"></div>
+    <span id="dwComputeStatus" role="status" aria-live="polite" hidden></span>
+    <small class="dw-key-help" title="Ctrl+Enter 应用映射；Ctrl+Z 撤销；Ctrl+Shift+Z 重做；空格按住对比原始；左右箭头切换谱列">快捷键 ⓘ</small>
   </div>
   <div class="dw-topbar-actions" id="dwWorkActions" hidden>
     <div class="dw-action-group" role="group" aria-label="数据来源">
@@ -512,6 +514,7 @@
           ${button('Pin', '固定', 'btn-sm', '固定当前曲线叠加对比，最多 4 条')}
         </div>
         <div class="dw-plot-group">
+          <label class="dw-mark-toggle" title="红点标出原始矩阵中修复的位置，红叉标出当前谱列的原始强度"><input id="dwShowOutliers" type="checkbox" checked>标记异常点 <b id="dwMarkCount"></b></label>
           <span class="dw-cmap-wrap">
             <select id="dwPalette" aria-label="热图色标" title="热图色标">
               <optgroup label="感知均匀">
@@ -589,6 +592,8 @@
     weakMode = 'log',
     weakCap = 20;
   const state = { rawRows: [], fileName: '' };
+  let calculating = false, calculationId = 0, lastDuration = null, previewRaw = false;
+  const stageCache = {};
   const sheet = () => book.sheets[$('Sheet').selectedIndex];
   const oriented = () => D.orient(sheet().rows, $('Transpose').checked);
   const actions = [
@@ -621,7 +626,7 @@
         await fn(...args);
       } catch (e) {
         note(e.message);
-        if (!dirty) syncQuickControls();
+        if (!dirty && !root.querySelector('[aria-invalid="true"]')) syncQuickControls();
       }
     };
   }
@@ -652,6 +657,9 @@
     $('WeakCapVal').textContent = weakCap + '%';
   }
   function percentileBounds(arrays, pLo = 0.02, pHi = 0.95) {
+    const key = pLo + '|' + pHi;
+    let memo = percentileCache.get(arrays);
+    if (memo?.has(key)) return memo.get(key);
     let total = 0;
     for (const arr of arrays) total += arr.length;
     const stride = Math.max(1, Math.ceil(total / 40000));
@@ -665,7 +673,10 @@
     vals.sort((a, b) => a - b);
     const lo = vals[Math.min(vals.length - 1, Math.floor((vals.length - 1) * pLo))];
     const hi = vals[Math.min(vals.length - 1, Math.ceil((vals.length - 1) * pHi))];
-    return hi > lo ? [lo, hi] : [vals[0], vals[vals.length - 1] > vals[0] ? vals[vals.length - 1] : vals[0] + 1];
+    const bounds = hi > lo ? [lo, hi] : [vals[0], vals[vals.length - 1] > vals[0] ? vals[vals.length - 1] : vals[0] + 1];
+    if (!memo) percentileCache.set(arrays, memo = new Map());
+    memo.set(key, bounds);
+    return bounds;
   }
   function mapWeakVal(v, baseMin, mode) {
     if (!Number.isFinite(v)) return null;
@@ -677,6 +688,8 @@
 
   /* ── Fast 256-entry RGB LUT + Offscreen Canvas ImageData Heatmap (v8.0 speed) ── */
   const lutCache = new Map();
+  const percentileCache = new WeakMap(), bitmapCache = new WeakMap(), rangeCache = new WeakMap();
+  const cropViewCache = new WeakMap(), previewCache = new WeakMap();
   function getColormapLut(name) {
     if (lutCache.has(name)) return lutCache.get(name);
     const hexes = COLORMAPS[name] || COLORMAPS.viridis;
@@ -702,6 +715,9 @@
   }
 
   function buildHeatmapCanvas(part, vMin, vMax, baseMin, useNonlinear, mode, paletteName) {
+    const key = JSON.stringify([part.x.length, vMin, vMax, baseMin, useNonlinear, mode, paletteName]);
+    let memo = bitmapCache.get(part.Y);
+    if (memo?.has(key)) return memo.get(key);
     const nx = part.x.length,
       ny = part.Y.length;
     const c = document.createElement('canvas');
@@ -733,6 +749,9 @@
       }
     }
     ctx.putImageData(img, 0, 0);
+    if (!memo) bitmapCache.set(part.Y, memo = new Map());
+    if (memo.size >= 4) memo.delete(memo.keys().next().value);
+    memo.set(key, c);
     return c;
   }
 
@@ -743,7 +762,10 @@
     let timer = null;
     return (...args) => {
       clearTimeout(timer);
-      timer = setTimeout(() => fn(...args), ms);
+      const source = book, active = mapping, generation = calculationId;
+      timer = setTimeout(() => {
+        if (source === book && active === mapping && generation === calculationId) fn(...args);
+      }, ms);
     };
   }
   const rafPlot = typeof PerfUtils !== 'undefined' && PerfUtils.rafThrottle ? PerfUtils.rafThrottle(plot) : plot;
@@ -840,7 +862,9 @@
     state.rawRows = sheet().rows;
     if (!dirty && mapping) {
       try {
+        const started = performance.now();
         const next = compute(sheet().rows, mapping, prevSteps);
+        lastDuration = performance.now() - started;
         result = next;
         analysis = null;
         renderGroupBar();
@@ -873,9 +897,9 @@
   }
 
   function sync() {
-    actions.forEach((id) => ($(id).disabled = dirty));
-    $('Undo').disabled = dirty || !undo.length;
-    $('Redo').disabled = dirty || !redo.length;
+    actions.forEach((id) => ($(id).disabled = dirty || calculating));
+    $('Undo').disabled = calculating || dirty || !undo.length;
+    $('Redo').disabled = calculating || dirty || !redo.length;
     $('Reset').disabled = dirty || !steps.length;
     $('Preset').disabled = dirty;
     $('QCrop').disabled = dirty;
@@ -889,14 +913,14 @@
     $('PrevSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('NextSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('Pin').disabled = dirty || !mapping;
-    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = dirty;
+    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = dirty || calculating;
     const badge = $('MapBadge');
     if (badge) {
       badge.textContent = dirty ? '待应用' : '已应用';
       badge.className = 'dw-badge ' + (dirty ? 'warn' : 'active');
     }
-    const status = { dwBatchExport: { disabled: dirty, hidden: !book || book.sheets.length < 2 } };
-    for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: dirty };
+    const status = { dwBatchExport: { disabled: dirty || calculating, hidden: !book || book.sheets.length < 2 } };
+    for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: dirty || calculating };
     window.parent.workspaceRouter?.syncMatrixExports(status);
   }
   function tab(html) {
@@ -935,6 +959,12 @@
   }
   function invalidate() {
     dirty = true;
+    ++calculationId;
+    calculating = false;
+    pendingSteps = null;
+    $('ComputeStatus').hidden = true;
+    root.removeAttribute('aria-busy');
+    releasePreview();
     analysis = null;
     sync();
     preview();
@@ -1012,7 +1042,7 @@
     };
   }
   let baseCache = null;
-  function compute(rows, m, s, trackChanges = false) {
+  function compute(rows, m, s, trackChanges = false, cooperative = null) {
     D.check(
       [m.header, m.units, m.row].every((i) => Number.isInteger(i) && i >= 0 && i <= m.headerRows),
       '列名、单位和坐标行必须位于数据起始行之前',
@@ -1039,7 +1069,7 @@
         ),
       '步骤参数或序列数无效',
     );
-    const mapKey = JSON.stringify([m.transpose, m.skip, m.headerRows, m.header, m.units, m.row, m.x, m.ys, m.unit, m.xUnit]);
+    const mapKey = JSON.stringify([m.transpose, m.skip, m.headerRows, m.header, m.units, m.row, m.x, m.ys, m.unit, m.xUnit, m.names]);
     let base, coords;
     if (baseCache && baseCache.rows === rows && baseCache.mapKey === mapKey) {
       base = baseCache.base;
@@ -1064,7 +1094,9 @@
       base = D.parseBase(rows, m);
       baseCache = { rows, mapKey, base, coords };
     }
-    return { ...D.process(rows, m, s, { base, trackChanges }), coords };
+    const options = { base, trackChanges, cache: stageCache, ...cooperative };
+    const data = cooperative ? D.processCooperative(rows, m, s, options) : D.process(rows, m, s, options);
+    return data?.then ? data.then(r => ({ ...r, coords })) : { ...data, coords };
   }
   function start(b, m = null, s = [], index = 0) {
     if (!m)
@@ -1129,7 +1161,16 @@
     renderGroupBar();
   }
   function apply(m, s) {
+    const started = performance.now();
     const next = compute(sheet().rows, m, s);
+    lastDuration = performance.now() - started;
+    $('ComputeStatus').hidden = true;
+    ++calculationId;
+    pendingSteps = null;
+    calculating = false;
+    previewRaw = false;
+    root.removeAttribute('data-preview');
+    root.removeAttribute('aria-busy');
     state.rawRows = sheet().rows;
     mapping = m;
     result = next;
@@ -1145,6 +1186,11 @@
     locked = false;
     $('Lock').textContent = '锁定缩放';
     $('View').value = m.ys.length > 1 ? (m.row || m.ys.length > 6 ? 'heat' : 'multi') : 'curve';
+    try {
+      const pref = localStorage.getItem('polaris.data.view');
+      if (['curve', 'multi', 'heat', 'resid'].includes(pref) || (pref === 'profile' && $('Angles').checked))
+        $('View').value = pref;
+    } catch {}
     $('Mapping').open = false;
     mobile();
     refresh();
@@ -1163,6 +1209,7 @@
     const aLbl = $(prefix + 'ALbl');
     const bLbl = $(prefix + 'BLbl');
     const chips = prefix === 'QSmooth' ? $('QSmoothChips') : null;
+    clearErrors([aEl, bEl]);
     if (op === 'off' || op === 'baseline') {
       paramsEl.hidden = true;
       if (chips) chips.hidden = true;
@@ -1205,6 +1252,7 @@
   }
 
   function syncQuickControls() {
+    clearErrors([$('QCropMin'), $('QCropMax'), $('QOutPasses')]);
     const enabledSteps = steps.filter((s) => s.enabled);
     const cropStep = enabledSteps.find((s) => s.op === 'crop');
     const hStep = [...enabledSteps].reverse().find((s) => isOutOp(s.op));
@@ -1266,7 +1314,9 @@
 
   function upsertQuickStep(kind, nextStep) {
     D.check(!dirty, '请先应用映射');
-    const next = structuredClone(steps);
+    if (nextStep) validateStepInputs(nextStep, kind === 'crop' ? ['QCropMin', 'QCropMax'] :
+      kind === 'hampel' ? ['QOutA', 'QOutB'] : kind === 'bg' ? ['QBgA', 'QBgB'] : ['QSmoothA', 'QSmoothB']);
+    const next = structuredClone(pendingSteps || steps);
     const match =
       kind === 'crop'
         ? (s) => s.op === 'crop'
@@ -1297,20 +1347,86 @@
         next.push(entry);
       }
     }
-    change(next);
+    return change(next);
+  }
+  function clearErrors(fields) {
+    for (const el of fields) {
+      el.setCustomValidity('');
+      el.removeAttribute('aria-invalid');
+      el.title = '';
+      const msg = document.getElementById(el.id + 'Error');
+      if (msg) msg.hidden = true;
+    }
+  }
+  function validateStepInputs(s, ids) {
+    const algo = D.algorithms[s.op], length = result?.x.length || Infinity;
+    let error = '';
+    for (let i = 0; i < 2; i++) {
+      const el = $(ids[i]), p = algo?.[i ? 'p2' : 'p1'], v = s[i ? 'b' : 'a'];
+      let message = '';
+      if (p) {
+        let max = p.max;
+        if (i === 0 && algo.window) max = Math.min(max, length);
+        if (i === 0 && ['snip', 'rollingball', 'linear'].includes(algo.mode)) max = Math.min(max, Math.floor(length / 2));
+        if (i === 0 && ['poly', 'imodpoly', 'modpoly'].includes(algo.mode)) max = Math.min(max, length - 1);
+        if (!Number.isFinite(v) || v < p.min || v > max || (p.int && !Number.isInteger(v)) ||
+          (i === 0 && algo.window && v % 2 !== 1))
+          message = '允许范围：' + p.min + '–' + max + (algo.window && i === 0 ? '，奇数窗口' : p.int ? '，整数' : '');
+        if (i === 1 && ['sgolay', 'medsg'].includes(algo.mode) && v >= s.a) message = '阶数须小于窗口';
+      } else if (s.op === 'crop' && (!Number.isFinite(v) || s.a >= s.b)) message = '允许范围：有限且起点小于终点';
+      else if (i === 0 && ['hampel', 'smooth'].includes(s.op) &&
+        (!Number.isInteger(v) || v < 3 || v > Math.min(501, length) || v % 2 !== 1)) message = '允许范围：3–' + Math.min(501, length) + '，奇数窗口';
+      el.setCustomValidity(message);
+      el.setAttribute('aria-invalid', String(!!message));
+      el.title = message;
+      const hintId = el.id + 'Error';
+      let hint = document.getElementById(hintId);
+      if (!hint) { hint = document.createElement('small'); hint.id = hintId; hint.className = 'dw-field-error'; el.after(hint); el.setAttribute('aria-describedby', hintId); }
+      hint.textContent = message;
+      hint.hidden = !message;
+      error ||= message;
+    }
+    D.check(!error, error);
   }
 
+  // A source row retains its identity through cropping and sorting, even with duplicate X.
+  const marksCache = new WeakMap();
+  function spikeMarks(r, m) {
+    if (marksCache.has(r)) return marksCache.get(r);
+    const byColumn = m.ys.map(() => new Map());
+    const columns = new Map(m.ys.map((c, i) => [c + 1, i]));
+    const rawIndex = new Map(r.original.ids.map((id, i) => [id, i]));
+    const retained = new Set(r.ids);
+    const hasSourceRows = r.ids.every(Number.isInteger);
+    for (const [, op, id, col, x, before, after] of r.changes) {
+      if (!isOutOp(op) || !columns.has(col) || (hasSourceRows && !retained.has(id))) continue;
+      const j = columns.get(col), i = rawIndex.get(id);
+      if (i === undefined || r.original.x[i] !== x || !Number.isFinite(r.original.Y[j][i])) continue;
+      byColumn[j].set(id, { x, y: r.original.Y[j][i], before, after });
+    }
+    const total = byColumn.reduce((n, col) => n + col.size, 0);
+    const marks = { byColumn, total };
+    marksCache.set(r, marks);
+    return marks;
+  }
   function refresh() {
     $('Pin').textContent = '固定对比';
     analysis = null;
     mobile();
-    if ($('View').value === 'resid') $('View').value = 'curve';
+    if ($('View').value === 'resid' && (result.unit !== mapping.unit ||
+      result.x.length !== result.original.x.length || !result.x.every((v, i) => v === result.original.x[i]))) $('View').value = 'curve';
     const r = result;
+    const marks = spikeMarks(r, mapping);
+    Array.from($('Series').options).forEach((o, i) => {
+      o.textContent = (i + 1) + ' · ' + mapping.names[i] + (marks.total ? ' (异常 ' + marks.byColumn[i].size + ')' : '');
+    });
     $('Metrics').className = '';
     $('Metrics').innerHTML = [
       ['维度', r.x.length + '×' + r.Y.length],
       ['有效点', r.stats.reduce((n, s) => n + s.n, 0)],
+      ['已修复异常点', marks.total],
       ['步骤', steps.filter((s) => s.enabled).length],
+      ['本次计算', lastDuration === null ? '—' : lastDuration.toFixed(1) + ' ms'],
     ]
       .map(([k, v]) => '<div class="dw-kpi"><span>' + k + '</span><b>' + v + '</b></div>')
       .join('');
@@ -1320,20 +1436,58 @@
     sync();
     plot();
   }
+  let pendingSteps = null;
   function change(next, mode = 'edit') {
-    const data = compute(sheet().rows, mapping, next);
-    if (mode === 'undo') {
-      redo.push(steps);
-      undo.pop();
-    } else {
-      undo.push(steps);
-      if (undo.length > 50) undo.shift();
-      if (mode === 'redo') redo.pop();
-      else redo = [];
-    }
-    steps = next;
-    result = data;
-    refresh();
+    $('ComputeStatus').hidden = true;
+    const id = ++calculationId, started = performance.now(), rows = sheet().rows, m = mapping;
+    const cancelled = () => id !== calculationId || dirty || sheet().rows !== rows || mapping !== m;
+    const timer = setTimeout(() => {
+      if (!cancelled() && calculating) {
+        $('ComputeStatus').hidden = false;
+        $('ComputeStatus').textContent = '处理中…';
+      }
+    }, 80);
+    const finish = data => {
+      if (cancelled()) return;
+      if (mode === 'undo') {
+        redo.push(steps);
+        undo.pop();
+      } else {
+        undo.push(steps);
+        if (undo.length > 50) undo.shift();
+        if (mode === 'redo') redo.pop();
+        else redo = [];
+      }
+      steps = next;
+      result = data;
+      lastDuration = performance.now() - started;
+      calculating = false;
+      $('ComputeStatus').hidden = true;
+      root.removeAttribute('aria-busy');
+      refresh();
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (id === calculationId) {
+        pendingSteps = null;
+        calculating = false;
+        $('ComputeStatus').hidden = true;
+        root.removeAttribute('aria-busy');
+        sync();
+      }
+    };
+    try {
+      const data = compute(rows, m, next, false, { cancelled });
+      if (data?.then) {
+        pendingSteps = next;
+        calculating = true;
+        root.setAttribute('aria-busy', 'true');
+        sync();
+        return data.then(finish).catch(e => { if (!cancelled()) note(e.message); }).finally(cleanup);
+      }
+      finish(data);
+      cleanup();
+    } catch (e) { cleanup(); throw e; }
   }
   function renderSteps() {
     $('Steps').innerHTML =
@@ -1387,6 +1541,7 @@
     hint();
   }
   function hint() {
+    clearErrors([$('A'), $('B')]);
     const op = $('Op').value,
       fieldName =
         op === 'crop'
@@ -1492,6 +1647,8 @@
             const otherV = heatMeta.parts[1 - k].Y[ri]?.[ci];
             extra = (k === 0 ? ' · 处理后 ' : ' · 原始 ') + num(otherV);
           }
+          const mark = heatMeta.marks?.[ri].get(part.ids[ci]);
+          if (mark) extra += ' · 去尖峰 ' + num(mark.before) + ' → ' + num(mark.after);
           $('Read').textContent =
             (k === 0 ? '[原始] ' : '[处理后] ') +
             xTitle() +
@@ -1548,9 +1705,16 @@
         { passive: false, capture: true },
       );
     }
-    const r = result,
-      j = $('Series').selectedIndex,
-      view = $('View').value,
+    let r = result;
+    if (previewRaw) {
+      if (!previewCache.has(result)) previewCache.set(result, {
+        ...result, ...result.original, unit: mapping.unit, baseline: null,
+        stats: result.original.Y.map(D.stats),
+      });
+      r = previewCache.get(result);
+    }
+    const j = $('Series').selectedIndex,
+      view = previewRaw && $('View').value === 'resid' ? 'curve' : $('View').value,
       profile = view === 'profile',
       heat = view === 'heat' || profile;
     const style = getComputedStyle(root),
@@ -1635,7 +1799,9 @@
     const same = r.x.length === raw.x.length && r.x.every((v, i) => raw.x[i] === v) && r.unit === mapping.unit;
     // Slice raw matrix to match the processed X interval so both heatmaps share the exact same X & Z scale for comparison
     let rawView = raw;
-    if (r.x.length < raw.x.length && r.x.length >= 2) {
+    const croppedMemo = cropViewCache.get(raw.Y);
+    if (croppedMemo?.x === r.x) rawView = croppedMemo.view;
+    else if (r.x.length < raw.x.length && r.x.length >= 2) {
       const xLo = Math.min(r.x[0], r.x.at(-1)),
         xHi = Math.max(r.x[0], r.x.at(-1));
       const keepIdx = [];
@@ -1644,11 +1810,16 @@
       }
       if (keepIdx.length >= 2) {
         rawView = {
+          ids: keepIdx.map((i) => raw.ids[i]),
           x: keepIdx.map((i) => raw.x[i]),
           Y: raw.Y.map((y) => keepIdx.map((i) => y[i])),
         };
       }
+      cropViewCache.set(raw.Y, { x: r.x, view: rawView });
     }
+    const marks = spikeMarks(result, mapping);
+    const showMarks = !previewRaw && $('ShowOutliers').checked && marks.total > 0;
+    $('MarkCount').textContent = '本列 ' + marks.byColumn[j].size;
     const alignedHeat =
       rawView.x.length === r.x.length && rawView.x.every((v, i) => v === r.x[i]) && r.unit === mapping.unit;
     heatMeta = null;
@@ -1656,6 +1827,7 @@
       const paletteName = $('Palette').value;
       const colors = COLORMAPS[paletteName] || COLORMAPS.viridis;
       const ranges = [rawView.Y, r.Y].map((Y) => {
+        if (rangeCache.has(Y)) return rangeCache.get(Y);
         let min = Infinity,
           max = -Infinity;
         for (const y of Y)
@@ -1664,13 +1836,15 @@
               min = Math.min(min, v);
               max = Math.max(max, v);
             }
-        return min === Infinity ? [0, 1] : [min, max];
+        const bounds = min === Infinity ? [0, 1] : [min, max];
+        rangeCache.set(Y, bounds);
+        return bounds;
       });
       if (mapping.unit === r.unit)
         ranges.fill([Math.min(...ranges.map((v) => v[0])), Math.max(...ranges.map((v) => v[1]))]);
       option.visualMap = [];
       option.title = [];
-      heatMeta = { parts: [rawView, r], coords: r.coords, same: alignedHeat };
+      heatMeta = { parts: [rawView, r], coords: r.coords, same: alignedHeat, marks: showMarks ? marks.byColumn : null };
       [rawView, r].forEach((part, k) => {
         const h = axes(k ? '52%' : '2%', k ? '2%' : '52%', 36, 100 - split + '%', '');
         const nx = part.x.length,
@@ -1702,7 +1876,7 @@
           left: k ? '52%' : '2%',
           top: 6,
           text:
-            (k ? '处理后矩阵' : '原始矩阵') +
+            (k && !previewRaw ? '处理后矩阵' : '原始矩阵') +
             (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) + '  ' + num(min) + ' – ' + num(max) + modeTag),
           textStyle: { color: ink, fontSize: 12, fontWeight: 600 },
         });
@@ -1772,6 +1946,18 @@
           inRange: { color: colors },
         });
       });
+      if (showMarks) {
+        const indices = new Map(rawView.ids.map((id, i) => [id, i]));
+        const data = [];
+        marks.byColumn.forEach((col, row) => {
+          for (const id of col.keys()) if (indices.has(id)) data.push([indices.get(id), row]);
+        });
+        if (data.length) option.series.push({
+          name: '异常位置', type: 'scatter', data, xAxisIndex: 0, yAxisIndex: 0,
+          silent: true, symbolSize: 5, z: 8, clip: true, tooltip: { show: false },
+          itemStyle: { color: '#ef233c', borderColor: '#fff', borderWidth: 0.7, opacity: 0.95 },
+        });
+      }
       idx = axes('3%', '3%', split + 10 + '%', 32, narrow ? '' : label);
       option.legend.top = split + 2 + '%';
       if (narrow) option.legend.show = false;
@@ -1813,7 +1999,7 @@
           'dashed',
         );
       line(
-        '处理 · X = ' + num(r.x[i]),
+        (previewRaw ? '原始 · X = ' : '处理 · X = ') + num(r.x[i]),
         coords,
         r.Y.map((y) => y[i]),
         blue,
@@ -1840,7 +2026,7 @@
       Object.assign(option.yAxis[idx], { min: -bound, max: bound });
       line('原始 − 处理', r.x, y, blue);
     } else {
-      if (mapping.unit === r.unit) {
+      if (!previewRaw && mapping.unit === r.unit) {
         if (r.x.length < raw.x.length) {
           const xLo = Math.min(r.x[0], r.x.at(-1)),
             xHi = Math.max(r.x[0], r.x.at(-1));
@@ -1860,15 +2046,24 @@
       if (mapping.unit === r.unit && r.baseline?.[j] && $('ShowBaseline').checked) {
         line('扣除基线', r.x, r.baseline[j], '#f59e0b', 'dashed');
       }
-      line('处理 · ' + mapping.names[j], r.x, r.Y[j], blue);
+      line((previewRaw ? '原始 · ' : '处理 · ') + mapping.names[j], r.x, r.Y[j], blue);
       const others = view === 'multi' ? r.Y.map((_, i) => i).slice(0, 32) : pins;
       others.forEach((c, k) => {
         if (c !== j)
           line(c + 1 + ' · ' + mapping.names[c], r.x, r.Y[c], PIN_COLORS[k % 4], k % 2 ? 'dotted' : 'solid');
       });
-      if (same)
+      if (showMarks && mapping.unit === r.unit && marks.byColumn[j].size) {
+        const visible = new Set(rawView.ids);
+        const data = [];
+        for (const [id, point] of marks.byColumn[j]) if (visible.has(id)) data.push([point.x, point.y]);
+        if (data.length) option.series.push({
+          name: '异常点 · 原始', type: 'scatter', data, xAxisIndex: idx, yAxisIndex: idx, z: 9, clip: true,
+          symbol: 'path://M0 2L2 0L5 3L8 0L10 2L7 5L10 8L8 10L5 7L2 10L0 8L3 5Z',
+          symbolSize: 10, itemStyle: { color: '#dc2626', opacity: 1, borderWidth: 0.6, borderColor: '#fff' },
+        });
+      }
+      if (same && !previewRaw)
         for (const [pred, labelName, symbol, color] of [
-          [(op) => op === 'hampel' || op.startsWith('out_'), '去尖峰', 'diamond', '#df4d42'],
           [(op) => op === 'linear', '线性补缺', 'triangle', '#159681'],
           [(op) => op === 'pchip', 'PCHIP 补缺', 'triangle', '#159681'],
         ]) {
@@ -2079,7 +2274,7 @@
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
         ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.1.0'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.2.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2359,19 +2554,21 @@
     );
   }
   function buildProject() {
+    D.check(!calculating, '请等待处理完成后保存');
     D.check(!dirty && result, '请应用映射后保存');
     return {
       app: 'PolarisView',
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.1.0',
+      version: parent.POLARISVIEW_VERSION || '9.2.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
       steps,
       series: $('Series').selectedIndex,
       pins,
+      showOutliers: $('ShowOutliers').checked,
       view: $('View').value,
       integration: !!analysis,
       mode: $('Mode').value,
@@ -2408,7 +2605,8 @@
         typeof p.position === 'string' &&
         (!p.position || Number.isFinite(D.num(p.position))) &&
         Array.isArray(p.style) &&
-        p.style[5] >= 30 &&
+        (p.showOutliers === undefined || typeof p.showOutliers === 'boolean') &&
+        Number.isFinite(p.style[5]) && p.style[5] >= 30 &&
         p.style[5] <= 68 &&
         ['Font', 'Width', 'Ticks', 'Palette'].every((id, i) =>
           [...$(id).options].some((o) => o.value === p.style[i]),
@@ -2458,6 +2656,7 @@
     );
     pins = p.pins.slice();
     $('Series').selectedIndex = p.series;
+    $('ShowOutliers').checked = p.showOutliers !== false;
     $('View').value = p.view;
     $('Mode').value = p.mode;
     $('Angles').checked = p.angles;
@@ -2495,14 +2694,12 @@
     }
     const lo = $('QCropMin').valueAsNumber;
     const hi = $('QCropMax').valueAsNumber;
-    D.check(Number.isFinite(lo) && Number.isFinite(hi) && lo < hi, '请填写递增的 X 裁剪区间');
     upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
   }
   const debouncedCrop = debounce(() => {
     if (!$('QCrop').checked) return;
     const lo = $('QCropMin').valueAsNumber;
     const hi = $('QCropMax').valueAsNumber;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo >= hi) return;
     try {
       note();
       upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
@@ -2552,13 +2749,12 @@
     }
     const algo = D.algorithms[op];
     let a = algo?.p1 ? $('QOutA').valueAsNumber : null;
-    if (algo?.window && Number.isFinite(a)) {
-      a = Math.max(3, Math.round(a));
-      if (a % 2 === 0) a += 1;
-      if (document.activeElement !== $('QOutA')) $('QOutA').value = a;
-    }
     const b = algo?.p2 ? $('QOutB').valueAsNumber : null;
-    const passes = Math.max(1, Math.min(4, Math.round($('QOutPasses').valueAsNumber || 1)));
+    const passes = op === 'out_whitaker' ? 1 : $('QOutPasses').valueAsNumber;
+    const passError = Number.isInteger(passes) && passes >= 1 && passes <= 4 ? '' : '允许范围：1–4，整数';
+    $('QOutPasses').setAttribute('aria-invalid', String(!!passError));
+    $('QOutPasses').title = passError;
+    D.check(!passError, passError);
     const fill = $('QOutFill').value || 'pchip';
     upsertQuickStep('hampel', { op, a, b, passes, fill });
   }
@@ -2628,20 +2824,12 @@
       return;
     }
     if (op === 'smooth') {
-      let w = Math.round($('QSmoothA').valueAsNumber || 7);
-      if (w < 3) w = 3;
-      if (w % 2 === 0) w += 1;
-      $('QSmoothA').value = w;
+      const w = $('QSmoothA').valueAsNumber;
       upsertQuickStep('smooth', { op: 'smooth', a: w, b: null });
       return;
     }
     const algo = D.algorithms[op];
     let a = algo?.p1 ? $('QSmoothA').valueAsNumber : null;
-    if (algo?.window && Number.isFinite(a)) {
-      a = Math.max(3, Math.round(a));
-      if (a % 2 === 0) a += 1;
-      $('QSmoothA').value = a;
-    }
     upsertQuickStep('smooth', {
       op,
       a,
@@ -2709,7 +2897,9 @@
     state.rawRows = sheet().rows;
     if (!dirty && mapping) {
       try {
+        const started = performance.now();
         const next = compute(sheet().rows, mapping, prevSteps);
+        lastDuration = performance.now() - started;
         result = next;
         analysis = null;
         renderGroupBar();
@@ -2795,9 +2985,14 @@
       b: $('B').parentElement.hidden ? null : $('B').valueAsNumber,
       time: new Date().toISOString(),
     };
+    if (Number.isInteger(i) && steps[i]?.op === s.op && isOutOp(s.op)) {
+      s.passes = steps[i].passes;
+      s.fill = steps[i].fill;
+    }
     if (Number.isInteger(i)) next[i] = s;
     else next.push(s);
-    change(next);
+    validateStepInputs(s, ['A', 'B']);
+    return change(next);
   });
   click('Undo', () => change(undo.at(-1), 'undo'));
   click('Redo', () => change(redo.at(-1), 'redo'));
@@ -2881,7 +3076,7 @@
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-          ['Version', parent.POLARISVIEW_VERSION || '9.1.0'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.2.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -2954,6 +3149,7 @@
     if (!btn) return;
     $('View').value = btn.dataset.view;
     plot();
+    rememberView();
   });
   click('PrevSeries', () => {
     const sel = $('Series');
@@ -2973,11 +3169,16 @@
   $('Angles').onchange = guard(() => {
     if (!dirty && $('View').value === 'profile') plot();
   });
+  $('ShowOutliers').onchange = guard(plot);
   $('ShowBaseline').onchange = guard(plot);
   $('Series').onchange = guard(() => {
     plot();
   });
-  for (const id of ['View', 'Font', 'Width', 'Ticks', 'Legend']) $(id).onchange = guard(plot);
+  function rememberView() {
+    try { localStorage.setItem('polaris.data.view', $('View').value); } catch {}
+  }
+  $('View').onchange = guard(() => { plot(); rememberView(); });
+  for (const id of ['Font', 'Width', 'Ticks', 'Legend']) $(id).onchange = guard(plot);
   $('Palette').onchange = guard(() => {
     try {
       localStorage.setItem('polaris.data.palette', $('Palette').value);
@@ -2985,6 +3186,8 @@
     plot();
   });
   try {
+    const savedSplit = Number(localStorage.getItem('polaris.data.split'));
+    if (savedSplit >= 30 && savedSplit <= 68) split = savedSplit;
     const savedPal = localStorage.getItem('polaris.data.palette');
     if (savedPal && COLORMAPS[savedPal]) $('Palette').value = savedPal;
   } catch {}
@@ -3033,6 +3236,7 @@
     };
     e.onlostpointercapture = () => {
       e.onpointermove = null;
+      if (id === 'Split') try { localStorage.setItem('polaris.data.split', String(split)); } catch {}
     };
   }
   drag('Resize', (e) =>
@@ -3051,7 +3255,33 @@
       if (!pop.contains(e.target)) pop.open = false;
     }
   });
+  let savedZoom;
+  function releasePreview() {
+    if (!previewRaw) return;
+    previewRaw = false;
+    root.removeAttribute('data-preview');
+    if (dirty || $('Visual').hidden) return;
+    plot();
+    if (savedZoom?.length) chart.dispatchAction({ type: 'dataZoom', batch: savedZoom });
+  }
+  window.addEventListener('blur', releasePreview);
+  document.addEventListener('visibilitychange', releasePreview);
+  document.addEventListener('keyup', e => { if (e.code === 'Space') releasePreview(); });
   document.addEventListener('keydown', (e) => {
+    if (!dirty && !$('Visual').hidden && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !e.target.closest?.('input,textarea,select,button,summary,[contenteditable=true]')) {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (e.repeat || previewRaw || calculating) return;
+        savedZoom = chart.getOption().dataZoom.map(({ start, end }, dataZoomIndex) => ({ start, end, dataZoomIndex }));
+        previewRaw = true;
+        root.dataset.preview = 'raw';
+        plot();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        $(e.key === 'ArrowLeft' ? 'PrevSeries' : 'NextSeries').click();
+      }
+    }
     if (e.key === 'Escape') {
       for (const pop of root.querySelectorAll('details.dw-popover[open]')) pop.open = false;
     }

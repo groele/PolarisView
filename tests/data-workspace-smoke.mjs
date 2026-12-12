@@ -233,7 +233,61 @@ try {
     dw('Raman').click();
     await confirmTransfer();
     const returned = window.workspaceRouter.mode==='raman' && window.ramanStudio.matrix.rowCount===count;
-    return {genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    btn.click();
+    await sleep(80);
+    const sample = [['X','A','B'], ...Array.from({length: 21}, (_, i) => [i, i === 10 ? 100 : i, i])];
+    general.acceptExternalMatrix({ rows: sample, fileName: 'spike.csv', headerRows: 1 });
+    dw('View').value = 'heat';
+    await dw('View').onchange();
+    dw('QCropMin').value = 3;
+    dw('QCropMax').value = 17;
+    dw('QCrop').checked = true;
+    await dw('QCrop').onchange();
+    dw('QOutMode').value = 'out_posspike';
+    await dw('QOutMode').onchange();
+    const instance = win.echarts.getInstanceByDom(dw('Chart'));
+    const series = name => instance.getOption().series.find(s => s.name === name);
+    const marker = series('异常点 · 原始')?.data;
+    const heatMarker = series('异常位置')?.data;
+    const croppedMarkers = marker?.length === 1 && marker[0][0] === 10 && marker[0][1] === 100 &&
+      heatMarker?.length === 1 && heatMarker[0][0] === 7 && heatMarker[0][1] === 0 &&
+      general.result.Y[0][7] < 15 && dw('MarkCount').textContent === '本列 1';
+    const priorResult = general.result;
+    dw('ShowOutliers').click();
+    const hideMarks = !series('异常位置') && !series('异常点 · 原始') && priorResult === general.result;
+    dw('ShowOutliers').click();
+    const key = type => doc.body.dispatchEvent(new win.KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true }));
+    key('keydown');
+    const rawHeld = !series('异常位置') && dw('Root').dataset.preview === 'raw';
+    key('keyup');
+    const rawRestored = !!series('异常位置') && priorResult === general.result;
+    const snap = general.buildProject();
+    snap.steps.at(-1).passes = 5;
+    let rejectPasses = false;
+    try { general.restoreProject(snap); } catch { rejectPasses = general.result === priorResult; }
+    dw('QOutA').value = 103;
+    await dw('QOutA').onchange();
+    const invalidWindow = dw('QOutA').getAttribute('aria-invalid') === 'true' && general.result === priorResult;
+    const longRows = [['X', ...Array.from({length: 12}, (_, j) => 'S' + j)],
+      ...Array.from({length: 101}, (_, i) => [i, ...Array.from({length: 12}, (_, j) => Math.sin(i + j))])];
+    general.acceptExternalMatrix({ rows: longRows, fileName: 'long.csv', headerRows: 1 });
+    const smooth = win.PolarisData.smoothing.smoothColumn;
+    win.PolarisData.smoothing.smoothColumn = (...args) => {
+      const end = performance.now() + 14;
+      while (performance.now() < end) { /* simulate a costly column */ }
+      return smooth(...args);
+    };
+    dw('QSmoothMode').value = 'sm_sgolay';
+    await dw('QSmoothMode').onchange();
+    await sleep(100);
+    const busy = !dw('ComputeStatus').hidden && dw('Excel').disabled;
+    win.PolarisData.smoothing.smoothColumn = smooth;
+    dw('QSmoothA').value = 11;
+    await dw('QSmoothA').onchange();
+    await sleep(150);
+    const latestWins = dw('ComputeStatus').hidden && !dw('Excel').disabled &&
+      general.buildProject().steps.at(-1).a === 11 && dw('Metrics').textContent.includes('ms');
+    return {busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));

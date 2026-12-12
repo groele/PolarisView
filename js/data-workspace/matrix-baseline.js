@@ -238,7 +238,35 @@
     return out;
   }
 
+  function slidingExtreme(src, r, isMin) {
+    const n = src.length, out = new Float64Array(n), dq = new Int32Array(n);
+    let head = 0, tail = 0, next = 0;
+    for (let i = 0; i < n; i++) {
+      const hiIdx = Math.min(n - 1, i + r);
+      while (next <= hiIdx) {
+        while (tail > head && (isMin ? src[dq[tail - 1]] >= src[next] : src[dq[tail - 1]] <= src[next])) tail--;
+        dq[tail++] = next++;
+      }
+      while (dq[head] < i - r) head++;
+      out[i] = src[dq[head]];
+    }
+    return out;
+  }
   function baselineRollingBall(y, radius) {
+    const n = y.length;
+    const r = Math.max(1, Math.round(radius));
+    const minF = slidingExtreme(y, r, true);
+    const maxF = slidingExtreme(minF, r, false);
+    const pre = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + maxF[i];
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const lo = Math.max(0, i - r), hi = Math.min(n - 1, i + r);
+      out[i] = Math.min(y[i], (pre[hi + 1] - pre[lo]) / (hi - lo + 1));
+    }
+    return out;
+  }
+  function baselineRollingBallRef(y, radius) {
     const n = y.length;
     const r = Math.max(1, Math.round(radius));
     const minF = new Float64Array(n);
@@ -415,6 +443,7 @@
 
   MF.baseline = {
     BASELINE_META,
+    _rollingBallRef: baselineRollingBallRef,
     isCurveMode,
     estimateBaselineCurve,
     computeScalarBackgrounds,

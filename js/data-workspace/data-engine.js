@@ -274,8 +274,13 @@
     });
     return { x, Y, ids, issues, skipped };
   }
-  function process(raw, m, steps = [], opts = {}) {
+  function* processStages(raw, m, steps = [], opts = {}) {
     check(Array.isArray(steps) && steps.length <= 100, '处理步骤过多');
+    for (const s of steps) {
+      check(s && Object.hasOwn(ops, s.op) && typeof s.enabled === 'boolean', '处理步骤无效');
+      check(s.passes === undefined || (Number.isInteger(s.passes) && s.passes >= 1 && s.passes <= 4), '去尖峰轮数须为 1–4 的整数');
+      check(s.fill === undefined || ['pchip', 'linear'].includes(s.fill), '去尖峰补值须为 pchip 或 linear');
+    }
     const cols = m.ys;
     const base = opts.base || parseBase(raw, m);
     const trackAll = opts.trackChanges !== false;
@@ -289,7 +294,25 @@
     const skipped = base.skipped;
     const original = { x, Y, ids };
     let unit = m.unit || '';
-    for (const step of steps) {
+    const cache = opts.cache, mapKey = JSON.stringify(m);
+    const prior = cache?.base === base && cache.mapKey === mapKey && cache.trackAll === trackAll ? cache.entries : [];
+    const entries = [];
+    let prefix = '', reusable = true, retained = 0;
+    for (let si = 0; si < steps.length; si++) {
+      const step = steps[si];
+      prefix += JSON.stringify(step) + '\n';
+      const hit = reusable && prior[si]?.key === prefix ? prior[si] : null;
+      if (hit) {
+        ({ x, Y, ids, baseline, unit } = hit);
+        issues.length = 0;
+        for (const issue of hit.issues) issues.push(issue);
+        for (const change of hit.changes) changes.push(change);
+        log.push(hit.log);
+        entries.push(hit);
+        retained += x.length * Y.length;
+        continue;
+      }
+      reusable = false;
       const { op, a, b } = step;
       check(Object.hasOwn(ops, op) && typeof step.enabled === 'boolean', '处理步骤无效');
       const from = x.length,
@@ -297,6 +320,10 @@
         oldIds = ids;
       if (!step.enabled) {
         log.push([op, '停用 ' + JSON.stringify({ a, b }), from, from, 0, step.time]);
+        if (cache && entries.length === si && retained + x.length * Y.length <= 8000000) {
+          entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: [], log: log.at(-1) });
+          retained += x.length * Y.length;
+        }
         continue;
       }
       const { mono, uniform, smoothGrid } = grid(x);
@@ -354,7 +381,8 @@
         const ref = previous[a - 1];
         if (op.startsWith('ref')) check(ref, '无效参考列，请输入选中序列的序号');
         const stepBase = [];
-        Y = previous.map((y, j) => {
+        Y = [];
+        const applyColumn = (y, j) => {
           if (algorithms[op]) return filter(y, x, algorithms[op], a, b, stepBase, step);
           if (op === 'linear' || op === 'pchip') {
             const z = interp(x, y, x, op);
@@ -367,6 +395,15 @@
             const bRow = x.map((xi) => y[0] + ((y.at(-1) - y[0]) * (xi - x[0])) / (x.at(-1) - x[0]));
             stepBase.push(bRow);
             return y.map((v, i) => v - bRow[i]);
+          }
+          if (op === 'hampel' && y.every(finite)) {
+            const out = y.slice(), half = a >> 1;
+            MF.math.slidingOrder(y, half, (window, i) => {
+              if (window.length !== a) return;
+              const med = MF.math.sortedMedian(window);
+              if (Math.abs(y[i] - med) > 3 * 1.4826 * MF.math.sortedMad(window, med)) out[i] = med;
+            });
+            return out;
           }
           if (op === 'hampel' || op === 'smooth')
             return y.map((v, i) => {
@@ -395,7 +432,11 @@
             if (['div', 'refDiv'].includes(op)) return t ? v / t : NaN;
             return den ? (v - (op === 'range' ? s.min : op === 'z' ? s.mean : 0)) / den : NaN;
           });
-        });
+        };
+        for (let j = 0; j < previous.length; j++) {
+          Y.push(applyColumn(previous[j], j));
+          yield;
+        }
         if (stepBase.length === Y.length) {
           if (!baseline) baseline = stepBase;
           else baseline = baseline.map((prev, j) => prev.map((v, i) => v + stepBase[j][i]));
@@ -422,8 +463,38 @@
         );
       }
       log.push([op, JSON.stringify({ a, b }), from, x.length, affected, step.time]);
+      if (cache && retained + x.length * Y.length <= 8000000 && entries.length === si) {
+        const countBefore = entries.reduce((n, e) => n + e.changes.length, 0);
+        entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: changes.slice(countBefore), log: log.at(-1) });
+        retained += x.length * Y.length;
+      }
+      yield;
     }
+    if (cache) Object.assign(cache, { base, mapKey, trackAll, entries });
     return { x, Y, ids, original, issues, changes, log, unit, stats: Y.map(stats), skipped, baseline };
+  }
+  function process(raw, m, steps = [], opts = {}) {
+    const iterator = processStages(raw, m, steps, opts);
+    let tick;
+    do { tick = iterator.next(); } while (!tick.done);
+    return tick.value;
+  }
+  // Keep small edits synchronous. Longer edits yield between columns so status and input can paint.
+  function processCooperative(raw, m, steps, opts = {}) {
+    const iterator = processStages(raw, m, steps, opts);
+    let slice = performance.now();
+    function advance() {
+      while (true) {
+        if (opts.cancelled?.()) { iterator.return(); throw Error('计算已取消'); }
+        const tick = iterator.next();
+        if (tick.done) return tick.value;
+        if (performance.now() - slice >= 12) {
+          opts.onYield?.();
+          return new Promise(resolve => setTimeout(resolve, 0)).then(() => { slice = performance.now(); return advance(); });
+        }
+      }
+    }
+    return advance();
   }
   function align(sets) {
     check(
@@ -436,5 +507,5 @@
     check(x.length >= 2, '公共区间内不足两个参考点');
     return { x, Y: sets.flatMap((r) => r.Y.map((y) => interp(r.x, y, x, 'linear'))) };
   }
-  MF.data = { algorithms, align, parseBase, process, stats, ops, orient, grid, interp, integral, check, num };
+  MF.data = { algorithms, align, parseBase, process, processCooperative, stats, ops, orient, grid, interp, integral, check, num };
 })(globalThis.PolarisData);

@@ -18,9 +18,37 @@
     return a[lo] + (a[hi] - a[lo]) * (pos - lo);
   }
 
-  function solveLinearSystem(A, b) {
+  // One sorted window, updated by binary insertion/removal. Duplicate values are retained.
+  function slidingOrder(y, half, visit) {
+    const sorted = [];
+    const bound = v => {
+      let lo = 0, hi = sorted.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid] < v) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
+    let left = 0, right = 0;
+    for (let i = 0; i < y.length; i++) {
+      const lo = Math.max(0, i - half), hi = Math.min(y.length, i + half + 1);
+      while (left < lo) { const v = y[left++]; sorted.splice(bound(v), 1); }
+      while (right < hi) { const v = y[right++]; sorted.splice(bound(v), 0, v); }
+      visit(sorted, i);
+    }
+  }
+  const sortedMedian = a => (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2;
+  // Distances from the median form two sorted arms. Merge only up to the middle.
+  function sortedMad(a, med) {
+    let l = (a.length - 1) >> 1, r = l + 1, prev = 0, cur = 0;
+    for (let k = 0; k <= (a.length >> 1); k++) {
+      prev = cur;
+      cur = l >= 0 && (r >= a.length || med - a[l] <= a[r] - med) ? med - a[l--] : a[r++] - med;
+    }
+    return a.length & 1 ? cur : (prev + cur) / 2;
+  }
+
+  function solveLinearSystem(A, b, scratch) {
     const m = b.length;
-    const M = A.map((row, i) => [...row, b[i]]);
+    const M = scratch || A.map(() => new Float64Array(m + 1));
+    for (let i = 0; i < m; i++) { for (let j = 0; j < m; j++) M[i][j] = A[i][j]; M[i][m] = b[i]; }
     for (let col = 0; col < m; col++) {
       let piv = col;
       for (let r = col + 1; r < m; r++) {
@@ -36,7 +64,7 @@
         for (let k = col; k <= m; k++) M[r][k] -= f * M[col][k];
       }
     }
-    return M.map(r => r[m]);
+    return scratch ? M[0][m] : M.map(r => r[m]);
   }
 
   function detectOutliersColumn(y, method, win, thresh) {
@@ -64,26 +92,24 @@
       for (let i = 0; i < n; i++) if (Math.abs(y[i] - mean) > thresh * sd) mask[i] = 1;
       return mask;
     }
+    if (method !== 'movmean') {
+      slidingOrder(y, half, (a, i) => {
+        const med = sortedMedian(a), sigma = madScale * sortedMad(a, med);
+        if (sigma > 1e-12 && Math.abs(y[i] - med) > thresh * sigma) mask[i] = 1;
+      });
+      return mask;
+    }
     for (let i = 0; i < n; i++) {
       const lo = Math.max(0, i - half);
       const hi = Math.min(n - 1, i + half);
       const len = hi - lo + 1;
-      if (method === 'movmean') {
-        let sum = 0;
-        for (let k = lo; k <= hi; k++) sum += y[k];
-        const mu = sum / len;
-        let sq = 0;
-        for (let k = lo; k <= hi; k++) sq += (y[k] - mu) ** 2;
-        const sd = Math.sqrt(sq / Math.max(1, len - 1));
-        if (sd > 1e-12 && Math.abs(y[i] - mu) > thresh * sd) mask[i] = 1;
-      } else {
-        const buf = [];
-        for (let k = lo; k <= hi; k++) buf.push(y[k]);
-        const med = medianOf(buf);
-        const devs = buf.map(v => Math.abs(v - med));
-        const sigma = madScale * medianOf(devs);
-        if (sigma > 1e-12 && Math.abs(y[i] - med) > thresh * sigma) mask[i] = 1;
-      }
+      let sum = 0;
+      for (let k = lo; k <= hi; k++) sum += y[k];
+      const mu = sum / len;
+      let sq = 0;
+      for (let k = lo; k <= hi; k++) sq += (y[k] - mu) ** 2;
+      const sd = Math.sqrt(sq / Math.max(1, len - 1));
+      if (sd > 1e-12 && Math.abs(y[i] - mu) > thresh * sd) mask[i] = 1;
     }
     return mask;
   }
@@ -126,14 +152,11 @@
     if (n < 5) return mask;
     const half = Math.max(1, (win | 1) >> 1);
     const madScale = 1.482602218505602;
-    for (let i = 0; i < n; i++) {
-      const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
-      const buf = [];
-      for (let k = lo; k <= hi; k++) buf.push(y[k]);
-      const med = medianOf(buf);
-      const sigma = madScale * medianOf(buf.map(v => Math.abs(v - med)));
+    slidingOrder(y, half, (a, i) => {
+      const med = sortedMedian(a);
+      const sigma = madScale * sortedMad(a, med);
       if (sigma > 1e-12 && (y[i] - med) > thresh * sigma) mask[i] = 1;
-    }
+    });
     return mask;
   }
 
@@ -284,6 +307,6 @@
     none: '已关闭异常值剔除，原始尖峰会直接进入后续基线与平滑步骤。'
   };
 
-  MF.math = { medianOf, percentileOf, solveLinearSystem };
+  MF.math = { medianOf, percentileOf, solveLinearSystem, slidingOrder, sortedMedian, sortedMad };
   MF.outliers = { detectOutliersColumn, fillMaskedValues, despikeColumn, OUTLIER_META, OUTLIER_HINTS };
 })();

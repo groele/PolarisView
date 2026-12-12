@@ -97,3 +97,38 @@ for (const [op, algo] of Object.entries(D.algorithms)) {
   assert.ok(out.Y[0].every(Number.isFinite), op);
 }
 console.log('PASS generic XY mapping, sweeps, gaps, common grid, derivatives, integration, statistics');
+
+const { smoothing, baseline, math, outliers } = globalThis.PolarisData;
+const x = profile.map(r => r[0]);
+const y = profile.map((r, i) => i === 42 ? 300 : Math.round(r[1] * 10) / 10);
+for (const axis of [x, x.slice().reverse(), x.map(t => t + t ** 2 / 1000)]) {
+  for (const [w, degree] of [[5, 2], [9, 3], [21, 5], [101, 4]]) {
+    seq(smoothing.smoothColumn(y, axis, 'sgolay', w, degree),
+      smoothing._localPolySmooth(y, axis, w, degree, false, 1));
+  }
+}
+for (const radius of [2, 7, 35, 60]) {
+  seq(baseline.estimateBaselineCurve(y, x, 'rollingball', radius), baseline._rollingBallRef(y, radius));
+  const win = 2 * radius + 1;
+  const med = smoothing.smoothColumn(y, x, 'movmedian', win);
+  const mask = outliers.detectOutliersColumn(y, 'movmedian', win, 3);
+  y.forEach((v, i) => {
+    const a = y.slice(Math.max(0, i - radius), i + radius + 1);
+    const m = math.medianOf(a), sigma = math.medianOf(a.map(t => Math.abs(t - m))) * 1.482602218505602;
+    close(med[i], m);
+    assert.equal(mask[i], +(sigma > 1e-12 && Math.abs(v - m) > 3 * sigma));
+  });
+}
+const base = D.parseBase(profile, g), cache = {};
+const chain = [step('crop', 10, 90), step('bg_rollingball', 6), step('sm_sgolay', 7, 2)];
+const opts = { base, cache, trackChanges: false };
+const first = D.process(profile, g, chain, opts);
+chain[2].a = 9;
+const second = await D.processCooperative(profile, g, chain, opts);
+assert.equal(first.baseline, second.baseline);
+assert.deepEqual(second, D.process(profile, g, chain, { trackChanges: false }));
+chain[0].a = 20;
+assert.deepEqual(D.process(profile, g, chain, opts), D.process(profile, g, chain, { trackChanges: false }));
+for (const invalid of [{ passes: 0 }, { passes: 1.5 }, { passes: 5 }, { fill: 'bad' }, { fill: null }])
+  assert.throws(() => D.process(profile, g, [{ ...step('out_movmedian', 7, 3), ...invalid }]));
+console.log('PASS SG, rolling ball, median/MAD, cached pipeline and parameter validation');
