@@ -231,30 +231,46 @@
   <div class="dw-topbar-title">
     <strong class="dw-brand-title">数据处理</strong>
     ${button('Collapse', '隐藏参数', 'btn-sm')}
-    <span id="dwName">通用 XY 与二维光谱矩阵</span>
-    <div id="dwMetrics"></div>
-    <span id="dwComputeStatus" role="status" aria-live="polite" hidden></span>
-    <small class="dw-key-help" title="Ctrl+Enter 应用映射；Ctrl+Z 撤销；Ctrl+Shift+Z 重做；空格按住对比原始；左右箭头切换谱列">快捷键 ⓘ</small>
-  </div>
-  <div class="dw-topbar-actions" id="dwWorkActions" hidden>
-    <div class="dw-action-group" role="group" aria-label="数据来源">
+    <details class="dw-popover" id="dwSourceMenu">
+      <summary title="文件信息、处理指标和导入"><span id="dwName">通用 XY 与二维光谱矩阵</span></summary>
+      <div class="dw-popover-menu dw-command-list">
+        <strong id="dwSourceTitle">数据来源</strong>
+        <div id="dwMetrics"></div>
       ${button('Open', '打开数据', 'primary btn-sm', '打开本地 XLSX、CSV、TSV、TXT 或 DAT')}
       ${button('Pull', '读 Raman / PL', 'btn-sm', '读取 Raman / PL 当前光谱矩阵')}
       ${button('Polar', '偏振示例', 'btn-sm', '载入多周期偏振光谱矩阵示例')}
-    </div>
-    <span class="dw-action-sep dw-export-sep" aria-hidden="true"></span>
-    <div class="dw-action-group dw-export-group" role="group" aria-label="数据导出">
-      <span class="dw-group-label">导出</span>
-      ${button('Excel', 'Excel', 'btn-export btn-sm', '导出含原始、处理结果、统计与溯源的 Excel 工作簿')}
-      ${button('Csv', 'CSV', 'btn-sm', '导出处理后的纯数值 CSV')}
-      ${button('Png', 'PNG', 'btn-sm', '导出当前高清图表 PNG')}
-    </div>
-    <span class="dw-action-sep" aria-hidden="true"></span>
-    <div class="dw-action-group" role="group" aria-label="工作区交接">
+        <small>空格对比原始数据 · ← → 切列<br>Ctrl+Enter 应用映射 · Ctrl+Z 撤销<br>Ctrl+Shift+Z 重做</small>
+      </div>
+    </details>
+    <span id="dwComputeStatus" role="status" aria-live="polite" hidden></span>
+  </div>
+      <div id="dwGroupBar" class="dw-group-inline" hidden>
+        <span class="dw-group-bar-label" id="dwGroupLabel">分组</span>
+        <div id="dwGroupTabs" class="dw-group-tabs" role="tablist" aria-label="周期分组切换"></div>
+      </div>
+  <div class="dw-topbar-actions" id="dwWorkActions" hidden>
+    ${button('Plot', '返回图表', 'btn-sm')}
+    <details class="dw-popover" id="dwResultsMenu">
+      <summary><span id="dwResultsLabel">数据分析</span></summary>
+      <div class="dw-popover-menu dw-command-list">
+        ${button('Raw', '原始表')}
+        ${button('Quality', '数据质量')}
+        ${button('Stats', '统计')}
+        ${button('Area', '积分')}
+      </div>
+    </details>
+    <details class="dw-popover" id="dwShareMenu">
+      <summary>发送与导出</summary>
+      <div class="dw-popover-menu dw-command-list">
       ${button('Raman', '送至 Raman / PL', 'btn-accent btn-sm', '将处理后的光谱矩阵送至 Raman / PL 多峰拟合')}
       ${button('Single', '切片 → 单通道', 'btn-accent btn-sm', '将当前 X 位置剖面送至单通道偏振拟合')}
       ${button('IntegralSingle', '积分 → 单通道', 'btn-accent btn-sm', '将当前 X 区间积分送至单通道偏振拟合')}
-    </div>
+      ${button('Excel', 'Excel', 'btn-export btn-sm', '导出含原始、处理结果、统计与溯源的 Excel 工作簿')}
+      ${button('Csv', 'CSV', 'btn-sm', '导出处理后的纯数值 CSV')}
+      ${button('Png', 'PNG', 'btn-sm', '导出当前高清图表 PNG')}
+        ${button('ExportAllGroups', '批量导出同结构分组', 'btn-sm')}
+      </div>
+    </details>
   </div>
   <input type="file" id="dwFile" accept=".csv,.tsv,.txt,.dat,.xlsx" hidden>
 </header>
@@ -482,21 +498,6 @@
   <div id="dwResize" role="separator" aria-label="调节侧栏宽度"></div>
 
   <section id="dwStage" aria-label="数据预览与处理结果">
-    <div class="dw-stage-bar">
-      <div class="dw-seg-tabs" role="group" aria-label="工作区视图">
-        ${button('Plot', '图表')}
-        ${button('Raw', '原始表')}
-        ${button('Quality', '质量')}
-        ${button('Stats', '统计')}
-        ${button('Area', '积分')}
-      </div>
-      <div id="dwGroupBar" class="dw-group-inline" hidden>
-        <span class="dw-group-bar-label">分组</span>
-        <div id="dwGroupTabs" class="dw-group-tabs" role="tablist" aria-label="周期分组切换"></div>
-        <button type="button" id="dwExportAllGroups" class="btn-sm primary" title="使用当前参数批量处理全部一致的工作表并导出多表 Excel">批量导出全部</button>
-      </div>
-    </div>
-
     <div id="dwTable" tabindex="0"></div>
 
     <div id="dwVisual" hidden>
@@ -508,13 +509,30 @@
           <select id="dwView" aria-label="图表视图" hidden>
             ${VIEW_TABS.map(([v, lbl]) => opt(v, lbl)).join('')}
           </select>
+          <span id="dwSelection" role="status" aria-live="polite"></span>
+          <div class="dw-series-nav">
           <button type="button" id="dwPrevSeries" class="btn-sm" title="上一列">&lt;</button>
           <select id="dwSeries" aria-label="选择当前序列"></select>
           <button type="button" id="dwNextSeries" class="btn-sm" title="下一列">&gt;</button>
           ${button('Pin', '固定', 'btn-sm', '固定当前曲线叠加对比，最多 4 条')}
+          </div>
         </div>
         <div class="dw-plot-group">
           <label class="dw-mark-toggle" title="红点标出原始矩阵中修复的位置，红叉标出当前谱列的原始强度"><input id="dwShowOutliers" type="checkbox" checked>标记异常点 <b id="dwMarkCount"></b></label>
+          <select id="dwWeakSelect" aria-label="弱峰显示模式" title="弱峰显示模式（仅改变显示，不影响计算与导出）">
+            <option value="linear" selected>线性显示</option>
+            <option value="log">弱峰 · 对数 Log</option>
+            <option value="sqrt">弱峰 · 平方根 Sqrt</option>
+            <option value="clip">弱峰 · 裁切 2–95%</option>
+            <option value="cap">弱峰 · 压顶放大</option>
+          </select>
+          <span class="dw-weak-range" id="dwWeakCapWrap" hidden>
+            <input type="range" id="dwWeakCap" min="1" max="100" step="1" value="20" aria-label="弱峰显示上限比例">
+            <strong id="dwWeakCapVal">20%</strong>
+          </span>
+          <details class="dw-popover" id="dwDisplayMenu">
+            <summary>显示设置</summary>
+            <div class="dw-popover-menu">
           <span class="dw-cmap-wrap">
             <select id="dwPalette" aria-label="热图色标" title="热图色标">
               <optgroup label="感知均匀">
@@ -533,21 +551,7 @@
             </select>
             <span class="dw-cmap-swatch" id="dwCmapSwatch" aria-hidden="true"></span>
           </span>
-          <select id="dwWeakSelect" aria-label="弱峰显示模式" title="弱峰显示模式（仅改变显示，不影响计算与导出）">
-            <option value="linear" selected>线性显示</option>
-            <option value="log">弱峰 · 对数 Log</option>
-            <option value="sqrt">弱峰 · 平方根 Sqrt</option>
-            <option value="clip">弱峰 · 裁切 2–95%</option>
-            <option value="cap">弱峰 · 压顶放大</option>
-          </select>
-          <span class="dw-weak-range" id="dwWeakCapWrap" hidden>
-            <input type="range" id="dwWeakCap" min="1" max="100" step="1" value="20" aria-label="弱峰显示上限比例">
-            <strong id="dwWeakCapVal">20%</strong>
-          </span>
-          ${button('Restore', '重置', 'btn-sm', '重置缩放视图')}
-          <details class="dw-popover">
-            <summary>更多</summary>
-            <div class="dw-popover-menu">
+              ${button('Restore', '重置缩放', 'btn-sm', '重置缩放视图')}
               <div class="dw-popover-actions">
                 ${button('BoxZoom', '框选放大', 'btn-sm', '拖拽矩形框选放大峰位')}
                 ${button('Auto', '适配 Y', 'btn-sm')}
@@ -631,6 +635,8 @@
     };
   }
   function mark(id) {
+    $('Plot').hidden = id === 'Plot';
+    $('ResultsLabel').textContent = id === 'Plot' ? '数据分析' : $(id).textContent;
     for (const key of ['Raw', 'Quality', 'Stats', 'Plot', 'Area'])
       $(key).setAttribute('aria-pressed', String(key === id));
   }
@@ -809,6 +815,7 @@
   }
   function renderGroupBar() {
     const bar = $('GroupBar');
+    $('ExportAllGroups').hidden = true;
     const tabsEl = $('GroupTabs');
     if (!book || book.sheets.length < 2) {
       bar.hidden = true;
@@ -824,6 +831,9 @@
       return;
     }
     const cur = $('Sheet').selectedIndex;
+    const position = groupIndices.findIndex(({ i }) => i === cur);
+    const focused = tabsEl.contains(document.activeElement);
+    $('GroupLabel').textContent = position < 0 ? '当前表 · ' + sheet().name : '工作表';
     const roleOf = (name) =>
       /^Group_1$/i.test(name)
         ? 'g1'
@@ -835,6 +845,7 @@
               ? 'mean'
               : 'other';
     bar.hidden = false;
+    $('ExportAllGroups').hidden = false;
     tabsEl.innerHTML = groupIndices
       .map(
         ({ t, i }) =>
@@ -844,28 +855,53 @@
           roleOf(t.name) +
           '" aria-selected="' +
           String(i === cur) +
+          '" tabindex="' +
+          (i === (position < 0 ? groupIndices[0].i : cur) ? '0' : '-1') +
+          '" title="' +
+          esc((i === cur ? '当前工作表 · ' : '切换到 · ') + t.name) +
           '">' +
           esc(t.name) +
           '</button>',
       )
       .join('');
-    $('ExportAllGroups').disabled = dirty;
+    const active = tabsEl.querySelector('[aria-selected="true"]');
+    if (active) tabsEl.scrollLeft = active.offsetLeft - (tabsEl.clientWidth - active.offsetWidth) / 2;
+    if (focused) tabsEl.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+    $('ExportAllGroups').disabled = dirty || calculating;
   }
 
+  let activeSheetIndex = -1;
   function switchSheetPreserveSteps(idx) {
-    if (!book || !book.sheets[idx] || idx === $('Sheet').selectedIndex) return;
+    if (!book || !book.sheets[idx]) return;
+    if (activeSheetIndex === idx) return;
+    const previous = book.sheets[activeSheetIndex];
+    releasePreview();
     const prevSteps = steps.slice();
+    ++calculationId;
+    calculating = false;
+    pendingSteps = null;
+    $('ComputeStatus').hidden = true;
+    root.removeAttribute('aria-busy');
     const prevView = $('View').value;
     const prevPos = $('Position').value;
     const prevMode = $('Mode').value;
+    activeSheetIndex = idx;
     $('Sheet').selectedIndex = idx;
     state.rawRows = sheet().rows;
-    if (!dirty && mapping) {
+    renderGroupBar();
+    // Reuse a mapping only if the new table has the same layout and source labels.
+    const layout = rows => {
+      const orientedRows = D.orient(rows, mapping.transpose);
+      return JSON.stringify([orientedRows.reduce((w, row) => Math.max(w, row.length), 0),
+        ...[mapping.header, mapping.units, mapping.row].filter(Boolean).map(i => orientedRows[i - 1])]);
+    };
+    if (!dirty && mapping && previous && layout(previous.rows) === layout(sheet().rows)) {
       try {
         const started = performance.now();
         const next = compute(sheet().rows, mapping, prevSteps);
         lastDuration = performance.now() - started;
         result = next;
+        steps = prevSteps;
         analysis = null;
         renderGroupBar();
         refresh();
@@ -874,6 +910,8 @@
         // Column count or layout differs between sheets (e.g. 73 cols vs 37 cols); re-detect and auto-apply immediately.
       }
     }
+    invalidate();
+    $('Mapping').open = true;
     loadMap(null);
     const autoMap = read();
     try {
@@ -881,6 +919,7 @@
     } catch {
       try {
         apply(autoMap, []);
+        note('当前工作表无法沿用原处理步骤，已显示原始数据。');
       } catch {
         $('Mapping').open = true;
         renderGroupBar();
@@ -936,6 +975,11 @@
     }
     const rows = oriented();
     mark('Raw');
+    if (dirty) {
+      $('ResultsMenu').classList.remove('warn');
+      $('Quality').textContent = '数据质量';
+      $('ResultsMenu').querySelector('summary').title = '请先应用映射';
+    }
     $('Metrics').className = 'dw-metrics-note';
     $('Metrics').textContent =
       rows.length + ' 行 · 预览前 100 行、前 60 列' + (dirty ? ' · 请在左侧「数据映射与列选择」确认后点击「应用映射」' : '');
@@ -1115,15 +1159,17 @@
     $('Position').value = '';
     $('Body').classList.remove('compact');
     $('Collapse').hidden = false;
-    $('Collapse').textContent = '隐藏参数';
+    $('Collapse').textContent = '参数';
     $('Empty').hidden = true;
     $('Body').hidden = false;
     $('WorkActions').hidden = false;
     $('Mapping').open = !m;
+    $('SourceTitle').textContent = b.fileName;
     $('Name').title = b.fileName;
     $('Name').textContent =
       b.fileName + (b.demo ? ' · 模拟示例' : b.origin ? ' · 来自 Raman / PL' : '');
     $('Sheet').innerHTML = b.sheets.map((t, i) => opt(i, t.name)).join('');
+    activeSheetIndex = index;
     $('Sheet').selectedIndex = index;
     $('Batch').innerHTML = b.sheets
       .map(
@@ -1418,7 +1464,7 @@
     const r = result;
     const marks = spikeMarks(r, mapping);
     Array.from($('Series').options).forEach((o, i) => {
-      o.textContent = (i + 1) + ' · ' + mapping.names[i] + (marks.total ? ' (异常 ' + marks.byColumn[i].size + ')' : '');
+      o.textContent = (i + 1) + ' · ' + mapping.names[i] + (marks.byColumn[i].size ? ' (异常 ' + marks.byColumn[i].size + ')' : '');
     });
     $('Metrics').className = '';
     $('Metrics').innerHTML = [
@@ -1431,6 +1477,9 @@
       .map(([k, v]) => '<div class="dw-kpi"><span>' + k + '</span><b>' + v + '</b></div>')
       .join('');
     $('Quality').classList.toggle('warn', r.issues.length > 0);
+    $('ResultsMenu').classList.toggle('warn', r.issues.length > 0);
+    $('Quality').textContent = '数据质量' + (r.issues.length ? ' · ' + r.issues.length + ' 项提示' : '');
+    $('ResultsMenu').querySelector('summary').title = r.issues.length ? '数据质量有 ' + r.issues.length + ' 项提示' : '查看原始表、质量、统计与积分';
     renderSteps();
     syncQuickControls();
     sync();
@@ -1595,8 +1644,8 @@
     mark('Plot');
     syncViewPills();
     syncWeakUI();
-    $('Collapse').hidden = true;
-  updateSwatch();
+    $('Collapse').hidden = false;
+    updateSwatch();
     renderPinnedBar();
     const el = $('Chart');
     const narrow = el.clientWidth < 600;
@@ -1793,6 +1842,10 @@
         _rawY: y,
       });
     }
+    const coordinate = mapping.row ? ' · ' + r.coords[j] + ($('Angles').checked ? '°' : '') : '';
+    $('Selection').textContent = (book.sheets.length > 1 ? sheet().name + ' · ' : '') +
+      '第 ' + (j + 1) + '/' + r.Y.length + ' 列' + coordinate;
+    $('Series').title = $('Selection').textContent + ' · ' + mapping.names[j];
     $('Pin').textContent = pins.includes(j) ? '取消固定' : '固定对比';
     const label = axisLabel(mapping.value, r.unit),
       raw = r.original;
@@ -1820,6 +1873,7 @@
     const marks = spikeMarks(result, mapping);
     const showMarks = !previewRaw && $('ShowOutliers').checked && marks.total > 0;
     $('MarkCount').textContent = '本列 ' + marks.byColumn[j].size;
+    $('MarkCount').hidden = marks.byColumn[j].size === 0;
     const alignedHeat =
       rawView.x.length === r.x.length && rawView.x.every((v, i) => v === r.x[i]) && r.unit === mapping.unit;
     heatMeta = null;
@@ -1846,7 +1900,7 @@
       option.title = [];
       heatMeta = { parts: [rawView, r], coords: r.coords, same: alignedHeat, marks: showMarks ? marks.byColumn : null };
       [rawView, r].forEach((part, k) => {
-        const h = axes(k ? '52%' : '2%', k ? '2%' : '52%', 36, 100 - split + '%', '');
+        const h = axes(k ? '52%' : '2%', k ? '2%' : '52%', narrow ? 38 : 48, 100 - split + '%', '');
         const nx = part.x.length,
           ny = part.Y.length;
         const [min, max] = ranges[k];
@@ -1874,11 +1928,12 @@
           : '';
         option.title.push({
           left: k ? '52%' : '2%',
-          top: 6,
+          top: 2,
           text:
             (k && !previewRaw ? '处理后矩阵' : '原始矩阵') +
-            (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) + '  ' + num(min) + ' – ' + num(max) + modeTag),
-          textStyle: { color: ink, fontSize: 12, fontWeight: 600 },
+            (narrow ? '' : ' · ' + (k ? r.unit : mapping.unit) +
+              (el.clientWidth < 820 ? '' : '  ' + num(min) + ' – ' + num(max) + modeTag)),
+          textStyle: { color: ink, fontSize: 12, fontWeight: 600, width: el.clientWidth * (narrow ? 0.41 : 0.28), overflow: 'truncate' },
         });
         Object.assign(option.xAxis[h], {
           type: 'category',
@@ -1894,8 +1949,8 @@
         Object.assign(option.yAxis[h], {
           type: 'category',
           data: r.coords.map(String),
-          name: mapping.second,
-          nameGap: 4,
+          name: narrow ? '' : mapping.second,
+          nameGap: 6,
           axisLabel: {
             fontSize: 11,
             interval: 'auto',
@@ -1918,15 +1973,27 @@
             const tl = api.coord([0, ny - 1]);
             const br = api.coord([nx - 1, 0]);
             return {
-              type: 'image',
-              silent: true,
-              style: {
-                image: bitmap,
-                x: tl[0] - cell[0] / 2,
-                y: tl[1] - cell[1] / 2,
-                width: Math.max(1, br[0] - tl[0] + cell[0]),
-                height: Math.max(1, br[1] - tl[1] + cell[1]),
-              },
+              type: 'group',
+              children: [{
+                type: 'image',
+                silent: true,
+                style: {
+                  image: bitmap,
+                  x: tl[0] - cell[0] / 2,
+                  y: tl[1] - cell[1] / 2,
+                  width: Math.max(1, br[0] - tl[0] + cell[0]),
+                  height: Math.max(1, br[1] - tl[1] + cell[1]),
+                },
+              }, ...[true, false].map(outline => {
+                const y = api.coord([0, j])[1];
+                const { x, width } = _params.coordSys;
+                return {
+                  type: 'line', silent: true,
+                  shape: { x1: x, x2: x + width, y1: y, y2: y },
+                  style: { stroke: outline ? 'rgba(15,23,42,0.65)' : '#fff',
+                    lineWidth: outline ? 3 : 1.5, lineDash: [6, 4] },
+                };
+              })],
             };
           },
         });
@@ -2891,35 +2958,17 @@
   });
   click('Polar', polarDemo);
   click('Try', demo);
-  $('Sheet').onchange = guard(() => {
-    const idx = $('Sheet').selectedIndex;
-    const prevSteps = steps.slice();
-    state.rawRows = sheet().rows;
-    if (!dirty && mapping) {
-      try {
-        const started = performance.now();
-        const next = compute(sheet().rows, mapping, prevSteps);
-        lastDuration = performance.now() - started;
-        result = next;
-        analysis = null;
-        renderGroupBar();
-        refresh();
-        return;
-      } catch {
-        // Re-detect mapping for different sheet structure
-      }
-    }
-    loadMap(null);
-    try {
-      apply(read(), prevSteps);
-    } catch {
-      try {
-        apply(read(), []);
-      } catch {
-        $('Mapping').open = true;
-      }
-    }
-    renderGroupBar();
+  $('Sheet').onchange = guard(() => switchSheetPreserveSteps($('Sheet').selectedIndex));
+  $('GroupTabs').onkeydown = guard(e => {
+    const tabs = Array.from($('GroupTabs').querySelectorAll('[role="tab"]'));
+    const index = tabs.indexOf(e.target);
+    if (index < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = { ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+    if (target === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tabs[target].click();
   });
   $('GroupTabs').onclick = guard((e) => {
     const btn = e.target.closest('[data-sheet-idx]');
@@ -3218,12 +3267,16 @@
   });
   function mobile() {
     if (innerWidth <= 900 && !dirty) $('Body').classList.add('compact');
+    $('Collapse').setAttribute('aria-expanded', String(!$('Body').classList.contains('compact')));
   }
   window.matchMedia('(max-width:900px)').addEventListener('change', mobile);
-  click('Back', () => $('Body').classList.add('compact'));
+  click('Back', () => {
+    $('Body').classList.add('compact');
+    $('Collapse').setAttribute('aria-expanded', 'false');
+  });
   click('Collapse', () => {
     const compact = $('Body').classList.toggle('compact');
-    $('Collapse').textContent = compact ? '展开参数' : '隐藏参数';
+    $('Collapse').setAttribute('aria-expanded', String(!compact));
   });
   click('Full', () =>
     document.fullscreenElement ? document.exitFullscreen() : $('Stage').requestFullscreen(),
@@ -3250,6 +3303,22 @@
   new MutationObserver(() => {
     if (!dirty && !$('Visual').hidden) plot();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  root.addEventListener('click', e => {
+    const list = e.target.closest('.dw-command-list');
+    if (list && e.target.closest('button')) list.closest('details').open = false;
+    if (e.target.closest('#dwDisplayMenu button')) $('DisplayMenu').open = false;
+  });
+  for (const pop of root.querySelectorAll('details.dw-popover')) {
+    pop.addEventListener('toggle', () => {
+      if (!pop.open) return;
+      for (const other of root.querySelectorAll('details.dw-popover[open]')) if (other !== pop) other.open = false;
+      const menu = pop.querySelector('.dw-popover-menu');
+      menu.style.removeProperty('transform');
+      const rect = menu.getBoundingClientRect();
+      const dx = Math.max(8 - rect.left, Math.min(0, innerWidth - 8 - rect.right));
+      if (dx) menu.style.transform = 'translateX(' + dx + 'px)';
+    });
+  }
   document.addEventListener('pointerdown', (e) => {
     for (const pop of root.querySelectorAll('details.dw-popover[open]')) {
       if (!pop.contains(e.target)) pop.open = false;
@@ -3283,7 +3352,10 @@
       }
     }
     if (e.key === 'Escape') {
-      for (const pop of root.querySelectorAll('details.dw-popover[open]')) pop.open = false;
+      for (const pop of root.querySelectorAll('details.dw-popover[open]')) {
+        pop.open = false;
+        pop.querySelector('summary').focus();
+      }
     }
   });
   document.addEventListener(

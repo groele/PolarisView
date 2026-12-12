@@ -198,6 +198,63 @@ try {
       await sleep(200);
     };
     dw('Polar').click();
+    const groupTabs = () => [...dw('GroupTabs').querySelectorAll('[role=tab]')];
+    const activeGroup = name => {
+      const selected = groupTabs().filter(t => t.ariaSelected === 'true');
+      const tab = selected[0];
+      return selected.length === 1 && tab.textContent === name && tab.tabIndex === 0 &&
+        dw('Sheet').selectedOptions[0].textContent === name &&
+        general.buildProject().activeSheetName === name && dw('Selection').textContent.includes(name) &&
+        win.getComputedStyle(tab).backgroundColor !== win.getComputedStyle(groupTabs().find(t => t !== tab)).backgroundColor &&
+        win.getComputedStyle(tab, '::before').transform !== 'none';
+    };
+    const menuCheck = async id => {
+      const el = dw(id);
+      el.querySelector('summary').click();
+      await sleep(50);
+      const menu = el.querySelector('.dw-popover-menu');
+      const rect = menu.getBoundingClientRect();
+      const visible = rect.width > 0 && rect.left >= 0 && rect.right <= win.innerWidth &&
+        menu.contains(doc.elementFromPoint(rect.left + 15, rect.top + 15));
+      doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return visible && !el.open;
+    };
+    const menus = await menuCheck('SourceMenu') && await menuCheck('ShareMenu') &&
+      await menuCheck('DisplayMenu') && await menuCheck('ResultsMenu');
+    dw('ResultsMenu').querySelector('summary').click();
+    dw('Stats').click();
+    const tableNav = !dw('ResultsMenu').open && !dw('Plot').hidden && !dw('Table').hidden;
+    dw('Plot').click();
+    const firstGroup = activeGroup('Group_1');
+    dw('Series').selectedIndex = 10;
+    await dw('Series').onchange();
+    groupTabs()[1].click();
+    const groupTwo = activeGroup('Group_2') && general.result.Y[10][152] > 2.5 &&
+      dw('Selection').textContent.includes('100°');
+    const savedGroup = general.buildProject();
+    groupTabs()[1].focus();
+    groupTabs()[1].dispatchEvent(new win.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    const meanGroup = activeGroup('Groups_Mean_Matrix') && doc.activeElement === groupTabs()[3];
+    dw('Sheet').selectedIndex = 2;
+    await dw('Sheet').onchange();
+    const sheetGroup = activeGroup('Group_3') && general.result.Y[6][95] > 3;
+    general.restoreProject(savedGroup);
+    const restoredGroup = activeGroup('Group_2') && dw('Series').selectedIndex === 10;
+    const chartForGroups = win.echarts.getInstanceByDom(dw('Chart'));
+    const guides = chartForGroups.getZr().storage.getDisplayList().filter(el => el.type === 'line' &&
+      el.style.lineDash?.[0] === 6 && el.style.lineWidth === 1.5);
+    const linkedGuides = guides.length === 2 && guides.every((line, k) =>
+      Math.abs(line.shape.y1 - chartForGroups.convertToPixel({gridIndex:k}, [0,10])[1]) < 1);
+    const small = [['X','A','B'], [0,1,2], [1,3,4]];
+    const large = [['X','C','D','E'], [0,5,6,7], [1,8,9,10]];
+    general.acceptExternalMatrix({ sheetNames: ['Group_1', 'Processed_Spectrum_Matrix'],
+      sheets: { Group_1: small, Processed_Spectrum_Matrix: large }, fileName: 'groups.xlsx', headerRows: 1 });
+    groupTabs()[1].click();
+    const widerGroup = activeGroup('Processed_Spectrum_Matrix') && general.result.Y.length === 3 &&
+      general.result.Y[2][1] === 10 && dw('Series').options[2].textContent.includes('E');
+    groupTabs()[0].click();
+    const narrowerGroup = activeGroup('Group_1') && general.result.Y.length === 2 && general.result.Y[1][1] === 4;
+    dw('Polar').click();
     const linked = general.result.coords.length === 37 && dw('Angles').checked;
     dw('Area').click();
     const integrated = general.buildProject().integration && dw('Table').querySelectorAll('tr').length===38;
@@ -287,7 +344,7 @@ try {
     await sleep(150);
     const latestWins = dw('ComputeStatus').hidden && !dw('Excel').disabled &&
       general.buildProject().steps.at(-1).a === 11 && dw('Metrics').textContent.includes('ms');
-    return {busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));

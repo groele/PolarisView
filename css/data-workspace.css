@@ -680,16 +680,6 @@ body.is-embedded #dwRoot .dw-export-sep {
   gap: 8px;
 }
 
-#dwRoot .dw-stage-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  flex-wrap: wrap;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
 #dwRoot .dw-seg-tabs {
   display: inline-flex;
   align-items: center;
@@ -830,6 +820,8 @@ body.is-embedded #dwRoot .dw-export-sep {
 
 #dwRoot .dw-plot-group {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
@@ -854,19 +846,6 @@ body.is-embedded #dwRoot .dw-export-sep {
   height: 12px;
   border-radius: 3px;
   border: 1px solid var(--border-hi);
-}
-
-#dwRoot .dw-popover-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 5px);
-  z-index: 25;
-  width: 248px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-hi);
-  border-radius: 9px;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
 }
 
 #dwRoot .dw-popover-actions {
@@ -997,33 +976,144 @@ body.is-embedded #dwRoot .dw-export-sep {
   gap: 3px;
 }
 
-#dwRoot .dw-group-tab {
-  min-height: 24px;
-  padding: 1px 9px;
-  font-size: 11.5px;
+#dwRoot #dwGroupTabs .dw-group-tab {
+  --group-color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 12px;
   font-weight: 600;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 1px solid var(--border-hi);
   background: var(--surface);
-  color: var(--muted);
+  color: var(--text);
 }
 
-#dwRoot .dw-group-tab[aria-selected='true'] {
-  color: #ffffff;
-  background: var(--primary-600, #2563eb);
-  border-color: transparent;
+#dwRoot #dwGroupTabs [data-role='g2'].dw-group-tab { --group-color: #a24509; }
+#dwRoot #dwGroupTabs [data-role='g3'].dw-group-tab { --group-color: #0f766e; }
+#dwRoot #dwGroupTabs [data-role='mean'].dw-group-tab { --group-color: #6d28d9; }
+#dwRoot #dwGroupTabs [data-role='other'].dw-group-tab { --group-color: #475569; }
+
+#dwRoot #dwGroupTabs .dw-group-tab::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--group-color);
 }
 
-#dwRoot .dw-group-tab[data-role='g2'][aria-selected='true'] {
-  background: #b45309;
+#dwRoot #dwGroupTabs .dw-group-tab:hover {
+  border-color: var(--group-color);
+  background: var(--drop-bg);
 }
 
-#dwRoot .dw-group-tab[data-role='g3'][aria-selected='true'] {
-  background: #0f766e;
+#dwRoot #dwGroupTabs .dw-group-tab[aria-selected='true'] {
+  color: white;
+  background: var(--group-color);
+  border-color: var(--group-color);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 22%);
 }
 
-#dwRoot .dw-group-tab[data-role='mean'][aria-selected='true'] {
-  background: #6d28d9;
+#dwRoot #dwGroupTabs .dw-group-tab[aria-selected='true']::before {
+  background: transparent;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  width: 6px;
+  height: 10px;
+  border-radius: 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+#dwRoot #dwGroupTabs .dw-group-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Workbook navigation and chart controls share two compact rows. */
+#dwRoot .dw-topbar { flex-wrap: nowrap; gap: 14px; }
+#dwRoot .dw-topbar-title { flex: 0 1 var(--panel); min-width: 145px; }
+#dwRoot #dwSourceMenu { min-width: 0; }
+#dwRoot #dwSourceMenu summary { max-width: 100%; background: transparent; border: 0; padding-inline: 3px; }
+#dwRoot #dwName { background: transparent; border: 0; padding: 0; max-width: none; }
+#dwRoot #dwSourceMenu .dw-popover-menu { left: 0; right: auto; width: min(310px, 94vw); }
+#dwRoot #dwSourceTitle { overflow-wrap: anywhere; }
+#dwRoot #dwMetrics { display: grid; grid-template-columns: 1fr 1fr; white-space: normal; gap: 6px; }
+#dwRoot #dwMetrics.dw-metrics-note { display: block; }
+#dwRoot #dwGroupBar { flex: 1; min-width: 0; flex-wrap: nowrap; gap: 9px; }
+#dwRoot #dwGroupLabel { flex: none; }
+#dwRoot #dwGroupTabs {
+  position: relative;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 3px;
+  gap: 5px;
+}
+#dwRoot #dwGroupTabs .dw-group-tab { flex: none; }
+#dwRoot .dw-topbar-actions { flex: none; flex-wrap: nowrap; margin-left: auto; gap: 6px; }
+#dwRoot .dw-popover > summary { white-space: nowrap; gap: 7px; }
+#dwRoot .dw-popover > summary::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+#dwRoot .dw-popover[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+#dwRoot .dw-popover-menu { max-height: 65vh; max-width: 94vw; overflow: auto; }
+#dwRoot .dw-command-list { display: grid; gap: 4px; padding: 8px; }
+#dwRoot .dw-command-list button { text-align: left; border: 0; padding: 6px 10px; }
+#dwRoot .dw-command-list small { color: var(--muted); line-height: 1.7; }
+#dwRoot #dwResultsMenu.warn summary::before {
+  content: ''; width: 6px; height: 6px; background: #e08a12; border-radius: 50%;
+}
+#dwRoot #dwDisplayMenu .dw-cmap-wrap { display: flex; margin-bottom: 8px; }
+#dwRoot #dwRestore { width: 100%; margin-bottom: 6px; }
+#dwRoot #dwSelection { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#dwRoot #dwViewTabs button { background: transparent; border-color: transparent; font-size: 12px; padding: 3px 8px; }
+#dwRoot #dwViewTabs button[aria-pressed='true'] { background: #1d4ed8; color: white; }
+#dwRoot .dw-plot-toolbar { background: transparent; padding: 0; border: 0; }
+#dwRoot #dwViewTabs { margin-right: 6px; }
+#dwRoot .dw-series-nav { display: inline-flex; gap: 4px; align-items: center; }
+#dwVisual { container-type: inline-size; }
+@container (max-width: 886px) {
+  #dwRoot #dwViewTabs button { padding-inline: 5px; }
+  #dwRoot #dwViewTabs { margin-right: 0; }
+  #dwRoot #dwWeakSelect { max-width: 88px; }
+  #dwRoot #dwSeries { max-width: 105px; }
+  #dwRoot #dwPin { padding-inline: 5px; }
+  #dwRoot .dw-plot-toolbar { gap: 5px; }
+  #dwRoot .dw-mark-toggle { font-size: 11px; }
+}
+@container (max-width: 610px) {
+  #dwRoot .dw-plot-group, #dwRoot .dw-series-nav { width: 100%; justify-content: space-between; }
+  #dwRoot #dwViewTabs { width: 100%; }
+  #dwRoot #dwViewTabs button { flex: 1; }
+  #dwRoot #dwSeries, #dwRoot #dwWeakSelect { flex: 1; max-width: none; }
+}
+#dwRoot #dwSeries { max-width: clamp(125px, 13vw, 210px); }
+#dwRoot #dwWeakSelect { max-width: 135px; }
+#dwRoot #dwCollapse { font-size: 12px; }
+#dwRoot #dwCollapse[aria-expanded='true'] { color: var(--primary); background: var(--drop-bg); }
+@media (max-width: 1000px) {
+  #dwRoot .dw-topbar { gap: 6px; padding: 5px 8px; }
+  #dwRoot .dw-topbar-title { flex-basis: 190px; }
+  #dwRoot #dwGroupLabel { display: none; }
+}
+@media (max-width: 720px) {
+  #dwRoot .dw-topbar { flex-wrap: wrap; }
+  #dwRoot #dwGroupBar { order: 3; flex-basis: 100%; }
+  #dwRoot .dw-topbar-title { flex: 1; min-width: 100px; }
+  #dwRoot .dw-brand-title { display: none; }
+  #dwRoot .dw-popover > summary { padding-inline: 5px; }
+  #dwRoot #dwViewTabs { margin: 0; }
 }
 
 #dwChart {
