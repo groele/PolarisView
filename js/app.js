@@ -73,9 +73,10 @@ class PolarizationApp {
         if (this.chartManager) this.chartManager.resize();
         if (this.overlayManager) this.overlayManager.resize();
       }, 100);
-      window.addEventListener('resize', () => {
+      const onOverlayResize = () => {
         if (this.overlayManager) this.overlayManager.resize();
-      });
+      };
+      window.addEventListener('resize', window.PerfUtils?.rafThrottle ? window.PerfUtils.rafThrottle(onOverlayResize) : onOverlayResize);
 
       // 7. URL 参数深度链接支持 (例如 ?preset=real_pol&view=overlay&hud=1)
       if (typeof window !== 'undefined' && window.location?.search) {
@@ -319,9 +320,12 @@ class PolarizationApp {
       });
     }
     if (smoothSlider) {
+      const scheduleFilter = window.PerfUtils?.rafThrottle
+        ? window.PerfUtils.rafThrottle(() => this.applyFilterConfig())
+        : () => this.applyFilterConfig();
       smoothSlider.addEventListener('input', (e) => {
         if (smoothSliderVal) smoothSliderVal.textContent = e.target.value;
-        this.applyFilterConfig();
+        scheduleFilter();
       });
     }
     if (enableSpline) {
@@ -465,9 +469,12 @@ class PolarizationApp {
       btnRestoreAnalysisGroups.addEventListener('click', () => this.restoreAllAnalysisGroups());
     }
 
+    const scheduleMetaRender = window.PerfUtils?.debounce
+      ? window.PerfUtils.debounce(() => this.processAndRender(), 180)
+      : () => this.processAndRender();
     ['metaSampleId', 'metaInstrument', 'metaWavelength', 'metaExposure', 'metaGain', 'metaOperator', 'metaNotes'].forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.addEventListener('input', () => this.processAndRender());
+      if (el) el.addEventListener('input', scheduleMetaRender);
     });
 
     const btnExportRecipe = document.getElementById('btnExportRecipe');

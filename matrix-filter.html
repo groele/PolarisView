@@ -468,8 +468,11 @@
             <button id="btnPrevCol" class="btn" type="button" disabled>&lt; 上一列</button>
             <select id="sliceColSelect" class="slice-select" aria-label="选择单列切片" disabled></select>
             <button id="btnNextCol" class="btn" type="button" disabled>下一列 &gt;</button>
+            <button id="btnPinSlice" class="btn btn-sm" type="button" disabled title="将当前列固定叠加到切片图进行多角度对比（最多 4 条）">固定对比</button>
+            <button id="btnClearPinnedSlices" class="btn btn-sm" type="button" hidden title="清除已固定的对比光谱">清除对比</button>
           </div>
         </div>
+        <div id="pinnedSlicesBar" class="pinned-slices-bar" hidden></div>
         <div class="slice-wrap"><canvas id="canvasSlice" role="img" aria-label="光谱切片图"></canvas></div>
         <div id="sliceReadout" class="hover-readout">在切片图上移动鼠标查看各点原始、基线与处理后强度读数。</div>
       </div>

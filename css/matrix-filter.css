@@ -691,6 +691,34 @@ body:has(.layout[data-has-source="true"]) {
 .slice-wrap { height: clamp(215px, 32vh, 330px); }
 .slice-select { min-width: 0; max-width: min(100%, 240px); }
 .slice-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.pinned-slices-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.pinned-slice-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.pinned-slice-pill:hover { border-color: var(--danger); }
+.pinned-slice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
 .axis-spin button { width: 20px; }
 .range-group input[type="number"] { width: clamp(60px, 9vw, 102px); }
 @media (max-width: 1099px) {

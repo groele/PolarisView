@@ -92,6 +92,18 @@ class WorkspaceRouter {
         fromLocation: true, hash: window.location.hash, optics: params.get('optics')
       });
     };
+    window.addEventListener('keydown', event => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
+      const idx = Number(event.key) - 1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < this.links.length) {
+        event.preventDefault();
+        const mode = this.links[idx].dataset.workspace;
+        if (mode === 'optics') this.openOptics(this.opticsMode);
+        else this.setMode(mode);
+      }
+    });
     window.addEventListener('popstate', applyLocation);
     applyLocation();
   }
@@ -354,6 +366,6 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '7.8.1';
+window.POLARISVIEW_VERSION = '8.0.0';
 window.workspaceRouter = new WorkspaceRouter();
 

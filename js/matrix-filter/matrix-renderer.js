@@ -519,6 +519,10 @@
     const n = xIndices.length;
     if (n < 2) return;
 
+    const pinnedColors = ['#e11d48', '#059669', '#7c3aed', '#d97706'];
+    const pinnedCols = Array.isArray(state.pinnedCols)
+      ? state.pinnedCols.filter(pj => pj >= 0 && pj < state.Yfilt.length && pj !== j)
+      : [];
     const xMin = x[axis.order[0]], xMax = x[axis.order.at(-1)];
     let yMin = Infinity, yMax = -Infinity;
     for (let k = 0; k < n; k++) {
@@ -526,6 +530,10 @@
       if (Number.isFinite(yR[i])) { if (yR[i] < yMin) yMin = yR[i]; if (yR[i] > yMax) yMax = yR[i]; }
       if (Number.isFinite(yF[i])) { if (yF[i] < yMin) yMin = yF[i]; if (yF[i] > yMax) yMax = yF[i]; }
       if (showBase && Number.isFinite(yBase[i])) { if (yBase[i] < yMin) yMin = yBase[i]; if (yBase[i] > yMax) yMax = yBase[i]; }
+      for (let p = 0; p < pinnedCols.length; p++) {
+        const pv = state.Yfilt[pinnedCols[p]]?.[i];
+        if (Number.isFinite(pv)) { if (pv < yMin) yMin = pv; if (pv > yMax) yMax = pv; }
+      }
     }
     if (!Number.isFinite(yMin) || yMin >= yMax) { yMin = 0; yMax = 1; }
     const padY = (yMax - yMin) * 0.08;
@@ -576,6 +584,24 @@
       ctx.stroke();
       ctx.setLineDash([]);
     }
+
+    // 已固定的多角度对比滤波曲线
+    pinnedCols.forEach((pj, idx) => {
+      const colF = state.Yfilt[pj];
+      if (!colF) return;
+      ctx.strokeStyle = pinnedColors[idx % pinnedColors.length];
+      ctx.lineWidth = 1.65 * dpr;
+      ctx.beginPath();
+      let started = false;
+      for (let k = 0; k < n; k++) {
+        const i = xIndices[k];
+        const v = colF[i];
+        if (!Number.isFinite(v)) { started = false; continue; }
+        const px = tx(x[i]), py = ty(v);
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    });
 
     // 滤波曲线 (扣基线+平滑后)
     ctx.strokeStyle = '#2563eb';

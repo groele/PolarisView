@@ -31,6 +31,7 @@
     outlierCounts: [],
     selectedCol: 0,
     selectedXIdx: 0,
+    pinnedCols: [],
     rightMode: 'filt',
     sliceMode: 'x',
     dragZoom: null,
@@ -395,6 +396,9 @@
     sel.disabled = false;
     $('btnPrevCol').disabled = false;
     $('btnNextCol').disabled = false;
+    if ($('btnPinSlice')) $('btnPinSlice').disabled = false;
+    state.pinnedCols = state.pinnedCols.filter(j => j >= 0 && j < Ywork.length);
+    renderPinnedSlicesBar();
     renderQuality();
     renderPreview();
     if (inputCtrl) {
@@ -547,7 +551,7 @@
         ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
         ['Workbook_Sheet_Guide', 'Processing_Params [首表]: 处理方式、算法类型与参数溯源；Group_1 [蓝] / Group_2 [棕] / Group_3 [青] / Groups_Mean_Matrix [紫]: 各周期处理后矩阵 (首列灰蓝为 X 轴)；Outlier_Summary [灰]: 各列异常点统计。'],
         ['Exported_UTC', new Date().toISOString()],
-        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.1'],
+        ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.0.0'],
         ['InputFile', state.fileName],
         ['SourceFile', state.sourceFileName],
         ['XUnitConversion', narrative.unitOutLabel],
@@ -869,7 +873,7 @@
       ['Data_Type', state.dataKind === 'simulation' ? '仿真示例数据 (Simulation)' : '实测派生光谱矩阵 (Derived Experimental Matrix)'],
       ['Workbook_Sheet_Guide', sheetGuide],
       ['Exported_UTC', new Date().toISOString()],
-      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '7.8.1'],
+      ['PolarisView_Version', window.parent?.POLARISVIEW_VERSION || '8.0.0'],
       ['InputFile', state.fileName],
       ['SourceFile', state.sourceFileName],
       ['SourceSheet', state.activeSheetName],
@@ -989,6 +993,41 @@
     syncRunButtonVisibility();
     if (state.rawRows.length) runProcessing();
     return true;
+  }
+
+  const PINNED_SLICE_COLORS = ['#e11d48', '#059669', '#7c3aed', '#d97706'];
+
+  function renderPinnedSlicesBar() {
+    const bar = $('pinnedSlicesBar');
+    const clearBtn = $('btnClearPinnedSlices');
+    const pinBtn = $('btnPinSlice');
+    if (!bar) return;
+    const pinned = state.pinnedCols || [];
+    if (clearBtn) clearBtn.hidden = pinned.length === 0;
+    if (pinBtn) {
+      const isPinned = pinned.includes(state.selectedCol);
+      pinBtn.textContent = isPinned ? '取消固定' : '固定对比';
+      pinBtn.classList.toggle('active', isPinned);
+    }
+    if (!pinned.length || !state.Ywork.length) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = pinned.map((colIdx, idx) => {
+      const color = PINNED_SLICE_COLORS[idx % PINNED_SLICE_COLORS.length];
+      const ang = state.angleLabels ? `${MF.renderer.formatNumber(state.yValues[colIdx], 5)}°` : `#${colIdx + 1}`;
+      return `<button type="button" class="pinned-slice-pill" data-unpin="${colIdx}" title="点击移除该对比曲线"><span class="pinned-slice-dot" style="background:${color};"></span>对比 ${MF.io.xmlEsc(ang)} ×</button>`;
+    }).join('');
+    bar.querySelectorAll('[data-unpin]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = Number(btn.dataset.unpin);
+        state.pinnedCols = state.pinnedCols.filter(c => c !== target);
+        renderPinnedSlicesBar();
+        MF.renderer.renderSliceChart(state);
+      });
+    });
   }
 
   function bootstrap() {
@@ -1122,6 +1161,7 @@
 
     $('sliceColSelect').addEventListener('change', e => {
       state.selectedCol = Number(e.target.value) || 0;
+      renderPinnedSlicesBar();
       MF.renderer.renderHeatmaps(state);
       MF.renderer.renderSliceChart(state);
     });
@@ -1129,6 +1169,7 @@
       if (!state.Ywork.length) return;
       state.selectedCol = Math.max(0, state.selectedCol - 1);
       $('sliceColSelect').value = String(state.selectedCol);
+      renderPinnedSlicesBar();
       MF.renderer.renderHeatmaps(state);
       MF.renderer.renderSliceChart(state);
     });
@@ -1136,8 +1177,29 @@
       if (!state.Ywork.length) return;
       state.selectedCol = Math.min(state.Ywork.length - 1, state.selectedCol + 1);
       $('sliceColSelect').value = String(state.selectedCol);
+      renderPinnedSlicesBar();
       MF.renderer.renderHeatmaps(state);
       MF.renderer.renderSliceChart(state);
+    });
+    $('btnPinSlice')?.addEventListener('click', () => {
+      if (!state.Ywork.length) return;
+      const idx = state.selectedCol;
+      if (state.pinnedCols.includes(idx)) {
+        state.pinnedCols = state.pinnedCols.filter(c => c !== idx);
+      } else {
+        if (state.pinnedCols.length >= 4) {
+          inputCtrl?.toast('最多同时固定 4 条对比光谱，请先移除一条。');
+          return;
+        }
+        state.pinnedCols = [...state.pinnedCols, idx];
+      }
+      renderPinnedSlicesBar();
+      MF.renderer.renderSliceChart(state);
+    });
+    $('btnClearPinnedSlices')?.addEventListener('click', () => {
+      state.pinnedCols = [];
+      renderPinnedSlicesBar();
+      if (state.Ywork.length) MF.renderer.renderSliceChart(state);
     });
 
     $('btnExportCsv').addEventListener('click', exportCsv);

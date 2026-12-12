@@ -1603,7 +1603,7 @@ class RamanStudioApp {
       despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
       despikeInfo: this.lastDespikeInfo || null,
       cropRange: this.getCropRange?.() || null,
-      version: window.POLARISVIEW_VERSION || '7.8.1'
+      version: window.POLARISVIEW_VERSION || '8.0.0'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

@@ -147,6 +147,7 @@
   font-weight: 700;
   color: var(--text-main);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 
@@ -250,6 +251,7 @@
   font-weight: 700;
   color: var(--text-main);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 6. 透明预处理数学公式卡片 */
@@ -327,6 +329,7 @@
   font-weight: 700;
   color: var(--text-main);
   font-family: ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 8. 表单控件与滑块 */
@@ -353,11 +356,17 @@
   color: var(--text-main);
   font-size: 0.75rem;
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.select-input:hover:not(:disabled), .input-text:hover:not(:disabled) {
+  border-color: var(--primary-500);
 }
 
 .select-input:focus, .input-text:focus {
   border-color: var(--border-active);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.16);
+}
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
 }
 
