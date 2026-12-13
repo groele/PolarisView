@@ -338,6 +338,10 @@ class RamanChartRenderer {
     const cropBadge = document.getElementById('ramanCropBadge');
     if (cropMinEl && document.activeElement !== cropMinEl) cropMinEl.value = String(startVal);
     if (cropMaxEl && document.activeElement !== cropMaxEl) cropMaxEl.value = String(endVal);
+    if (s.recipeChanged) {
+      clearTimeout(this.recipeZoomTimer);
+      this.recipeZoomTimer = setTimeout(() => s.recipeChanged(), 200);
+    }
     if (cropBadge) cropBadge.textContent = isCropped ? `${startRounded} ~ ${endRounded} ${spec.unit}` : '全范围';
     return true;
   }

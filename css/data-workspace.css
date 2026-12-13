@@ -1225,3 +1225,10 @@ body.is-embedded #dwRoot .dw-export-sep {
 #dwRecipeSteps { max-height: 36vh; overflow: auto; padding: 10px 12px 10px 34px; background: var(--surface-subtle); border-radius: 6px; }
 #dwRecipeSteps:empty { display: none; }
 #dwRoot #dwRecipeDialog .tools { justify-content: flex-end; }
+
+#dwRoot #dwLastRow { margin-top: 6px; }
+#dwRoot #dwReuse { flex: 1; }
+#dwRoot #dwResultState { flex-shrink: 0; }
+.pv-recipe-choice { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.pv-recipe-choice p { white-space: pre-line; }
+@media (max-width: 720px) { #dwRoot #dwResultState { font-size: 10px; } }

@@ -327,7 +327,7 @@
 
     <section class="dw-card" id="dwQuickCard">
       <div class="dw-card-head">
-        <h2 class="dw-card-title">处理方案与历史</h2>
+        <h2 class="dw-card-title">处理方案与参数</h2>
         <span class="dw-badge" id="dwQuickBadge">原始数据</span>
       </div>
       <label>一键处理方案
@@ -347,6 +347,10 @@
         ${button('ImportRecipe', '导入参数', 'btn-sm', '用参数文件替换当前处理步骤并重算，可撤销')}
         ${button('ExportRecipe', '导出参数', 'btn-sm', '保存当前处理步骤为 JSON，不含原始数据')}
         <input id="dwRecipeFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <div id="dwLastRow" class="tools" hidden>
+        ${button('Reuse','沿用上次参数','btn-sm')}
+        ${button('Forget','忘记','btn-sm')}
       </div>
       <div class="tools" style="margin-top:5px;">
         ${button('Undo', '撤销', 'btn-sm', '撤销上一步 (Ctrl+Z)')}
@@ -974,6 +978,7 @@
     $('Undo').disabled = calculating || dirty || !undo.length;
     $('Redo').disabled = calculating || dirty || !redo.length;
     $('Reset').disabled = dirty || !steps.length;
+    $('Reuse').disabled = calculating || dirty;
     $('Preset').disabled = dirty;
     $('QCrop').disabled = dirty;
     $('QCropMin').disabled = dirty;
@@ -1555,6 +1560,9 @@
       autoFullRange = fullRange;
       steps = next;
       result = data;
+      if (steps.length || !autoFullRange) recipes.put('matrix', {
+        type: recipeType, version: 1, xUnit: m.xUnit, autoFullRange, steps: steps.map(recipeStep),
+      });
       lastDuration = performance.now() - started;
       calculating = false;
       $('ComputeStatus').hidden = true;
@@ -3090,26 +3098,25 @@
     return { op, enabled, a, b, passes, fill };
   }
   const recipeType = 'polarisview_processing_params';
-  click('ExportRecipe', () => {
-    const recipe = {
-      type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange,
-      steps: steps.map(recipeStep),
-    };
-    const blob = new Blob([JSON.stringify(recipe, null, 2)], { type: 'application/json' });
-    MF.io.downloadBlob(blob, ExportNames.file(book.fileName, 'parameters', 'json'));
-  });
+  const recipes = window.ProcessingRecipes;
+  function currentRecipe() {
+    D.check(result && !dirty && !calculating && !invalidDraft() && !root.querySelector('[data-editing]'), '请先完成参数编辑');
+    return { type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange, steps: steps.map(recipeStep) };
+  }
+  click('ExportRecipe', () => recipes.save('matrix', book.fileName, MF.io.downloadBlob));
   click('ImportRecipe', () => $('RecipeFile').click());
+  click('Forget', () => recipes.put('matrix', null));
+  click('Reuse', () => previewRecipe(recipes.get('matrix')?.recipe, $('Reuse').textContent));
   let recipeRequest = 0;
   $('RecipeFile').onchange = guard(async () => {
     const file = $('RecipeFile').files[0];
     $('RecipeFile').value = '';
-    if (!file) return;
-    const id = ++recipeRequest, source = book, active = mapping, generation = calculationId;
-    D.check(file.size <= 256 * 1024, '参数文件不能超过 256 KB');
-    const text = await file.text();
-    if (id !== recipeRequest || source !== book || active !== mapping || generation !== calculationId || dirty || calculating) return;
-    let recipe;
-    try { recipe = JSON.parse(text); } catch { throw new Error('参数文件不是有效的 JSON'); }
+    const id = ++recipeRequest, generation = calculationId;
+    return recipes.load('matrix', file, () => id === recipeRequest && generation === calculationId);
+  });
+  async function previewRecipe(recipe, label) {
+    const id = recipeRequest, source = book, active = mapping, generation = calculationId;
+    D.check(!dirty && !calculating && result, '请先完成数据映射和计算');
     D.check(recipe?.type === recipeType && recipe.version === 1 &&
       typeof recipe.xUnit === 'string' && typeof recipe.autoFullRange === 'boolean' &&
       Array.isArray(recipe.steps) && recipe.steps.length <= 100, '参数文件格式或版本不受支持');
@@ -3124,8 +3131,9 @@
     const physical = next.some(s => s.enabled && ['crop', 'resample'].includes(s.op));
     if (physical && recipe.xUnit && mapping.xUnit)
       D.check(recipe.xUnit === mapping.xUnit, '参数文件的 X 单位与当前数据不一致');
+    compute(sheet().rows, mapping, next);
     const dialog = $('RecipeDialog');
-    $('RecipeTarget').textContent = file.name + ' → ' + book.fileName + ' · ' + sheet().name;
+    $('RecipeTarget').textContent = label + ' → ' + book.fileName + ' · ' + sheet().name;
     $('RecipeSteps').replaceChildren(...next.map(s => {
       const li = document.createElement('li');
       const args = [s.a, s.b].filter(Number.isFinite);
@@ -3135,6 +3143,7 @@
       return li;
     }));
     const notes = [next.length ? '将替换当前 ' + steps.length + ' 个步骤，可撤销。' : '空方案将移除全部处理步骤，可撤销。'];
+    if (book.origin && next.some(s => s.enabled && (isOutOp(s.op) || isBgOp(s.op)))) notes.push('上游可能已预处理，请核对是否重复去尖峰或扣背景。');
     if (physical) notes.push('X 单位（参数 / 数据）为 ' + (recipe.xUnit || '未标明') + ' / ' + (mapping.xUnit || '未标明') + '，请核对范围。');
     if (next.some(s => s.enabled && s.op.startsWith('ref'))) notes.push('参考列按当前所选序列的顺序编号，请核对。');
     $('RecipeNotice').textContent = notes.join(' ');
@@ -3146,7 +3155,18 @@
     D.check(id === recipeRequest && source === book && active === mapping && generation === calculationId &&
       !dirty && !calculating, '数据或处理步骤已变化，请重新导入参数');
     await change(next, 'edit', recipe.autoFullRange);
-    if (steps === next) note('参数已导入，启用 ' + next.filter(s => s.enabled).length + ' 步，可撤销');
+    if (steps !== next) return false;
+    recipes.put('matrix', null);
+    recipes.put('matrix', currentRecipe());
+    note('参数已导入，启用 ' + next.filter(s => s.enabled).length + ' 步，可撤销');
+    return true;
+  }
+  recipes.register('matrix', {
+    read: currentRecipe, preview: previewRecipe, loaded: () => !!book,
+    update(item) {
+      $('LastRow').hidden = !item;
+      $('Reuse').textContent = item?.pending ? '预览暂存参数' : '沿用上次参数';
+    },
   });
   click('SaveTemplate', () => {
     localStorage.setItem('polaris.data.mapping', JSON.stringify(mapping));

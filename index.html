@@ -74,7 +74,7 @@
             <button id="ramanBtnGenerateReport" class="btn btn-primary btn-xs" type="button" disabled title="生成包含多峰指标、Si 校准与处理链的学术实验报告">实验报告</button>
             <button id="ramanBtnExportMontage" class="btn btn-secondary btn-xs" type="button" disabled title="将所有启用峰位的极化图/线图合成为一张高清多联拼图 PNG">导出拼图 PNG</button>
             <button id="ramanBtnExportExcel" class="btn btn-primary btn-xs" type="button" disabled title="导出包含拟合汇总、极坐标均值/拟合曲线、全角度数据与采集参数的 Excel 工作簿">导出 Excel (.xlsx)</button>
-            <button id="ramanBtnExportMatrixTop" class="btn btn-secondary btn-xs" type="button" disabled title="导出经过去尖峰、波数校准与扣背底处理后的预处理光谱矩阵 (.xlsx)">预处理矩阵 (.xlsx)</button>
+            <button id="ramanBtnExportMatrixTop" class="btn btn-secondary btn-xs" type="button" disabled title="导出经过去尖峰、波数校准与扣背底处理后的预处理光谱矩阵 (.xlsx)">全谱矩阵 (.xlsx)</button>
             <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
             </div>
             <div data-workspace-panel="matrix" style="display:none">
@@ -811,8 +811,8 @@
                 <button id="ramanBtnExportExcelSidebar" class="btn btn-primary btn-sm" type="button" style="flex:1;" hidden disabled title="导出多峰偏振拟合结果、原始角度与校准审计 (XLSX)">导出偏振 Excel</button>
               </div>
               <div style="display:flex;gap:0.35rem;margin-top:0.35rem;">
-                <button id="ramanBtnExportMatrixXlsx" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="导出经过去尖峰、波数校准与扣背底处理后的完整光谱矩阵 (XLSX)">导出处理后矩阵 (XLSX)</button>
-                <button id="ramanBtnExportMatrixCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后完整光谱矩阵 (CSV)">矩阵 CSV</button>
+                <button id="ramanBtnExportMatrixXlsx" class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="导出经过去尖峰、波数校准与扣背底处理后的完整光谱矩阵 (XLSX)">全谱 Excel</button>
+                <button id="ramanBtnExportMatrixCsv" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理后完整光谱矩阵 (CSV)">全谱 CSV</button>
                 <button id="ramanBtnSendToMatrix" class="btn btn-secondary btn-xs" type="button" disabled title="将当前光谱矩阵送至数据处理工作台进行多算法扣背景、平滑与二维伪彩质检">送至数据处理</button>
               </div>
               <div style="display:flex;align-items:center;gap:0.35rem;margin-top:0.4rem;">
@@ -828,6 +828,24 @@
                 <select id="ramanSheetSelect" class="select-input"></select>
               </div>
 
+              <section id="ramanRecipes" class="pv-params" aria-label="处理方案与参数">
+                <strong>处理方案与参数</strong>
+                <span id="ramanRecipeState" role="status">待载入</span>
+                <div class="pv-params-row">
+                  <button class="btn btn-secondary btn-xs" id="ramanImportRecipe">导入参数</button>
+                  <button class="btn btn-secondary btn-xs" id="ramanExportRecipe">导出参数</button>
+                  <input type="file" hidden id="ramanRecipeFile" accept=".json,application/json">
+                </div>
+                <div class="pv-params-row" id="ramanLastRow" hidden>
+                  <button id="ramanReuse" class="btn btn-secondary btn-xs">沿用上次参数</button>
+                  <button id="ramanForget" class="btn btn-secondary btn-xs">忘记</button>
+                </div>
+                <div class="pv-params-row">
+                  <button class="btn btn-secondary btn-xs" id="ramanRecipeUndo">撤销</button>
+                  <button class="btn btn-secondary btn-xs" id="ramanRecipeRedo">重做</button>
+                  <button class="btn btn-secondary btn-xs" id="ramanRecipeReset">恢复默认</button>
+                </div>
+              </section>
               <details class="raman-collapsible" style="margin-top:0.5rem;">
                 <summary class="raman-collapsible-summary">
                   <span>采集与过滤参数</span>
@@ -970,11 +988,13 @@
                     </div>
                   </div>
 
+                  <details><summary>高级设置 · 机台配置</summary>
                   <div style="display:flex;gap:0.35rem;margin-top:0.45rem;padding-top:0.4rem;border-top:1px dashed var(--border-subtle);">
                     <button id="ramanBtnExportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导出当前 WITec 机台参数与峰位预设 JSON">导出机台配置</button>
                     <button id="ramanBtnImportProfile" class="btn btn-secondary btn-xs" type="button" style="flex:1;" title="导入团队共享的 WITec 机台配置 JSON">导入机台配置</button>
                     <input id="ramanProfileInput" type="file" accept=".json" style="display:none;">
                   </div>
+                  </details>
 
                   <div style="display:flex;gap:0.35rem;margin-top:0.3rem;">
                     <button id="ramanBtnExportSnapshot" data-save-project-file class="btn btn-secondary btn-xs" type="button" style="flex:1;" disabled title="保存当前项目文件及处理参数">保存项目</button>
@@ -984,8 +1004,8 @@
                   <div style="margin-top:0.45rem;padding-top:0.45rem;border-top:1px dashed var(--border-subtle);">
                     <div class="form-label" style="margin-bottom:0.3rem;">预处理数据导出（按当前去尖峰/扣背底/校准/裁剪）</div>
                     <div style="display:flex;gap:0.35rem;">
-                      <button id="ramanBtnExportMatrixXlsxPreproc" class="btn btn-primary btn-xs" type="button" style="flex:1;" disabled title="导出经过当前预处理与裁剪范围的完整光谱矩阵 Excel (.xlsx)">导出预处理 Excel</button>
-                      <button id="ramanBtnExportMatrixCsvPreproc" class="btn btn-secondary btn-xs" type="button" disabled title="导出经过当前预处理与裁剪范围的完整光谱矩阵 CSV">矩阵 CSV</button>
+                      <button id="ramanBtnExportMatrixXlsxPreproc" class="btn btn-primary btn-xs" type="button" style="flex:1;" disabled title="导出经过当前预处理与裁剪范围的完整光谱矩阵 Excel (.xlsx)">按范围导出 Excel</button>
+                      <button id="ramanBtnExportMatrixCsvPreproc" class="btn btn-secondary btn-xs" type="button" disabled title="按范围导出处理矩阵 CSV">按范围导出 CSV</button>
                     </div>
                   </div>
                 </div>
@@ -2763,7 +2783,7 @@
   <dialog id="clearAllDialog" class="workspace-transfer" aria-labelledby="clearAllTitle" aria-describedby="clearAllSummary">
     <form method="dialog">
       <h2 id="clearAllTitle">清空所有工作区的数据？</h2>
-      <p id="clearAllSummary">所有页面将重新载入。未保存的数据、处理步骤和分析结果将丢失，无法撤销。源文件、历史项目和已导出的参数文件会保留。</p>
+      <p id="clearAllSummary">所有页面将重新载入。未保存的数据、处理步骤和分析结果将丢失，无法撤销。源文件、历史项目和已导出的参数文件会保留。本次会话的上次参数、知识库笔记和偏好设置也会保留。</p>
       <div class="workspace-transfer-actions">
         <button class="btn btn-secondary" value="cancel" autofocus>取消</button>
         <button class="btn btn-primary" value="clear">清空全部数据</button>
@@ -2888,10 +2908,12 @@
   <script src="js/raman/raman-io.js"></script>
   <script src="js/raman/raman-windows.js"></script>
   <script src="js/raman/raman-charts.js"></script>
+  <script src="js/core/processing-recipes.js"></script>
   <script src="js/raman/raman-app.js"></script>
   <script src="js/hwp-sim/hwp-sim-app.js"></script>
   <script src="js/waveplate-poincare/poincare-app.js"></script>
   <script src="js/optics-lab/optics-lab-app.js"></script>
+  <script src="js/raman/raman-recipes.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

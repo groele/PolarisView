@@ -104,24 +104,6 @@ class RamanStudioApp {
         if (el) el.value = String(saved.shiftOffset);
         this.lastShiftOffset = Number(saved.shiftOffset) || 0;
       }
-      if (saved.despike !== undefined) {
-        const el = document.getElementById('ramanChkDespike');
-        if (el) el.checked = Boolean(saved.despike);
-      }
-      if (saved.baselineMethod) {
-        const el = document.getElementById('ramanSelectBaseline');
-        if (el) el.value = String(saved.baselineMethod);
-        const customRow = document.getElementById('ramanCustomBaselineRow');
-        if (customRow) customRow.style.display = saved.baselineMethod === 'custom_const' ? 'flex' : 'none';
-      }
-      if (saved.baselineCustom !== undefined) {
-        const el = document.getElementById('ramanInputBaselineCustom');
-        if (el) el.value = String(saved.baselineCustom);
-      }
-      if (saved.baselineClamp !== undefined) {
-        const el = document.getElementById('ramanChkBaselineClamp');
-        if (el) el.checked = Boolean(saved.baselineClamp);
-      }
       if (saved.showBaselineCompare !== undefined) {
         const el = document.getElementById('ramanChkBaselineCompare');
         if (el) el.checked = Boolean(saved.showBaselineCompare);
@@ -150,10 +132,6 @@ class RamanStudioApp {
         autoSiCalib: Boolean(document.getElementById('ramanChkAutoSiCalib')?.checked),
         siTempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
         siTarget: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84,
-        despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
-        baselineMethod: document.getElementById('ramanSelectBaseline')?.value || 'none',
-        baselineCustom: Number(document.getElementById('ramanInputBaselineCustom')?.value) || 0,
-        baselineClamp: Boolean(document.getElementById('ramanChkBaselineClamp')?.checked),
         showBaselineCompare: Boolean(document.getElementById('ramanChkBaselineCompare')?.checked)
       });
     } catch (_) {}
@@ -1257,6 +1235,7 @@ class RamanStudioApp {
         throw new Error('Angle_deg 需要按采集顺序等步进排列。当前角度含重复、折返或不等步进，已停止导入以保留原始对应关系。');
       }
     }
+    const replaceSample = !!this.rawMatrix && !deferRender && this.rawMatrix !== matrix;
     const hadReference = Boolean(this.refRawMatrix);
     this.primaryImportId++;
     this.clearReference();
@@ -1297,7 +1276,15 @@ class RamanStudioApp {
       if (offEl) offEl.value = '0';
       this.lastShiftOffset = 0;
     }
-    if (processed) {
+    if (replaceSample) {
+      document.getElementById('ramanChkStokesOnly').checked = targetSpec.defaultStokesOnly;
+      document.getElementById('ramanChkRayleigh').checked = targetSpec.defaultRayleigh;
+      document.getElementById('ramanInputRayleighMin').value = '-50';
+      document.getElementById('ramanInputRayleighMax').value = '50';
+      document.getElementById('ramanChkBaselineClamp').checked = false;
+      document.getElementById('ramanCustomBaselineRow').style.display = 'none';
+    }
+    if (processed || replaceSample) {
       document.getElementById('ramanChkDespike').checked = false;
       document.getElementById('ramanSelectBaseline').value = 'none';
     }
@@ -1526,6 +1513,7 @@ class RamanStudioApp {
     this.updateSharedKpiRibbon();
     this.renderWindowList();
     this.renderAll();
+    this.recipeChanged?.();
   }
 
   updateSharedKpiRibbon() {

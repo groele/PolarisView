@@ -430,3 +430,12 @@
   .workspace-link {white-space:nowrap;padding-inline:8px;font-size:12px;}
   .optics-subview-nav[hidden] {display:none}
 }
+
+.pv-params { margin: 10px 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 9px; font-size: 12px; }
+#ramanRecipeState { float: right; font-size: 11px; color: var(--text-muted); }
+.pv-params-row:not([hidden]) { display: flex; gap: 6px; margin-top: 7px; }
+.pv-params-row button { flex: 1; min-height: 28px; }
+#ramanImportRecipe, #ramanExportRecipe { color: var(--primary-600); background: var(--primary-50); }
+#ramanForget { flex: none; }
+.pv-recipe-choice { max-width: min(480px,92vw); overflow: auto; }
+.pv-recipe-choice p { max-height: 52vh; overflow: auto; }
