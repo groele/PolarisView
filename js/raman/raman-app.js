@@ -471,6 +471,16 @@ class RamanStudioApp {
     };
   }
 
+  // Session-only identity. Never match samples by filename or overlapping X values.
+  get cropLinkKey() {
+    return this.rawMatrix && JSON.stringify([this.primaryImportId, this.spectralMode, this.lastShiftOffset]);
+  }
+
+  get linkedCropRange() {
+    const bounds = this.currentZoomBounds;
+    return bounds?.isCropped ? [bounds.start, bounds.end] : null;
+  }
+
   buildFilterTransferPayload() {
     if (!this.matrix) return null;
     const payload = this.io?.buildCommonExportPayload?.() || {};
@@ -502,6 +512,7 @@ class RamanStudioApp {
     const laserInput = Number(document.getElementById('ramanPlExcitationNm')?.value);
     return {
       type: 'spectralMatrix',
+      cropLinkKey: this.cropLinkKey,
       fileName: this.matrix.fileName || 'Raman_PL_Matrix',
       sourceFileName: ExportNames.matrixSource(this.rawMatrix),
       source: this.rawMatrix.provenance || null,

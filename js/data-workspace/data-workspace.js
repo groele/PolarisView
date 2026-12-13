@@ -375,6 +375,9 @@
         <h2 class="dw-card-title">计算范围（截取区间）</h2>
         <span class="dw-badge" id="dwQCropVal">全范围</span>
       </div>
+      <div id="dwCropLinkRow" hidden>
+        <label title="切回数据处理时采用 Raman / PL 的 X 范围。重新勾选时以 Raman / PL 为准。"><input type="checkbox" id="dwCropLink"> 与 Raman / PL 联动</label>
+      </div>
       <label><input type="checkbox" id="dwQCrop"> 启用 X 轴物理区间裁剪（影响计算与导出）</label>
       <div class="pair">
         <label>X 最小值<input type="number" id="dwQCropMin" step="any"></label>
@@ -947,6 +950,9 @@
     invalidate();
     $('Mapping').open = true;
     loadMap(null);
+    // Raman group tables share the same physical X axis even when their column counts differ.
+    if (book.origin?.mode && cropLink && !cropLink.transpose && cropLink.x === 0)
+      $('XUnit').value = cropLink.unit;
     const autoMap = read();
     try {
       const risk = prevSteps.some(t => t.enabled && (t.op.startsWith('ref') ||
@@ -1204,6 +1210,7 @@
       b.sheets[index].rows.every((r) => r.length <= 4096) || m?.transpose,
       '数据超出 4096 列，先在源文件中转置',
     );
+    bindCrop(null);
     book = b;
     autoFullRange = fullRange;
     state.fileName = b.fileName;
@@ -1412,7 +1419,7 @@
     }
   }
 
-  function upsertQuickStep(kind, nextStep, fullRange = autoFullRange) {
+  function upsertQuickStep(kind, nextStep, fullRange = autoFullRange, fromRaman = false) {
     D.check(!dirty, '请先应用映射');
     if (nextStep) validateStepInputs(nextStep, kind === 'crop' ? ['QCropMin', 'QCropMax'] :
       kind === 'hampel' ? ['QOutA', 'QOutB'] : kind === 'bg' ? ['QBgA', 'QBgB'] : ['QSmoothA', 'QSmoothB']);
@@ -1449,7 +1456,7 @@
         next.push(entry);
       }
     }
-    return change(next, 'edit', fullRange);
+    return change(next, 'edit', fullRange, fromRaman);
   }
   function clearErrors(fields) {
     for (const el of fields) {
@@ -1546,7 +1553,7 @@
     plot();
   }
   let pendingSteps = null;
-  function change(next, mode = 'edit', fullRange = autoFullRange) {
+  function change(next, mode = 'edit', fullRange = autoFullRange, fromRaman = false) {
     $('ComputeStatus').hidden = true;
     const id = ++calculationId, started = performance.now(), rows = sheet().rows, m = mapping;
     const cancelled = () => id !== calculationId || dirty || sheet().rows !== rows || mapping !== m;
@@ -1558,6 +1565,7 @@
     }, 80);
     const finish = data => {
       if (cancelled()) return;
+      const previousCrop = cropRange(steps);
       if (mode === 'undo') {
         redo.push({ steps, autoFullRange });
         undo.pop();
@@ -1578,6 +1586,7 @@
       $('ComputeStatus').hidden = true;
       root.removeAttribute('aria-busy');
       refresh();
+      if (!fromRaman && cropLink && (multipleCrops() || !sameRange(previousCrop, cropRange(steps)))) pushCrop();
     };
     const cleanup = () => {
       clearTimeout(timer);
@@ -3607,6 +3616,76 @@
     },
     true,
   );
+  // Link only an explicit transfer, never a saved project or another file with the same name.
+  let cropLink = null;
+  function cropRange(list) {
+    const crop = list.find(t => t.enabled && t.op === 'crop');
+    return crop ? [crop.a, crop.b] : null;
+  }
+  function sameRange(a, b) {
+    return a === b || !!(a && b && a.every((v, i) =>
+      Math.abs(v - b[i]) <= 64 * Number.EPSILON * Math.max(1, Math.abs(v), Math.abs(b[i]))));
+  }
+  function bindCrop(key, base = null) {
+    cropLink = key ? { key, base, last: parent.ramanStudio.linkedCropRange,
+      x: mapping.x, unit: mapping.xUnit, transpose: mapping.transpose } : null;
+    $('CropLinkRow').hidden = !cropLink;
+    $('CropLink').checked = !!cropLink;
+  }
+  function linkedStudio() {
+    if (!cropLink) return null;
+    const studio = parent.ramanStudio;
+    if (studio?.cropLinkKey !== cropLink.key || mapping?.x !== cropLink.x ||
+        mapping.transpose !== cropLink.transpose || mapping.xUnit !== cropLink.unit) {
+      bindCrop(null);
+      note('样品或光谱坐标已改变，已断开 X 范围联动。');
+      return null;
+    }
+    return $('CropLink').checked ? studio : null;
+  }
+  function pauseCrop(message) {
+    $('CropLink').checked = false;
+    note(message + '，已暂停 X 范围联动。');
+  }
+  function multipleCrops() {
+    return steps.filter(t => t.enabled && t.op === 'crop').length > 1;
+  }
+  function pushCrop() {
+    const studio = linkedStudio();
+    if (!studio) return;
+    const range = cropRange(steps);
+    const domain = studio.spectrumZoomRange;
+    if (multipleCrops()) return pauseCrop('存在多个裁剪步骤');
+    if (!domain || (range && (range[1] <= domain.min || range[0] >= domain.max)))
+      return pauseCrop('区间超出 Raman / PL 可显示范围');
+    try {
+      studio.applyCropRangeToZoom(...(range || [domain.min, domain.max]));
+      cropLink.last = studio.linkedCropRange;
+    } catch (err) { pauseCrop(err.message); }
+  }
+  // Read on activation so dragging a spectrum does not enqueue hidden calculations or undo entries.
+  async function pullCrop(force = false) {
+    const studio = linkedStudio();
+    if (!studio || (!force && sameRange(studio.linkedCropRange, cropLink.last))) return;
+    if (dirty || calculating || invalidDraft()) return pauseCrop('请先完成当前编辑');
+    if (multipleCrops()) return pauseCrop('存在多个裁剪步骤');
+    const link = cropLink;
+    // A processed matrix sent back to Raman may itself be a subset of the source.
+    const incoming = studio.linkedCropRange;
+    const range = incoming || link.base;
+    if (sameRange(range, cropRange(steps))) {
+      link.last = studio.linkedCropRange;
+      return;
+    }
+    try {
+      await upsertQuickStep('crop', range && { op: 'crop', a: range[0], b: range[1] }, true, true);
+      if (link !== cropLink) return;
+      if (sameRange(range, cropRange(steps))) link.last = incoming;
+      else pauseCrop('该区间无法应用于当前处理步骤');
+    } catch (err) { pauseCrop(err.message); }
+  }
+  $('CropLink').onchange = guard(() => pullCrop(true));
+
   function acceptExternalMatrix(payload) {
     const sheets = payload.sheetNames?.length
       ? payload.sheetNames.map((name) => ({ name, rows: payload.sheets[name] }))
@@ -3635,7 +3714,11 @@
       unit: '',
       value: '强度',
     };
-    compute(rows, m, []);
+    const key = payload.cropLinkKey;
+    D.check(!key || key === parent.ramanStudio?.cropLinkKey, 'Raman / PL 数据已改变，请重新传送');
+    const range = key && parent.ramanStudio.linkedCropRange;
+    const initial = range ? [{ op: 'crop', enabled: true, a: range[0], b: range[1], time: new Date().toISOString() }] : [];
+    compute(rows, m, initial);
     request++;
     note();
     start(
@@ -3651,9 +3734,10 @@
         sheets,
       },
       m,
-      [],
+      initial,
       index,
     );
+    bindCrop(key);
   }
   function send(target, integrated = false) {
     D.check(!dirty && parent.workspaceRouter, '请先确认数据并在主工作台打开');
@@ -3750,6 +3834,10 @@
           .filter((t) => t.enabled)
           .map((t) => D.ops[t.op])
           .join(' → ') || '原始数据',
+    }, () => {
+      if (result !== r) return;
+      bindCrop(parent.ramanStudio?.cropLinkKey, cropRange(steps));
+      if (multipleCrops()) pauseCrop('存在多个裁剪步骤');
     });
   }
   click('Single', () => send('single'));
@@ -3776,7 +3864,10 @@
       return result;
     },
     acceptExternalMatrix,
-    onParentActivate: sync,
+    onParentActivate() {
+      sync();
+      pullCrop();
+    },
   };
   sync();
 })(globalThis.PolarisData);

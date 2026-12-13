@@ -315,10 +315,30 @@ try {
     await sleep(120);
     document.getElementById('ramanBtnLoadDemo').click();
     await sleep(250);
+    const cropStudio = window.ramanStudio;
+    cropStudio.applyCropRangeToZoom(100, 300);
     document.getElementById('ramanBtnSendToMatrix').click();
     await confirmTransfer();
     const received = window.workspaceRouter.mode === 'matrix' && dw('Sheet').options.length>1 &&
       dw('Mode').value==='raman_cm' && dw('Angles').checked;
+    const fromRaman = dw('CropLink').checked && general.result.x.length < general.result.original.x.length &&
+      general.result.x.every(v=>v>=100 && v<=300);
+    dw('QCropMin').value = 130;
+    dw('QCropMax').value = 250;
+    await dw('QCropMax').onchange();
+    const toRaman = Math.abs(cropStudio.currentZoomBounds.start-130)<1e-8 && Math.abs(cropStudio.currentZoomBounds.end-250)<1e-8;
+    document.getElementById('btnWorkspaceRaman').click();
+    cropStudio.applyCropRangeToZoom(155,225);
+    btn.click();
+    await sleep(120);
+    const linkedReturn = Math.abs(dw('QCropMin').valueAsNumber-155)<1e-8 &&
+      Math.abs(dw('QCropMax').valueAsNumber-225)<1e-8 && general.result.x.every(v=>v>=155 && v<=225);
+    await dw('QCropFull').onclick();
+    const linkedFull = !cropStudio.currentZoomBounds.isCropped && general.result.x.length===general.result.original.x.length;
+    await dw('Undo').onclick();
+    const cropUndo = Math.abs(cropStudio.currentZoomBounds.start-155)<1e-8;
+    await dw('Redo').onclick();
+    const cropRedo = !cropStudio.currentZoomBounds.isCropped;
     const count=general.result.x.length;
     dw('Raman').click();
     await confirmTransfer();
@@ -506,7 +526,26 @@ try {
     const pl = studio.rawMatrix;
     const rejectedUnit = await ra('Reuse').onclick() === false && pl === studio.rawMatrix &&
       ra('SelectBaseline').value === 'none' && !docOfChoice();
-    return {blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    studio.applyCropRangeToZoom(1.512345, 1.91);
+    ra('BtnSendToMatrix').click();
+    await confirmTransfer();
+    dw('Sheet').selectedIndex = 0;
+    await dw('Sheet').onchange();
+    const plGroup = dw('XUnit').value==='eV' && Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9 &&
+      general.result.x.every(v=>v>=1.512345 && v<=1.91);
+    dw('CropLink').click();
+    await dw('QCropFull').onclick();
+    const independent = studio.currentZoomBounds.isCropped && general.result.x.length===general.result.original.x.length;
+    dw('CropLink').click();
+    await sleep(100);
+    const relinked = Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9;
+    document.getElementById('btnWorkspaceRaman').click();
+    ra('BtnLoadPlDemo').click();
+    await sleep(250);
+    btn.click();
+    const detached = dw('CropLinkRow').hidden && Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9;
+    document.getElementById('btnWorkspaceRaman').click();
+    return {cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
