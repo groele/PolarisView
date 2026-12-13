@@ -240,6 +240,7 @@
         <small>空格对比原始数据 · ← → 切列<br>Ctrl+Enter 应用映射 · Ctrl+Z 撤销<br>Ctrl+Shift+Z 重做</small>
       </div>
     </details>
+    <span class="dw-badge" id="dwResultState" role="status" hidden></span>
     <span id="dwComputeStatus" role="status" aria-live="polite" hidden></span>
   </div>
       <div id="dwGroupBar" class="dw-group-inline" hidden>
@@ -649,7 +650,8 @@
         await fn(...args);
       } catch (e) {
         note(e.message);
-        if (!dirty && !root.querySelector('[aria-invalid="true"]')) syncQuickControls();
+        if (!dirty && !invalidDraft()) syncQuickControls();
+        sync();
       }
     };
   }
@@ -956,8 +958,19 @@
     renderGroupBar();
   }
 
+  function invalidDraft() {
+    return root.querySelector('[aria-invalid="true"]');
+  }
+  const outputs = ['Excel','Csv','Png','BatchExport','Align','Separate','ExportRecipe','Single','IntegralSingle','Raman'];
   function sync() {
+    const blocked = dirty || calculating || !!invalidDraft() || !!root.querySelector('[data-editing]');
+    $('ResultState').hidden = !book || calculating;
+    if (!calculating) {
+      $('ResultState').textContent = dirty ? '待确认映射' : invalidDraft() ? '参数无效 · 图表为上次结果' :
+        blocked ? '参数编辑中' : result?.issues.length ? '已更新 · 有提示' : '已更新';
+    }
     actions.forEach((id) => ($(id).disabled = dirty || calculating));
+    for (const id of outputs) $(id).disabled = blocked;
     $('Undo').disabled = calculating || dirty || !undo.length;
     $('Redo').disabled = calculating || dirty || !redo.length;
     $('Reset').disabled = dirty || !steps.length;
@@ -973,14 +986,14 @@
     $('PrevSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('NextSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('Pin').disabled = dirty || !mapping;
-    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = dirty || calculating;
+    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = blocked;
     const badge = $('MapBadge');
     if (badge) {
       badge.textContent = dirty ? '待应用' : '已应用';
       badge.className = 'dw-badge ' + (dirty ? 'warn' : 'active');
     }
-    const status = { dwBatchExport: { disabled: dirty || calculating, hidden: !book || book.sheets.length < 2 } };
-    for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: dirty || calculating };
+    const status = { dwBatchExport: { disabled: blocked, hidden: !book || book.sheets.length < 2 } };
+    for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: blocked };
     window.parent.workspaceRouter?.syncMatrixExports(status);
   }
   function tab(html) {
@@ -1323,6 +1336,7 @@
   }
 
   function syncQuickControls() {
+    for (const el of root.querySelectorAll('[data-editing]')) el.removeAttribute('data-editing');
     clearErrors([$('QCropMin'), $('QCropMax'), $('QOutPasses')]);
     const enabledSteps = steps.filter((s) => s.enabled);
     const cropStep = enabledSteps.find((s) => s.op === 'crop');
@@ -1383,7 +1397,7 @@
     }
   }
 
-  function upsertQuickStep(kind, nextStep) {
+  function upsertQuickStep(kind, nextStep, fullRange = autoFullRange) {
     D.check(!dirty, '请先应用映射');
     if (nextStep) validateStepInputs(nextStep, kind === 'crop' ? ['QCropMin', 'QCropMax'] :
       kind === 'hampel' ? ['QOutA', 'QOutB'] : kind === 'bg' ? ['QBgA', 'QBgB'] : ['QSmoothA', 'QSmoothB']);
@@ -1396,10 +1410,12 @@
           : kind === 'bg'
             ? (s) => isBgOp(s.op)
             : (s) => isSmoothOp(s.op);
-    const idx = next.findIndex(match);
+    // Match the exact enabled step shown by syncQuickControls, including repeated operations.
+    const visible = s => s.enabled && match(s);
+    const idx = kind === 'crop' ? next.findIndex(visible) : next.findLastIndex(visible);
     if (!nextStep) {
       if (idx >= 0) next.splice(idx, 1);
-      else return;
+      else if (fullRange === autoFullRange) return;
     } else if (idx >= 0) {
       next[idx] = { ...nextStep, enabled: true, time: new Date().toISOString() };
     } else {
@@ -1418,7 +1434,7 @@
         next.push(entry);
       }
     }
-    return change(next);
+    return change(next, 'edit', fullRange);
   }
   function clearErrors(fields) {
     for (const el of fields) {
@@ -1457,6 +1473,7 @@
       hint.hidden = !message;
       error ||= message;
     }
+    sync();
     D.check(!error, error);
   }
 
@@ -1473,7 +1490,7 @@
       if (!isOutOp(op) || !columns.has(col) || (hasSourceRows && !retained.has(id))) continue;
       const j = columns.get(col), i = rawIndex.get(id);
       if (i === undefined || r.original.x[i] !== x || !Number.isFinite(r.original.Y[j][i])) continue;
-      byColumn[j].set(id, { x, y: r.original.Y[j][i], before, after });
+      byColumn[j].set(id, { x, y: r.original.Y[j][i], before, after, op });
     }
     const total = byColumn.reduce((n, col) => n + col.size, 0);
     const marks = { byColumn, total };
@@ -1481,6 +1498,8 @@
     return marks;
   }
   function refresh() {
+    root.querySelectorAll('[data-editing]').forEach(el => el.removeAttribute('data-editing'));
+    clearErrors([...root.querySelectorAll('input[aria-invalid="true"]')]);
     $('Pin').textContent = '固定对比';
     analysis = null;
     mobile();
@@ -1495,6 +1514,7 @@
     $('Metrics').innerHTML = [
       ['维度', r.x.length + '×' + r.Y.length],
       ['有效点', r.stats.reduce((n, s) => n + s.n, 0)],
+      ['有效比例', (100 * r.stats.reduce((n, s) => n + s.n, 0) / (r.x.length * r.Y.length)).toFixed(2) + '%'],
       ['已修复异常点', marks.total],
       ['步骤', steps.filter((s) => s.enabled).length],
       ['本次计算', lastDuration === null ? '—' : lastDuration.toFixed(1) + ' ms'],
@@ -1558,7 +1578,7 @@
         calculating = true;
         root.setAttribute('aria-busy', 'true');
         sync();
-        return data.then(finish).catch(e => { if (!cancelled()) note(e.message); }).finally(cleanup);
+        return data.then(finish).catch(e => { if (!cancelled()) { note(e.message); syncQuickControls(); } }).finally(cleanup);
       }
       finish(data);
       cleanup();
@@ -2314,12 +2334,14 @@
     return 'filtered';
   }
   function outlierSummaryRows(r, m, sheetName = '') {
-    const outCounts = new Array(m.ys.length).fill(0);
+    const marks = spikeMarks(r, m);
+    const outCounts = marks.byColumn.map(col => col.size);
+    const events = new Array(m.ys.length).fill(0);
     const colToIdx = new Map(m.ys.map((c, idx) => [c + 1, idx]));
     for (const ch of r.changes) {
       if (ch[1] === 'hampel' || String(ch[1]).startsWith('out_')) {
         const j = colToIdx.get(ch[3]);
-        if (j != null) outCounts[j]++;
+        if (j != null) events[j]++;
       }
     }
     const nPts = Math.max(1, r.x.length);
@@ -2339,7 +2361,7 @@
         }
         if (cnt > 0) rms = Math.sqrt(sq / cnt);
       }
-      const row = [j + 1, name, r.coords[j], outCounts[j], Number(((outCounts[j] / nPts) * 100).toFixed(3)), rms];
+      const row = [j + 1, name, r.coords[j], outCounts[j], Number(((outCounts[j] / nPts) * 100).toFixed(3)), rms, events[j]];
       return sheetName ? [sheetName, ...row] : row;
     });
   }
@@ -2412,7 +2434,7 @@
       add('Baseline_Curves', baseRows, 'baseline', ['axis', ...m.names.map(() => 'baseline')], m.row ? 2 : 1);
     }
     add('Outlier_Summary', [
-      ['Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual'],
+      ['Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events'],
       ...outlierSummaryRows(r, m),
     ]);
     add('Statistics', statistics(r, m));
@@ -2660,9 +2682,10 @@
     );
   }
   function buildProject() {
+    D.check(!invalidDraft() && !root.querySelector('[data-editing]'), '请先修正或完成正在编辑的参数');
     D.check(!calculating, '请等待处理完成后保存');
     D.check(!dirty && result, '请应用映射后保存');
-    return {
+    return structuredClone({
       app: 'PolarisView',
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
@@ -2691,9 +2714,10 @@
         $('Legend').checked,
         split,
       ],
-    };
+    });
   }
-  function restoreProject(p) {
+  function restoreProject(payload) {
+    const p = structuredClone(payload);
     const index = p.sheets.findIndex((t) => t.name === p.activeSheetName);
     D.check(
       index >= 0 &&
@@ -2798,15 +2822,23 @@
 
   function applyQuickCrop() {
     if (!$('QCrop').checked) {
-      autoFullRange = false;
       $('QCropVal').classList.remove('active');
       clearErrors([$('QCropMin'), $('QCropMax')]);
-      upsertQuickStep('crop', null);
-      return;
+      return upsertQuickStep('crop', null, false);
     }
     const lo = $('QCropMin').valueAsNumber;
     const hi = $('QCropMax').valueAsNumber;
-    upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
+    const q = D.stats(result.original.x);
+    if (lo === Number(roundOutward(q.min, -1)) && hi === Number(roundOutward(q.max, 1)))
+      return upsertQuickStep('crop', null, true);
+    return upsertQuickStep('crop', { op: 'crop', a: lo, b: hi });
+  }
+  for (const id of ['QCropMin','QCropMax','QOutA','QOutB','QOutPasses','QBgA','QBgB','QSmoothA','QSmoothB']) {
+    $(id).addEventListener('input', e => {
+      if (id.startsWith('QCrop') && !$('QCrop').checked) return;
+      e.target.dataset.editing = '1';
+      sync();
+    });
   }
   const debouncedCrop = debounce(() => {
     if (!$('QCrop').checked) return;
@@ -2834,9 +2866,7 @@
     $('QCropMin').value = roundOutward(q.min, -1);
     $('QCropMax').value = roundOutward(q.max, 1);
     if ($('QCrop').checked) {
-      autoFullRange = true;
-      upsertQuickStep('crop', null);
-      syncQuickControls();
+      return upsertQuickStep('crop', null, true);
     }
   });
   $('QCropFromView').onclick = guard(() => {
@@ -2860,6 +2890,7 @@
   function applyQuickOut() {
     const op = $('QOutMode').value;
     if (op === 'off') {
+      clearErrors([$('QOutPasses')]);
       upsertQuickStep('hampel', null);
       return;
     }
@@ -2870,6 +2901,7 @@
     const passError = Number.isInteger(passes) && passes >= 1 && passes <= 4 ? '' : '允许范围：1–4，整数';
     $('QOutPasses').setAttribute('aria-invalid', String(!!passError));
     $('QOutPasses').title = passError;
+    if (passError) sync();
     D.check(!passError, passError);
     const fill = $('QOutFill').value || 'pchip';
     upsertQuickStep('hampel', { op, a, b, passes, fill });
@@ -3197,7 +3229,7 @@
       };
     const computed = [];
     const groupTabs = [];
-    const outSummary = [['Sheet', 'Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual']];
+    const outSummary = [['Sheet', 'Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events']];
     const statSummary = [['Sheet', '序列', 'N', 'Mean', 'SD', 'SEM', 'Min', 'Median', 'Max']];
     selected.forEach((t) => {
       D.check(signature(t) === signature(sheet()), t.name + ' 的表头、单位或列数不一致，已取消整个批次');
@@ -3525,7 +3557,7 @@
       row: optical ? 2 : 0,
       second: optical ? '光学角 (°)' : '采集列',
       title: rows[0][0],
-      xUnit: '',
+      xUnit: ({ raman_cm: 'cm⁻¹', pl_nm: 'nm', pl_ev: 'eV' })[payload.spectralMode] || '',
       unit: '',
       value: '强度',
     };
@@ -3605,7 +3637,7 @@
       });
       return;
     }
-    const declared = (mapping.xUnit || mapping.title).trim().toLowerCase();
+    const declared = (mapping.xUnit || mapping.title).trim().toLowerCase().replaceAll('_', ' ');
     const expected = /\bnm\b|波长/.test(declared)
       ? 'pl_nm'
       : /\bev\b|光子能量/.test(declared)

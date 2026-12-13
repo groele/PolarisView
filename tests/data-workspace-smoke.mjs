@@ -356,7 +356,20 @@ try {
     try { general.restoreProject(snap); } catch { rejectPasses = general.result === priorResult; }
     dw('QOutA').value = 103;
     await dw('QOutA').onchange();
-    const invalidWindow = dw('QOutA').getAttribute('aria-invalid') === 'true' && general.result === priorResult;
+    const invalidWindow = dw('Excel').disabled && dw('ExportRecipe').disabled && dw('QOutA').getAttribute('aria-invalid') === 'true' && general.result === priorResult;
+    const isolated = snap.steps.at(-1).passes === 5 && priorResult === general.result;
+    general.acceptExternalMatrix({rows:sample,fileName:'repeat.csv',headerRows:1});
+    dw('QCrop').checked=false;
+    await dw('QCrop').onchange();
+    await dw('Undo').onclick();
+    const undoRange = dw('QCrop').checked && !general.buildProject().steps.length;
+    const repeated = general.buildProject();
+    repeated.steps = [7,9].map(a=>({op:'out_posspike',a,b:3,passes:1,fill:'pchip',time:'now',enabled:true}));
+    general.restoreProject(repeated);
+    repeated.steps[0].a=99;
+    dw('QOutA').value=5;
+    await dw('QOutA').onchange();
+    const sameStep = general.buildProject().steps.map(s=>s.a).join(',')==='7,5' && dw('QOutA').value==='5';
     const longRows = [['X', ...Array.from({length: 12}, (_, j) => 'S' + j)],
       ...Array.from({length: 101}, (_, i) => [i, ...Array.from({length: 12}, (_, j) => Math.sin(i + j))])];
     general.acceptExternalMatrix({ rows: longRows, fileName: 'long.csv', headerRows: 1 });
@@ -427,7 +440,7 @@ try {
     document.getElementById('btnWorkspaceRaman').click();
     const cancelClear = prompted && !dialog.open && !clear.hidden && general.result === beforeCancel &&
       window.ramanStudio.matrix.rowCount === count && window.app.currentRawPoints.length === 37;
-    return {multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
