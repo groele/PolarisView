@@ -413,5 +413,5 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '9.3.1';
+window.POLARISVIEW_VERSION = '9.4.0';
 window.workspaceRouter = new WorkspaceRouter();
