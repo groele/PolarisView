@@ -363,6 +363,8 @@ try {
     await dw('QOutA').onchange();
     const invalidWindow = dw('Excel').disabled && dw('ExportRecipe').disabled && dw('QOutA').getAttribute('aria-invalid') === 'true' && general.result === priorResult;
     const isolated = snap.steps.at(-1).passes === 5 && priorResult === general.result;
+    let blockedSnapshot = false;
+    try { general.buildProject(); } catch { blockedSnapshot = true; }
     general.acceptExternalMatrix({rows:sample,fileName:'repeat.csv',headerRows:1});
     dw('QCrop').checked=false;
     await dw('QCrop').onchange();
@@ -468,6 +470,14 @@ try {
     const bundle = JSON.parse(await packed.text());
     const combined = bundle.type==='polarisview_processing_bundle' && bundle.matrix.steps.length===2 &&
       bundle.raman.windows.length===3 && !bundle.raman.rawMatrix && !('shiftOffset' in bundle.raman.settings);
+    const minField = ra('InputCropMin');
+    const savedMin = minField.value;
+    minField.value = ra('InputCropMax').value;
+    minField.dispatchEvent(new Event('input'));
+    const invalidRamanBlocked = ra('ExportRecipe').disabled && ra('BtnExportMatrixXlsx').disabled;
+    minField.value = savedMin;
+    minField.dispatchEvent(new Event('change'));
+    await sleep(30);
     const beforeBaseline = ra('SelectBaseline').value;
     const angle = ra('InputStepAngle').value, offset = ra('InputShiftOffset').value;
     bundle.raman.settings.baselineMethod='custom_const';
@@ -491,7 +501,12 @@ try {
     const ramanUndo = ra('SelectBaseline').value===beforeBaseline;
     await ra('RecipeRedo').onclick();
     const ramanRedo = ra('SelectBaseline').value==='custom_const';
-    return {preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    ra('BtnLoadPlDemo').click();
+    await sleep(250);
+    const pl = studio.rawMatrix;
+    const rejectedUnit = await ra('Reuse').onclick() === false && pl === studio.rawMatrix &&
+      ra('SelectBaseline').value === 'none' && !docOfChoice();
+    return {blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");

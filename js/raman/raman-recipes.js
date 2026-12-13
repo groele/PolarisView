@@ -21,11 +21,12 @@ document.addEventListener('DOMContentLoaded', () => {
     check(s.rawMatrix && s.matrix, '请先打开 Raman / PL 数据');
     const min = el('InputCropMin'), max = el('InputCropMax');
     const range = s.spectrumZoomRange ? [s.spectrumZoomRange.min,s.spectrumZoomRange.max] : s.matrix.shiftAxis;
-    const crop = !min.value && !max.value || (min.valueAsNumber === range[0] && max.valueAsNumber === range.at(-1))
+    const crop = (!min.value && !max.value) || (min.valueAsNumber === range[0] && max.valueAsNumber === range.at(-1))
       ? null : [min.valueAsNumber, max.valueAsNumber];
     const item = { type, version: 1, spectralMode: s.spectralMode, settings: settings(), crop,
       windows: s.windows.map(portableWindow) };
     validate(item);
+    if (crop) check(crop[0] >= range[0] && crop[1] <= range.at(-1), '裁剪超出有效光谱范围');
     return item;
   }
   function validate(r) {
@@ -56,6 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function observe() {
     if (applying || !s.matrix || s.dragState) return;
+    checkDraft();
     if (raw !== s.rawMatrix || mode !== s.spectralMode) {
       raw = s.rawMatrix;
       mode = s.spectralMode;
@@ -74,6 +76,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       last = item;
       update();
+      numericFields.forEach(id => el(id).removeAttribute('aria-invalid'));
     } catch (e) {
       el('RecipeState').textContent = e.message;
       el('ExportRecipe').disabled = true;
@@ -98,6 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function apply(r, action = 'edit') {
     const before = read();
+    validate(r);
     applying = true;
     try {
       write(r);
@@ -157,16 +161,56 @@ document.addEventListener('DOMContentLoaded', () => {
     apply({...r, windows:r.windows.filter((_,i) => !invalid.has(i)).map(portableWindow)});
     return true;
   }
+  // An invalid field must not be interpreted as zero or silently export the previous fit.
+  const numericFields = ['InputCropMin','InputCropMax','InputBaselineCustom','InputRayleighMin','InputRayleighMax'];
+  const exportTargets = ['ExportRecipe','BtnExportMatrixXlsx','BtnExportMatrixCsv','BtnExportMatrixXlsxPreproc',
+    'BtnExportMatrixCsvPreproc','BtnExportMatrixTop','BtnSendToMatrix','BtnExportExcel','BtnExportExcelSidebar',
+    'BtnExportCsv','BtnGenerateReport','BtnExportMontage'];
+  function checkDraft() {
+    if (!s.matrix) return true;
+    let message = '';
+    try { read(); } catch (e) { message = e.message; }
+    for (const id of exportTargets) {
+      const target = el(id);
+      if (!target) continue;
+      if (message && !target.disabled) {
+        target.dataset.recipeBlocked = 'true';
+        target.disabled = true;
+      } else if (!message && target.dataset.recipeBlocked) {
+        delete target.dataset.recipeBlocked;
+        target.disabled = s.matrix.isSingleSpectrum && ['BtnExportExcel','BtnExportExcelSidebar','BtnExportCsv','BtnGenerateReport','BtnExportMontage'].includes(id);
+      }
+    }
+    if (message) el('RecipeState').textContent = message;
+    return !message;
+  }
+  for (const key of numericFields) {
+    const input = el(key);
+    input.addEventListener('input', () => {
+      if (!s.matrix) return;
+      input.setAttribute('aria-invalid',String(!checkDraft()));
+    });
+    input.addEventListener('change', e => {
+      if (!checkDraft()) {
+        e.stopImmediatePropagation();
+        s.showToast(el('RecipeState').textContent,true);
+        return;
+      }
+      numericFields.forEach(id => el(id).removeAttribute('aria-invalid'));
+      queueMicrotask(observe);
+    },true);
+  }
   function bind(id, fn, event = 'onclick') {
     el(id)[event] = async () => {
       try { return await fn(); } catch(e) { s.showToast(e.message, true); return false; }
     };
   }
   bind('ImportRecipe', () => el('RecipeFile').click());
+  let request = 0;
   bind('RecipeFile', () => {
-    const input = el('RecipeFile'), file = input.files[0], generation = revision;
+    const input = el('RecipeFile'), file = input.files[0], generation = revision, id = ++request;
     input.value = '';
-    return recipes.load('raman', file, () => generation === revision);
+    return recipes.load('raman', file, () => generation === revision && id === request);
   }, 'onchange');
   bind('ExportRecipe', () => recipes.save('raman', s.rawMatrix.fileName, (blob, filename) => {
     const a = document.createElement('a');

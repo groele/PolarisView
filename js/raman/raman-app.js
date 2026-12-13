@@ -868,7 +868,10 @@ class RamanStudioApp {
     document.getElementById('ramanInputCropMax')?.addEventListener('change', syncCropInputs);
     document.getElementById('ramanBtnResetCrop')?.addEventListener('click', () => {
       if (!this.spectrumZoomRange) return;
+      document.getElementById('ramanInputCropMin').value = this.spectrumZoomRange.min;
+      document.getElementById('ramanInputCropMax').value = this.spectrumZoomRange.max;
       this.applyCropRangeToZoom(this.spectrumZoomRange.min, this.spectrumZoomRange.max);
+      this.recipeChanged?.();
     });
 
     document.getElementById('ramanChkSymPeakLock')?.addEventListener('change', (e) => {

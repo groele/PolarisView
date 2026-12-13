@@ -324,6 +324,10 @@ class RamanChartRenderer {
   setSpectrumZoomBounds(startVal, endVal) {
     const s = this.studio;
     const { min, max } = s.spectrumZoomRange;
+    // A percent-to-value round trip in ECharts can drift beyond an endpoint by a few ulps.
+    const tolerance = 32 * Number.EPSILON * Math.max(1, Math.abs(min), Math.abs(max));
+    if (Math.abs(startVal - min) <= tolerance) startVal = min;
+    if (Math.abs(endVal - max) <= tolerance) endVal = max;
     const last = s.currentZoomBounds;
     const rangeChanged = last?.start !== startVal || last?.end !== endVal || last?.fullMin !== min || last?.fullMax !== max;
     if (!rangeChanged) return false;
