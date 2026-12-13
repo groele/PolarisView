@@ -761,3 +761,9 @@ html[data-theme=dark] .pv-spectralab :is(.sl-preset-pill[aria-pressed=true],.sl-
  .pv-spectralab #sl_inp_raman{flex:1;min-width:90px}
  .pv-spectralab .sl-slider-row input[type=range]{order:3;flex-basis:100%}
 }
+
+#sl_markerList { display: flex; flex-wrap: wrap; gap: 3px; max-height: 90px; overflow: auto; }
+#sl_markerList button { border: 1px solid var(--border-subtle,#94a3b8); background: transparent; color: inherit; border-radius: 5px; padding: 4px 7px; cursor: pointer; }
+#sl_markerList [aria-pressed=true] { color: white; background: #1d4ed8; }
+#sl_markerList button:nth-child(even) { margin-right: 6px; }
+input[aria-invalid=true] { outline: 2px solid #dc2626; }

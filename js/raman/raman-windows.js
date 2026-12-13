@@ -250,12 +250,15 @@ class RamanWindowManager {
       const card = document.createElement('div');
       card.className = `raman-peak-item${win.id === s.activeWindowId ? ' active' : ''}`;
       card.style.borderLeftColor = win.color;
+      card.setAttribute('aria-current', String(win.id === s.activeWindowId));
+      card.classList.toggle('invalid-window', result?.window.valid === false);
+      card.classList.toggle('disabled-window', !win.enabled);
 
       card.innerHTML = `
         <div class="raman-peak-head">
           <div class="raman-peak-identity">
             <input type="checkbox" class="win-enable" ${win.enabled ? 'checked' : ''} title="显示/隐藏" aria-label="显示峰位窗口 ${idx + 1}">
-            <span style="font-size:0.65rem;color:var(--text-muted);font-weight:700;">#${idx + 1}</span>
+            <span style="font-size:0.65rem;color:var(--text-muted);font-weight:700;">${win.id === s.activeWindowId ? '当前 ' : ''}#${idx + 1}</span>
             <input type="text" class="raman-peak-name" value="${s.escapeHtml(win.name)}" aria-label="峰位窗口 ${idx + 1} 名称">
           </div>
           <div class="raman-card-actions">
@@ -274,6 +277,7 @@ class RamanWindowManager {
           </div>
         </div>
         <div class="raman-peak-foot">
+          ${win.enabled && result?.window.valid && !result.fit && !s.rawMatrix.isSingleSpectrum ? '<span class="raman-peak-warning">未获得有效拟合，请检查采样角度及信号</span>' : ''}
           ${result?.window.reason ? `<span class="raman-peak-warning" role="status">${s.escapeHtml(result.window.reason)}</span>` : ''}
           ${st?.negativeOvershootCount ? `<span class="raman-peak-warning">${st.negativeOvershootCount} 条谱触发负值保护</span>` : ''}
           <select class="select-input win-method" aria-label="提取方式">

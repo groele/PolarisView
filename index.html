@@ -392,7 +392,7 @@
               </div>
               <div class="math-formula-box" style="margin-top:0.55rem;">
                 <div class="math-formula-title"><span><svg class="section-icon"><use href="#i-shield"/></svg>数据质量与结论边界</span><span id="qualityBadge" class="badge">待审查</span></div>
-                <div id="qualityAudit" class="math-desc">导入或编辑数据后自动生成质量审查。审查不会修改原始测量值。</div>
+                <div id="qualityAudit" role="status" class="math-desc">导入或编辑数据后自动生成质量审查。审查不会修改原始测量值。</div>
                 <div class="analysis-participation">
                   <div class="analysis-participation-copy">
                     <svg class="analysis-participation-icon"><use href="#i-slice"/></svg>
@@ -1089,6 +1089,7 @@
 
         <!-- 顶部视图分段胶囊控制器 -->
         <div id="singleMainToolbar" data-workspace-panel="single" data-display="flex" class="toolbar">
+          <button type="button" class="btn btn-secondary btn-xs" id="singleQualityLink" hidden></button>
           <span id="workspaceDatasetSource" class="badge badge-secondary" hidden></span>
           <div class="segmented-control" role="group" aria-label="图表视图">
             <button class="segmented-btn active" aria-pressed="true" data-view="polar"><svg class="segmented-icon"><use href="#i-polar"/></svg>1. 极坐标主图</button>
@@ -1101,6 +1102,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-left:auto;">
             <button id="btnPinCompareCurve" class="btn btn-secondary btn-xs" type="button" disabled title="将当前拟合曲线锁定为多批次对比层（最多 3 组），切换不同条件数据后可同图对比主轴演化">锁定对比曲线</button>
+            <span id="singlePinnedList" aria-label="已锁定的对比曲线"></span>
             <button id="btnClearCompareCurves" class="btn btn-secondary btn-xs" type="button" style="display:none;" title="清空全部已锁定的多批次对比曲线">清空对比 (<span id="compareCurveCount">0</span>)</button>
             <span class="toolbar-hint" style="font-size:0.72rem;color:var(--text-muted);" title="隐藏数据组会同步排除均值、误差、平滑和马吕斯拟合；重新显示后立即参与计算。"><svg class="hint-icon"><use href="#i-vector"/></svg>图例显隐同步分析</span>
           </div>
@@ -1664,7 +1666,7 @@
               <label for="inputIntTime" class="block text-xs font-medium text-slate-600 mb-1">
                 单点积分时间 (s)
               </label>
-              <input id="inputIntTime" type="number" min="0.01" max="3600" step="0.5" value="5.0"
+              <input id="inputIntTime" type="number" min="0.01" max="3600" step="any" value="5.0"
                 class="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 focus:bg-white transition">
             </div>
 
@@ -2684,7 +2686,7 @@
           </div>
           <div class="global-controls">
             <button id="motion" class="utility" type="button" aria-pressed="true"><span id="motion-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停动画</span></button>
-            <button id="reset" class="utility" type="button"><span aria-hidden="true">↺</span>重置参数</button>
+            <button id="reset" class="utility" type="button"><span aria-hidden="true">↺</span>重置本节参数</button>
           </div>
         </div>
         <section class="lab-chapter-controls" data-chapter-controls="polarizer" data-dock-title="偏振片与线偏振 · 参数">

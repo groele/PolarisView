@@ -2,8 +2,8 @@ function copyEquation(btn){
   copyText(btn.closest('.equation').dataset.tex);
 }
 
-function copyCode(btn){
-  copyText(btn.parentElement.querySelector('pre').innerText);
+async function copyCode(btn){
+  if (!await copyText(btn.parentElement.querySelector('pre').innerText)) return;
   btn.textContent='已复制';
   setTimeout(()=>btn.textContent='复制',1200);
 }
@@ -79,7 +79,7 @@ function runSearch(){
   const q=$('#searchBox').value.trim().toLowerCase();
   let n=0;
   $$('.manual-section, #workflow, #measurement-reference').forEach(s=>{
-    const hit=!q||s.innerText.toLowerCase().includes(q)||s.dataset.title?.toLowerCase().includes(q);
+    const hit=!q||s.textContent.toLowerCase().includes(q)||s.dataset.title?.toLowerCase().includes(q);
     s.classList.toggle('hidden-section',!hit);
     s.classList.toggle('search-hit',!!q&&hit);
     if(hit)n++;
@@ -87,7 +87,7 @@ function runSearch(){
   $$('.nav-item').forEach(a=>{
     const href = a.getAttribute('href');
     const section = href.startsWith('#') ? document.getElementById(href.slice(1)) : null;
-    const matchesTarget = !!q && !a.dataset.search.toLowerCase().includes(q) && !section?.innerText.toLowerCase().includes(q);
+    const matchesTarget = !!q && !a.dataset.search.toLowerCase().includes(q) && !section?.textContent.toLowerCase().includes(q);
     a.classList.toggle('hidden', matchesTarget);
   });
   $('#searchCount').textContent=q?`匹配 ${n} 篇内容`:'输入关键词筛选知识内容';
@@ -177,17 +177,33 @@ function handleImportNotes(event) {
     try {
       const notes = JSON.parse(e.target.result);
       if (!notes || typeof notes !== 'object' || Array.isArray(notes)) throw new Error('Invalid notes');
-      for (const field of $$('textarea[data-note-key]')) {
-        const key = field.dataset.noteKey;
-        if (Object.hasOwn(notes, key) && typeof notes[key] === 'string') localStorage.setItem(key, notes[key]);
+      const entries = $$('textarea[data-note-key]').map(field=>field.dataset.noteKey)
+        .filter(key => Object.hasOwn(notes,key) && typeof notes[key] === 'string')
+        .map(key=>[key,localStorage.getItem(key),notes[key]]).filter(([,old,value]) => old !== value);
+      if (!entries.length) { toast('没有可更新的笔记'); return; }
+      const conflicts = entries.filter(([,old]) => old);
+      if (conflicts.length && !confirm('将导入 ' + entries.length + ' 篇笔记，覆盖 ' + conflicts.length +
+        ' 篇已有内容。\n' + conflicts.map(([key])=>key).join('、') + '\n确定覆盖？')) return;
+      const written = [];
+      try {
+        for (const item of entries) {
+          localStorage.setItem(item[0],item[2]);
+          written.push(item);
+        }
+      } catch {
+        for (const [key,old] of written.reverse()) {
+          if (old === null) localStorage.removeItem(key); else localStorage.setItem(key,old);
+        }
+        toast('存储空间不足，未导入笔记');
+        return;
       }
       initNotes();
-      toast('笔记已导入');
-      event.target.value = '';
+      toast('已导入 ' + entries.length + ' 篇笔记');
     } catch(err) {
       toast('解析失败，请上传正确的 JSON 笔记文件');
-    }
+    } finally { event.target.value = ''; }
   };
+  reader.onerror = () => { event.target.value = ''; toast('笔记文件读取失败'); };
   reader.readAsText(file);
 }
 
@@ -245,6 +261,17 @@ function followLegacyToolLink() {
 followLegacyToolLink();
 window.addEventListener('hashchange', followLegacyToolLink);
 
+$('#searchBox').addEventListener('keydown', e => {
+  if (e.key === 'Escape') clearSearch();
+  if (e.key === 'Enter' && !e.isComposing) {
+    runSearch();
+    const first = document.querySelector('.manual-section.search-hit');
+    if (first) {
+      first.classList.remove('collapsed');
+      first.scrollIntoView({block:'start'});
+    }
+  }
+});
 $('#searchBox').addEventListener('input', debounce(runSearch, 150));
 
 for (const anchor of $$('.heading-anchor')) {

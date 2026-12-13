@@ -439,3 +439,29 @@
 #ramanForget { flex: none; }
 .pv-recipe-choice { max-width: min(480px,92vw); overflow: auto; }
 .pv-recipe-choice p { max-height: 52vh; overflow: auto; }
+
+/* Common navigation, selected states and concise dataset indicators. */
+.app-header :is(#workspaceGuide,#workspaceExports)[hidden] { display:none; }
+#ramanRecipes { margin: 0; background: var(--bg-surface); }
+#ramanRecipes [hidden], #singleQualityLink[hidden] { display: none; }
+#ramanRecipes .pv-params-row button { min-width:0; }
+[data-theme=dark] :is(#ramanImportRecipe,#ramanExportRecipe) { color:#bfdbfe; background:#172d50; }
+.raman-peak-item[aria-current=true] { outline: 2px solid var(--primary-500); outline-offset:-2px; }
+.raman-peak-item.invalid-window .raman-peak-warning { font-weight:700; }
+.raman-peak-item.disabled-window .raman-peak-identity { opacity:.7; }
+#singlePinnedList { display:flex; flex-wrap:wrap; gap:5px; max-width:100%; }
+#singlePinnedList:empty { display:none; }
+#singlePinnedList button, #workspaceDatasetSource { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#singleQualityLink[data-level=blocked] { color:#be123c; border-color:currentColor; }
+[data-theme=dark] #singleQualityLink[data-level=blocked] { color:#fda4af; }
+#singleQualityLink[data-level=qualified] { border-color:#d97706; }
+#singleMainToolbar { flex-wrap:wrap; }
+#singleMainToolbar .segmented-control { max-width:100%; overflow-x:auto; scrollbar-width:thin; }
+#singleMainToolbar .segmented-control button { flex:none; }
+:is(#appSidebar,#hwpSimStage) input[aria-invalid=true] { outline:2px solid #dc2626; }
+@media(max-width:800px) {
+  .app-header .brand-section { display:none; }
+  .app-header .header-actions { width:100%; gap:4px; }
+  .app-header .header-actions .btn { min-height:30px; font-size:12px; padding:4px 7px; }
+  .workspace-nav-group { max-width:100%; }
+}

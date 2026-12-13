@@ -879,9 +879,11 @@ root.addEventListener("click", event => {
 });
 
 byId("reset").addEventListener("click", () => {
-  root.querySelectorAll("input[type=range]").forEach(input => { input.value = input.defaultValue; });
-  root.querySelectorAll("select").forEach(select => { select.selectedIndex = 0; });
-  root.querySelectorAll("input[type=checkbox]").forEach(input => { input.checked = input.defaultChecked; });
+  const panel = controlPanels.find(item => !item.hidden);
+  if (!panel) return;
+  panel.querySelectorAll("input[type=range]").forEach(input => { input.value = input.defaultValue; });
+  panel.querySelectorAll("select").forEach(select => { select.selectedIndex = 0; });
+  panel.querySelectorAll("input[type=checkbox]").forEach(input => { input.checked = input.defaultChecked; });
   phase = 0;
   refresh();
 });

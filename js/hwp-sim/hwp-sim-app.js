@@ -366,16 +366,32 @@
           els.inputAlphaEnd.classList.add('bg-slate-50');
         }
 
-        // Sanitize base inputs
-        const alphaStart = parseFloat(els.inputAlphaStart.value) || 0;
-        const alphaEndRaw = parseFloat(els.inputAlphaEnd.value);
-        const validAlphaEnd = lock360 ? 360 : (isNaN(alphaEndRaw) ? 360 : alphaEndRaw);
-        const factor = parseInt(els.selectElement.value, 10) || 2;
-        const intTime = Math.max(0.01, parseFloat(els.inputIntTime.value) || 5.0);
-        const accum = Math.max(1, parseInt(els.inputAccum.value, 10) || 1);
+        const fields = [els.inputAlphaStart,els.inputAlphaEnd,els.inputIntTime,els.inputAccum,els.inputN];
+        const valid = fields.map(input => {
+          const v = input.valueAsNumber;
+          const ok = Number.isFinite(v) && (!input.min || v >= Number(input.min)) &&
+            (!input.max || v <= Number(input.max)) &&
+            (![els.inputN,els.inputAccum].includes(input) || Number.isInteger(v));
+          input.setAttribute('aria-invalid',String(!ok));
+          return ok;
+        });
+        const bad = valid.indexOf(false);
+        for (const id of ['btnCopyHwpCoverage','btnCopyReport','btnCopyPlotData','btnHwpSendToSingle','btnPlayPause'])
+          document.getElementById(id).disabled = bad >= 0;
+        if (bad >= 0) {
+          stopPlayback();
+          plannedSequence = null;
+          coverageSummary.textContent = ['起始角','终止角','积分时间','累积次数','采样点数'][bad] +
+            '无效，允许范围 ' + fields[bad].min + '–' + fields[bad].max + '，图表保留上次结果。';
+          return;
+        }
+        const alphaStart = els.inputAlphaStart.valueAsNumber;
+        const validAlphaEnd = els.inputAlphaEnd.valueAsNumber;
+        const factor = Number(els.selectElement.value);
+        const intTime = els.inputIntTime.valueAsNumber;
+        const accum = els.inputAccum.valueAsNumber;
         const totalAlpha = validAlphaEnd - alphaStart;
-
-        let N = Math.max(3, Math.min(721, parseInt(els.inputN.value, 10) || 73));
+        let N = els.inputN.valueAsNumber;
 
         // Bidirectional linkage from step angle inputs
         if (source === 'deltaAlpha') {
@@ -1384,7 +1400,7 @@
         document.body.appendChild(tempTa);
         tempTa.select();
         try {
-          document.execCommand('copy');
+          if (!document.execCommand('copy')) throw new Error('copy denied');
           showToast(`已复制 ${state.points.length} 行转换后绘图数据 (可直接粘贴至 Origin/Excel)`);
         } catch (err) {
           showToast('复制失败，请检查浏览器权限');
@@ -1641,7 +1657,7 @@
         document.body.appendChild(tempTa);
         tempTa.select();
         try {
-          document.execCommand('copy');
+          if (!document.execCommand('copy')) throw new Error('copy denied');
           showToast('已复制拟合报告到剪贴板');
         } catch (err) {
           showToast('复制失败，请手动选中表格内容');

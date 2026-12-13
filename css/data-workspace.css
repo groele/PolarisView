@@ -1232,3 +1232,23 @@ body.is-embedded #dwRoot .dw-export-sep {
 .pv-recipe-choice { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
 .pv-recipe-choice p { white-space: pre-line; }
 @media (max-width: 720px) { #dwRoot #dwResultState { font-size: 10px; } }
+
+#dwBatchDialog { width: min(540px,90vw); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+#dwBatchDialog::backdrop { background: rgb(15 23 42 / 38%); }
+#dwBatchDialog h2 { font-size: 16px; margin: 0; }
+#dwBatchRows { max-height: 45vh; overflow: auto; margin-bottom: 12px; }
+#dwBatchRows label { display: flex; align-items: center; gap: 8px; padding: 9px 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+#dwBatchRows label:has(:disabled) { color: var(--muted); background: var(--surface-subtle); }
+#dwRoot #dwBatchDialog .tools { justify-content: flex-end; }
+
+#dwRoot #dwCollapse { flex: none; white-space: nowrap; }
+#dwRoot .dw-topbar-title { min-width: 0; }
+#dwRoot #dwName { display: block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#dwRoot #dwResultState { max-width: 165px; white-space: normal; }
+@media(max-width: 520px) {
+  #dwRoot .dw-topbar-title { flex:1 1 100%; }
+  #dwRoot .dw-topbar-actions { width:100%; justify-content:flex-end; }
+  #dwRoot #dwGroupBar { order: 3; }
+  #dwRoot .dw-topbar { gap:3px; }
+  #dwRoot #dwSourceMenu .dw-popover-menu { left:-52px; width:min(300px,84vw); }
+}

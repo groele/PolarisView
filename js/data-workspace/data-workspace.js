@@ -275,6 +275,17 @@
 </header>
 <div id="dwMessage" role="status" hidden></div>
 
+<dialog id="dwBatchDialog" aria-labelledby="dwBatchTitle">
+  <form method="dialog">
+    <h2 id="dwBatchTitle">批量导出预检</h2>
+    <p id="dwBatchScope"></p>
+    <div id="dwBatchRows"></div>
+    <div class="tools">
+      <button value="cancel" autofocus>取消</button>
+      <button class="primary" value="apply" id="dwBatchConfirm">导出选中表</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="dwRecipeDialog" aria-labelledby="dwRecipeTitle">
   <form method="dialog">
     <h2 id="dwRecipeTitle">导入处理参数</h2>
@@ -917,12 +928,8 @@
     state.rawRows = sheet().rows;
     renderGroupBar();
     // Reuse a mapping only if the new table has the same layout and source labels.
-    const layout = rows => {
-      const orientedRows = D.orient(rows, mapping.transpose);
-      return JSON.stringify([orientedRows.reduce((w, row) => Math.max(w, row.length), 0),
-        ...[mapping.header, mapping.units, mapping.row].filter(Boolean).map(i => orientedRows[i - 1])]);
-    };
-    if (!dirty && mapping && previous && layout(previous.rows) === layout(sheet().rows)) {
+    const sameLayout = !dirty && mapping && previous && sheetLayout(previous) === sheetLayout(sheet());
+    if (sameLayout) {
       try {
         const started = performance.now();
         const next = compute(sheet().rows, mapping, prevSteps);
@@ -942,7 +949,10 @@
     loadMap(null);
     const autoMap = read();
     try {
-      apply(autoMap, prevSteps);
+      const risk = prevSteps.some(t => t.enabled && (t.op.startsWith('ref') ||
+        (['crop','resample'].includes(t.op) && mapping?.xUnit !== autoMap.xUnit)));
+      apply(autoMap, risk ? [] : prevSteps);
+      if (risk) note('列结构或坐标单位发生变化，请核对参考列和区间后沿用参数。');
     } catch {
       try {
         apply(autoMap, []);
@@ -1392,8 +1402,8 @@
     if (bgStep) activeNames.push('扣背景');
     if (smStep) activeNames.push('平滑');
     const badge = $('QuickBadge');
-    badge.textContent = activeNames.length ? activeNames.join(' · ') : '原始数据';
-    badge.className = 'dw-badge ' + (activeNames.length ? 'active' : '');
+    badge.textContent = enabledSteps.length > activeNames.length ? '已启用 ' + enabledSteps.length + ' 步' : activeNames.length ? activeNames.join(' · ') : '原始数据';
+    badge.className = 'dw-badge ' + (enabledSteps.length ? 'active' : '');
 
     const countBadge = $('StepCountBadge');
     if (countBadge) {
@@ -1715,6 +1725,15 @@
           $('Split').style.top = el.offsetTop + (el.clientHeight * split) / 100 + 'px';
         }
       }).observe(el);
+      chart.on('click', ev => {
+        if (dirty || ev.seriesName !== '异常点 · 原始') return;
+        const col = $('Series').selectedIndex;
+        const point = [...spikeMarks(result,mapping).byColumn[col].values()].find(p => p.x === ev.value[0] && p.y === ev.value[1]);
+        if (!point) return;
+        $('Position').value = point.x;
+        note(D.ops[point.op] + ' · X ' + num(point.x) + ' · 原始 ' + num(point.y) +
+          ' · 修复 ' + num(point.before) + ' → ' + num(point.after));
+      });
       const zr = chart.getZr();
       zr.on('click', (ev) => {
         if (dirty || !heatMeta) return;
@@ -1728,7 +1747,10 @@
           const ri = Math.max(0, Math.min(part.Y.length - 1, Math.round(coord[1])));
           $('Position').value = part.x[ci];
           $('Series').selectedIndex = ri;
+           const point = heatMeta.marks?.[ri].get(part.ids[ci]);
           plot();
+          if (point) note(D.ops[point.op] + ' · ' + mapping.names[ri] + ' · X ' + num(point.x) +
+            ' · 原始 ' + num(point.y) + ' · 修复 ' + num(point.before) + ' → ' + num(point.after));
           return;
         }
       });
@@ -1751,7 +1773,7 @@
             extra = (k === 0 ? ' · 处理后 ' : ' · 原始 ') + num(otherV);
           }
           const mark = heatMeta.marks?.[ri].get(part.ids[ci]);
-          if (mark) extra += ' · 去尖峰 ' + num(mark.before) + ' → ' + num(mark.after);
+          if (mark) extra += ' · ' + D.ops[mark.op] + ' ' + num(mark.before) + ' → ' + num(mark.after);
           $('Read').textContent =
             (k === 0 ? '[原始] ' : '[处理后] ') +
             xTitle() +
@@ -2414,7 +2436,7 @@
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
         ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.2.0'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.3.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2698,7 +2720,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.2.0',
+      version: parent.POLARISVIEW_VERSION || '9.3.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -3064,26 +3086,12 @@
     if (!btn) return;
     switchSheetPreserveSteps(+btn.dataset.sheetIdx);
   });
-  click('ExportAllGroups', () => {
-    D.check(!dirty && mapping, '请先确认映射');
-    const sigOf = (t) => {
-      const r = D.orient(t.rows, mapping.transpose);
-      return JSON.stringify([
-        r.reduce((w, a) => Math.max(w, a.length), 0),
-        ...[mapping.header, mapping.units].filter(Boolean).map((i) => [mapping.x, ...mapping.ys].map((j) => r[i - 1]?.[j])),
-      ]);
-    };
-    const curSig = sigOf(sheet());
-    const boxes = [...$('Batch').querySelectorAll('input[type="checkbox"]')];
-    const groupIdxSet = new Set(
-      [...$('GroupTabs').querySelectorAll('[data-sheet-idx]')].map((b) => b.dataset.sheetIdx),
-    );
-    boxes.forEach((cb) => {
-      const t = book.sheets[+cb.value];
-      cb.checked = groupIdxSet.has(cb.value) && t && sigOf(t) === curSig;
-    });
-    batch(false);
-  });
+  function sheetLayout(t) {
+    const m = mapping, rows = D.orient(t.rows, m.transpose);
+    return JSON.stringify([rows.reduce((width,row) => Math.max(width,row.length),0),
+      ...[m.header,m.units,m.row].filter(Boolean).map(i => [m.x,...m.ys].map(j => rows[i-1]?.[j]))]);
+  }
+  click('ExportAllGroups', () => batch(false, true));
   $('Fields').oninput = guard(() => {
     if (!dirty) invalidate();
   });
@@ -3099,6 +3107,7 @@
   }
   const recipeType = 'polarisview_processing_params';
   const recipes = window.ProcessingRecipes;
+  const normalUnit = value => value.trim().toLowerCase().replace(/cm(?:\^-1|⁻¹|-1)/g,'cm⁻¹');
   function currentRecipe() {
     D.check(result && !dirty && !calculating && !invalidDraft() && !root.querySelector('[data-editing]'), '请先完成参数编辑');
     return { type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange, steps: steps.map(recipeStep) };
@@ -3130,8 +3139,10 @@
     });
     const physical = next.some(s => s.enabled && ['crop', 'resample'].includes(s.op));
     if (physical && recipe.xUnit && mapping.xUnit)
-      D.check(recipe.xUnit === mapping.xUnit, '参数文件的 X 单位与当前数据不一致');
-    compute(sheet().rows, mapping, next);
+      D.check(normalUnit(recipe.xUnit) === normalUnit(mapping.xUnit), '参数文件的 X 单位与当前数据不一致');
+    const stale = () => id !== recipeRequest || source !== book || active !== mapping || generation !== calculationId || dirty;
+    await compute(sheet().rows, mapping, next, false, {cancelled:stale});
+    if (stale()) return;
     const dialog = $('RecipeDialog');
     $('RecipeTarget').textContent = label + ' → ' + book.fileName + ' · ' + sheet().name;
     $('RecipeSteps').replaceChildren(...next.map(s => {
@@ -3236,24 +3247,64 @@
     );
     download(tabs, ExportNames.file(book.fileName, 'series', 'xlsx', { simulated: book.demo }));
   });
-  function batch(align) {
-    const selected = [...$('Batch').querySelectorAll(':checked')].map((e) => book.sheets[+e.value]);
-    D.check(selected.length, '请勾选工作表');
-    const m = mapping,
-      signature = (t) => {
-        const r = D.orient(t.rows, m.transpose);
-        return JSON.stringify([
-          r.reduce((w, a) => Math.max(w, a.length), 0),
-          ...[m.header, m.units].filter(Boolean).map((i) => [m.x, ...m.ys].map((j) => r[i - 1]?.[j])),
-        ]);
-      };
+  async function batch(align, groupsOnly = false) {
+    const m = mapping, token = calculationId, layout = sheetLayout(sheet());
+    const boxes = [...$('Batch').querySelectorAll('input[type=checkbox]')];
+    const groupIds = new Set([...$('GroupTabs').children].map(el => +el.dataset.sheetIdx));
+    const dialog = $('BatchDialog'), rows = $('BatchRows'), confirm = $('BatchConfirm');
+    const entries = [], prepared = new Map();
+    const began = performance.now();
+    const update = () => {
+      const n = entries.filter(e => e.box.checked).length;
+      $('BatchScope').textContent = '已选 ' + n + ' / ' + entries.length + ' 张 · ' +
+        steps.filter(s => s.enabled).length + ' 个处理步骤' + (align ? ' · 按首表网格对齐' : '');
+      confirm.disabled = n < (align ? 2 : 1);
+    };
+    rows.replaceChildren();
+    $('BatchTitle').textContent = align ? '对齐与导出预检' : '批量导出预检';
+    confirm.textContent = align ? '对齐并导出' : '导出选中表';
+    dialog.returnValue = '';
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+    dialog.showModal();
+    confirm.disabled = true;
+    $('BatchScope').textContent = '正在检查各表的坐标、单位和参数…';
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    for (const [i,t] of book.sheets.entries()) {
+      if (!dialog.open || token !== calculationId || dirty) { dialog.close(); return; }
+      let reason = '';
+      if (groupsOnly && !groupIds.has(i)) reason = '非分组表';
+      else if (sheetLayout(t) !== layout) reason = '表头、列数、单位或坐标行不同';
+      else {
+        try {
+          const result = await compute(t.rows,m,steps,false,{cancelled:() => !dialog.open || token !== calculationId});
+          prepared.set(t,result);
+        }
+        catch (e) { reason = e.message; }
+      }
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox';
+      box.disabled = !!reason;
+      box.checked = !reason && (groupsOnly || boxes[i].checked);
+      const dim = D.orient(t.rows,m.transpose);
+      label.append(box, t.name + ' · ' + Math.max(0,dim.length-m.headerRows) + ' × ' +
+        Math.max(0,dim.reduce((n,row) => Math.max(n,row.length),0)-1) + ' · ' + (reason || '兼容'));
+      rows.append(label);
+      entries.push({box,t,i});
+    }
+    rows.onchange = update;
+    update();
+    await closed;
+    if (dialog.returnValue !== 'apply') return;
+    D.check(token === calculationId && !dirty && m === mapping, '数据已变化，请重新预检');
+    const selected = entries.filter(e => e.box.checked && !e.box.disabled).map(e => e.t);
+    D.check(selected.length >= (align ? 2 : 1), '请勾选兼容工作表');
+    entries.forEach(({box,i}) => { boxes[i].checked = box.checked; });
     const computed = [];
     const groupTabs = [];
     const outSummary = [['Sheet', 'Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events']];
     const statSummary = [['Sheet', '序列', 'N', 'Mean', 'SD', 'SEM', 'Min', 'Median', 'Max']];
     selected.forEach((t) => {
-      D.check(signature(t) === signature(sheet()), t.name + ' 的表头、单位或列数不一致，已取消整个批次');
-      const r = compute(t.rows, m, steps);
+      const r = prepared.get(t);
       computed.push(r);
       const role = sheetTabRole(t.name);
       groupTabs.push({
@@ -3289,7 +3340,7 @@
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-          ['Version', parent.POLARISVIEW_VERSION || '9.2.0'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.3.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -3300,7 +3351,7 @@
       { name: 'Statistics', rows: statSummary, freezeAxis: true, tabRole: 'support' },
       {
         name: 'Processing_Log',
-        rows: [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...(computed[0]?.log || [])],
+        rows: [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC', 'Sheet'], ...computed.flatMap((r,i) => r.log.map(row => [...row,selected[i].name]))],
         freezeAxis: true,
         tabRole: 'support',
       },
@@ -3337,6 +3388,9 @@
       tabs,
       ExportNames.file(book.fileName, align ? 'aligned' : 'batch_processed', 'xlsx', { simulated: book.demo }),
     );
+    const repairs = computed.reduce((sum,r) => sum + spikeMarks(r,m).total,0);
+    note('已生成 ' + selected.length + ' 张表 · ' + steps.filter(s=>s.enabled).length + ' 步 · 修复 ' + repairs +
+      ' 点 · ' + (performance.now()-began).toFixed(0) + ' ms');
   }
   click('BatchExport', () => batch(false));
   click('Align', () => batch(true));

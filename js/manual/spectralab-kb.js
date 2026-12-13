@@ -85,7 +85,7 @@
 
   function writeClipboard(str, msg) {
     if (typeof window.copyText === 'function') {
-      window.copyText(str).then(() => notify(msg)).catch(() => notify(msg));
+      window.copyText(str).then(ok => { if (ok) notify(msg); }).catch(() => notify('复制失败，请手动选择'));
       return;
     }
     const ta = document.createElement('textarea');
@@ -94,8 +94,7 @@
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand('copy');
-      notify(msg);
+      notify(document.execCommand('copy') ? msg : '复制失败，请手动选择');
     } catch {
       notify('复制失败，请手动选取');
     }
@@ -529,14 +528,25 @@
         ? `当前已叠加 ${state.markers.length} 条参考标线（视窗内可见 ${visible.length} 条）`
         : '';
     }
-    let lastLabelX = -1e9;
-    let tier = 0;
+    const list = byId('sl_markerList');
+    list.replaceChildren();
+    for (const m of state.markers) {
+      const select = document.createElement('button'), remove = document.createElement('button');
+      select.textContent = m.label;
+      select.title = '定位到 ' + m.wl + ' nm';
+      select.setAttribute('aria-pressed', String(Math.abs(state.lambda-m.wl)<0.05));
+      select.onclick = () => { setProbeWl(m.wl); renderMarkers(); list.children[state.markers.indexOf(m)*2]?.focus(); };
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', '删除标线 ' + m.label);
+      remove.onclick = () => { state.markers = state.markers.filter(item => item!==m); renderMarkers(); };
+      list.append(select,remove);
+    }
+    const ends = [-Infinity,-Infinity];
     visible.forEach(m => {
       const x = wlToX(m.wl);
       const col = wavelengthToRGB(m.wl).str;
-      if (x - lastLabelX < 62) tier = (tier + 1) % 2;
-      else tier = 0;
-      lastLabelX = x;
+      const tier = ends.findIndex(end => x - end >= 62);
+      if (tier >= 0) ends[tier] = x;
       const yTop = tier === 0 ? 210 : 224;
       const item = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       item.innerHTML = `
@@ -545,6 +555,7 @@
         <rect x="${x - 28}" y="${yTop - 6}" width="56" height="14" rx="4" fill="${dark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.94)'}" stroke="${col}" stroke-width="1"/>
         <text x="${x}" y="${yTop + 4}" text-anchor="middle" fill="${dark ? '#e2e8f0' : '#0f172a'}" font-size="8.2" font-weight="800" font-family="monospace">${m.label}</text>
       `;
+      if (tier < 0) item.querySelectorAll("rect,text").forEach(el => el.remove());
       g.appendChild(item);
     });
   }
@@ -786,6 +797,11 @@
     }
 
     syncMatrix(source);
+    for (const input of document.querySelectorAll('[id^="sl_inp_"]')) {
+      if (input.id !== source) { input.setCustomValidity(''); input.removeAttribute('aria-invalid'); }
+    }
+    byId('sl_markerList').querySelectorAll('[aria-pressed]').forEach((btn,i) =>
+      btn.setAttribute('aria-pressed', String(Math.abs(state.markers[i].wl-state.lambda)<0.05)));
   }
 
   function toNm(val, u) {
@@ -874,7 +890,11 @@
     if (!el) return;
     el.addEventListener('input', (e) => {
       const val = parseFloat(e.target.value);
-      if (Number.isFinite(val) && val > 0) fn(val);
+      const valid = Number.isFinite(val) && val > 0;
+      el.setCustomValidity(valid ? '' : '请输入有限正数');
+      el.setAttribute('aria-invalid',String(!valid));
+      if (valid) fn(val);
+      else notify('请输入有限正数，其他读数仍为上次结果');
     });
   });
 

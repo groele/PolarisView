@@ -289,7 +289,11 @@ try {
     const polarBook=await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
     const preservedAngles=!polarBook.sheetNames.includes('Row_Map') && polarBook.readSheetRows('Processed_Data')[1][37]===360 && polarBook.readSheetRows('Integration').length===38;
     win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
-    dw('ExportAllGroups').click();
+    const exportingGroups = dw('ExportAllGroups').onclick();
+    for(let i=0;i<80 && dw('BatchConfirm').disabled;i++) await sleep(10);
+    const preflight = dw('BatchDialog').open && dw('BatchRows').textContent.includes('兼容');
+    dw('BatchConfirm').click();
+    await exportingGroups;
     win.PolarisData.io.downloadBlob = download;
     const batchBook = await win.PolarisData.io.parseXlsxWorkbook(await exported.at(-1).blob.arrayBuffer());
     const cleanBatch = !batchBook.sheetNames.includes('Row_Map') && batchBook.sheetNames.includes('Group_2');
@@ -487,7 +491,7 @@ try {
     const ramanUndo = ra('SelectBaseline').value===beforeBaseline;
     await ra('RecipeRedo').onclick();
     const ramanRedo = ra('SelectBaseline').value==='custom_const';
-    return {combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");

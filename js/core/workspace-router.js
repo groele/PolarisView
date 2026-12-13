@@ -57,6 +57,13 @@ class WorkspaceRouter {
       link.addEventListener('click', () => this.openOptics(link.dataset.opticsView));
     }
     document.getElementById('workspaceGuide').addEventListener('click', () => {
+      if (this.mode === 'knowledge' && this.guideReturn) {
+        const {mode,hash} = this.guideReturn;
+        this.guideReturn = null;
+        this.setMode(mode,{hash});
+        return;
+      }
+      this.guideReturn = {mode:this.mode, hash:location.hash, title:this.activeNavLink()?.textContent.trim()};
       this.setMode('knowledge', { hash: this.activeNavLink()?.dataset.guide || '' });
     });
     for (const mode of ['tools', 'spectralab', 'knowledge', 'matrix']) this.registerDocument(mode);
@@ -162,6 +169,7 @@ class WorkspaceRouter {
     if (changed) {
       this.modules.get(this.mode)?.onDeactivate?.();
       this.mode = mode;
+      if (mode !== 'knowledge') this.guideReturn = null;
       this.render();
     }
     if (changed || hash || fromLocation) {
@@ -197,6 +205,12 @@ class WorkspaceRouter {
       link.classList.toggle('active', active);
       link.setAttribute('aria-pressed', String(active));
     }
+    const selectedLink = this.links.find(link => link.getAttribute('aria-pressed') === 'true');
+    if (selectedLink && selectedLink.parentElement.scrollWidth > selectedLink.parentElement.clientWidth) {
+      const viewport = selectedLink.parentElement;
+      viewport.scrollLeft += selectedLink.getBoundingClientRect().left - viewport.getBoundingClientRect().left -
+        (viewport.clientWidth - selectedLink.offsetWidth) / 2;
+    }
     for (const panel of document.querySelectorAll('[data-workspace-panel]')) {
       panel.style.display = panel.dataset.workspacePanel === this.mode ? (panel.dataset.display || '') : 'none';
     }
@@ -220,7 +234,9 @@ class WorkspaceRouter {
     menu.hidden = !hasExports;
     menu.inert = !hasExports;
     const guide = document.getElementById('workspaceGuide');
-    guide.hidden = !this.activeNavLink()?.dataset.guide;
+    const canReturn = this.mode === 'knowledge' && this.guideReturn;
+    guide.textContent = canReturn ? '← 返回' + this.guideReturn.title : '相关知识';
+    guide.hidden = !canReturn && !this.activeNavLink()?.dataset.guide;
     guide.inert = guide.hidden;
     const labels = this.mode === 'raman'
       ? ['调制度 DoLP', '消光比 (ER)', '极大值角 θmax', '拟合优度 R²', '当前选中峰位', '极小值角 θmin', '周期一致性 r']
@@ -248,9 +264,11 @@ class WorkspaceRouter {
       if (!pendingPayload) return;
       const receiver = frame.contentWindow?.PolarisData?.app?.acceptExternalMatrix;
       if (typeof receiver === 'function') {
-        const payload = pendingPayload;
+        const pending = pendingPayload;
         pendingPayload = null;
-        receiver(payload);
+        clearTimeout(pending.timeout);
+        try { receiver(pending.payload); pending.resolve(); }
+        catch (error) { pending.reject(error); }
       }
     };
     frame.addEventListener('load', () => {
@@ -320,7 +338,8 @@ class WorkspaceRouter {
           throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
         }
         const loadedState = frame.contentWindow?.PolarisData?.app?.state;
-        const hasData = Boolean(loadedState?.rawRows?.length);
+        const previous = loadedState?.rawRows;
+        const hasData = Boolean(previous?.length);
         const nRows = Math.max(0, payload.rows.length - (payload.headerRows || 2));
         const nCols = Math.max(0, (payload.rows[0]?.length || 1) - 1);
         return {
@@ -332,8 +351,18 @@ class WorkspaceRouter {
             payload.summary || '',
             '确认后将在数据处理工作台替换当前矩阵并立即渲染伪彩对比图。'
           ].filter(Boolean).join('\n'),
-          commit: () => { pendingPayload = payload; },
-          after: () => deliverPending(),
+          commit: () => {
+            if (previous && loadedState.rawRows !== previous) throw new Error('数据已切换，请重新发送。');
+            if (pendingPayload) throw new Error('上一次交接尚未完成，请稍候。');
+          },
+          after: () => new Promise((resolve,reject) => {
+            const timeout = setTimeout(() => {
+              pendingPayload = null;
+              reject(new Error('等待数据处理工作台超时，请重新发送。'));
+            }, 15000);
+            pendingPayload = { payload, resolve, reject, timeout };
+            deliverPending();
+          }),
           message: `已将 ${nRows} × ${nCols} 光谱矩阵送至数据处理`
         };
       };
@@ -371,11 +400,11 @@ class WorkspaceRouter {
     }
   }
 
-  applyTransfer({ target, commit, after, message, onApplied }) {
+  async applyTransfer({ target, commit, after, message, onApplied }) {
     try {
       commit();
       this.setMode(target);
-      after?.();
+      if (after) await after();
       this.announce(message);
       onApplied?.();
     } catch (err) {

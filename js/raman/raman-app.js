@@ -357,6 +357,8 @@ class RamanStudioApp {
     settingsPanel.append(settingsHeader, fields);
     details.remove();
     pane.insertBefore(settingsPanel, peakPanel);
+    // Keep the same actions available across all three Raman tabs.
+    pane.prepend(document.getElementById('ramanRecipes'));
 
     this.sidebarContent = pane.parentElement;
     const nav = document.createElement('nav');

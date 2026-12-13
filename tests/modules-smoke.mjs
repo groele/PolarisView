@@ -73,6 +73,14 @@ function waitLoad(fr, expectedPath) {
   const hwpPolar = d.getElementById('polarCanvas');
   const hwpCanvasOk = Boolean(hwpPolar && hwpPolar.width > 0 && hwpPolar.height > 0);
 
+  const durationField = d.getElementById('inputIntTime');
+  durationField.value = '0';
+  durationField.dispatchEvent(new w.Event('input'));
+  const invalidTimeBlocked = d.getElementById('btnHwpSendToSingle').disabled;
+  durationField.value = '5';
+  durationField.dispatchEvent(new w.Event('input'));
+  if (!invalidTimeBlocked || d.getElementById('btnHwpSendToSingle').disabled) errors.push('HWP timing validation');
+
   // 2. Poincare -> Docked controls sync & Sync to HWP Sim
   d.getElementById('btnWorkspacePoincare').click();
   await new Promise(r => setTimeout(r, 150));
@@ -311,6 +319,9 @@ function waitLoad(fr, expectedPath) {
     kb.contentDocument.querySelectorAll('.manual-section').length === 36 &&
     kb.contentWindow.location.hash === '#linear_pol' &&
     kb.contentDocument.documentElement.dataset.theme === 'dark';
+  d.getElementById('workspaceGuide').click();
+  if (w.workspaceRouter.mode !== 'single') errors.push('knowledge return');
+  d.getElementById('workspaceGuide').click();
   kb.contentDocument.querySelector('.nav-item[data-workspace-link]').click();
   const toolsFrame = d.querySelector('#experimentToolsStage iframe');
   await waitLoad(toolsFrame, '/experiment-tools.html');
@@ -328,6 +339,13 @@ function waitLoad(fr, expectedPath) {
     td.getElementById('convertOut')?.textContent?.includes('547.')) || false;
   const toolsDispersionFwhmOk = (td.getElementById('gratingOut')?.textContent?.includes('cm⁻¹/px') &&
     td.getElementById('fwhmOut')?.textContent?.includes('meV')) || false;
+
+  const pixels = td.getElementById('gratingPixelsN');
+  pixels.value='0';
+  pixels.dispatchEvent(new toolsFrame.contentWindow.Event('input'));
+  if (!td.getElementById('gratingOut').textContent.includes('正整数')) errors.push('grating zero pixels');
+  pixels.value='1600';
+  pixels.dispatchEvent(new toolsFrame.contentWindow.Event('input'));
 
   // 6.5 Dedicated top-level SpectraLab 4-Axis Spectral Ruler & Redshift/Blueshift Workbench (after Knowledge Base)
   const navManualBtn = d.getElementById('btnWorkspaceManual');
@@ -370,6 +388,11 @@ function waitLoad(fr, expectedPath) {
     packSel.dispatchEvent(new slFrame.contentWindow.Event('change', { bubbles: true }));
     await new Promise(r => setTimeout(r, 40));
     spectraLabMarkersOk = sld.querySelectorAll('#sl_trackMarkers line').length >= 4;
+    const markers = sld.getElementById('sl_markerList');
+    const buttonCount = markers.childElementCount;
+    markers.firstElementChild.click();
+    markers.children[1].click();
+    spectraLabMarkersOk &&= markers.childElementCount === buttonCount-2;
   }
 
   d.getElementById('btnWorkspaceSingle').click();

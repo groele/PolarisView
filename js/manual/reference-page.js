@@ -17,6 +17,7 @@ async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
     toast('已复制');
+    return true;
   } catch {
     const field = document.createElement('textarea');
     field.value = text;
@@ -29,6 +30,7 @@ async function copyText(text) {
     catch { /* The browser can also deny fallback clipboard access. */ }
     finally { field.remove(); focused?.focus(); }
     toast(copied ? '已复制' : '复制失败，请手动选择文本');
+    return copied;
   }
 }
 

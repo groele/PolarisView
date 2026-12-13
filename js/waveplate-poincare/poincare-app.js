@@ -633,8 +633,11 @@
     const shown = Number(state.stepDeg.toFixed(2));
     $('stepInput').value = shown;
     $('stepVal').textContent = fmt(state.stepDeg, 2) + '°';
+    $('stepVal').title = '机械角步进 · 理想半波片对应光学角步进 ' + fmt(state.stepDeg * 2, 2) + '°';
     document.querySelectorAll('#stepChips .chip').forEach(c => {
-      c.classList.toggle('on', Math.abs(Number(c.dataset.step) - state.stepDeg) < 0.01);
+      const selected = Math.abs(Number(c.dataset.step) - state.stepDeg) < 0.01;
+      c.classList.toggle('on', selected);
+      c.setAttribute('aria-pressed', String(selected));
     });
     dirtyWheel = true;
   }

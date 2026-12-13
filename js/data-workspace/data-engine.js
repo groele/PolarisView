@@ -319,7 +319,7 @@
         previous = Y,
         oldIds = ids;
       if (!step.enabled) {
-        log.push([op, '停用 ' + JSON.stringify({ a, b }), from, from, 0, step.time]);
+        log.push([op, '停用 ' + JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, from, 0, step.time]);
         if (cache && entries.length === si && retained + x.length * Y.length <= 8000000) {
           entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: [], log: log.at(-1) });
           retained += x.length * Y.length;
@@ -462,7 +462,7 @@
           }),
         );
       }
-      log.push([op, JSON.stringify({ a, b }), from, x.length, affected, step.time]);
+      log.push([op, JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, x.length, affected, step.time]);
       if (cache && retained + x.length * Y.length <= 8000000 && entries.length === si) {
         const countBefore = entries.reduce((n, e) => n + e.changes.length, 0);
         entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: changes.slice(countBefore), log: log.at(-1) });

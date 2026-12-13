@@ -370,16 +370,16 @@ function calcGratingDispersion() {
   const f = Number($('#gratingFocal')?.value);
   const pxUm = Number($('#gratingPixel')?.value);
   const wlNm = Number($('#gratingWl')?.value);
-  const nPx = Number($('#gratingPixelsN')?.value) || 1600;
-  if (![G, f, pxUm, wlNm, nPx].every(v => Number.isFinite(v) && v > 0)) {
-    out.textContent = '请输入有效的正数光栅刻线、焦距、像元尺寸与中心波长。';
+  const nPx = $('#gratingPixelsN').valueAsNumber;
+  if (!Number.isInteger(nPx) || ![G, f, pxUm, wlNm, nPx].every(v => Number.isFinite(v) && v > 0)) {
+    out.textContent = '请输入有效的正数光栅刻线、焦距、像元尺寸与中心波长，像元数须为正整数。';
     return;
   }
   // Littrow / near-Littrow first-order grating equation: d * 2 sin(theta) = lambda
   const dMm = 1 / G;
   const sinHalf = (wlNm * 1e-6) / (2 * dMm);
   if (sinHalf >= 0.98) {
-    out.textContent = '当前波长超出该光栅一级衍射物理上限 (λ ≥ 2d)，请改选更低刻线光栅。';
+    out.textContent = sinHalf >= 1 ? '已达到一级衍射极限 (λ ≥ 2d)。' : '接近一级衍射极限，超出近 Littrow 快算适用范围。';
     return;
   }
   const cosTheta = Math.sqrt(1 - sinHalf * sinHalf);
@@ -392,7 +392,7 @@ function calcGratingDispersion() {
   const spanCm = cmPerPx * nPx;
   out.textContent = [
     `倒线色散率 dλ/dx ≈ ${fmt(nmPerMm, 3)} nm/mm (近 Littrow 1 级衍射)`,
-    `单像元分辨率：${fmt(nmPerPx, 4)} nm/px  |  ${fmt(cmPerPx, 2)} cm⁻¹/px  |  ${fmt(mevPerPx, 3)} meV/px`,
+    `单像元采样间隔（仪器分辨率另需标定） ${fmt(nmPerPx, 4)} nm/px  |  ${fmt(cmPerPx, 2)} cm⁻¹/px  |  ${fmt(mevPerPx, 3)} meV/px`,
     `三像元瑞利判据极限：≈ ${fmt(cmPerPx * 3, 2)} cm⁻¹ (${fmt(mevPerPx * 3, 2)} meV)`,
     `单帧光谱覆盖窗口 (${nPx} px)：≈ ${fmt(spanNm, 1)} nm (${fmt(spanCm, 0)} cm⁻¹)`
   ].join('\n');
@@ -476,11 +476,11 @@ function resetFilenameAll() {
   updateFilenameForm();
 }
 
-function copyGeneratedFilename() {
+async function copyGeneratedFilename() {
   const out = $('#filenameOut');
   if (!out) return;
   const text = out.innerText.trim();
-  copyText(text);
+  if (!await copyText(text)) return;
   const btn = $('#copyFilenameBtn');
   if (btn) {
     const oldText = btn.textContent;
@@ -514,8 +514,8 @@ function renderFilenameHistory() {
     small.textContent = '点击复制';
     row.appendChild(span);
     row.appendChild(small);
-    row.addEventListener('click', () => {
-      copyText(item);
+    row.addEventListener('click', async () => {
+      if (!await copyText(item)) return;
       small.textContent = '✓ 已复制';
       setTimeout(() => { small.textContent = '点击复制'; }, 1200);
     });

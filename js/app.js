@@ -987,6 +987,18 @@ class PolarizationApp {
       blocked: ['阻止结论', 'rgba(239,68,68,.15)', '#b91c1c']
     };
     const style = map[audit.claimLevel] || map.qualified;
+    const link = document.getElementById('singleQualityLink');
+    link.hidden = !this.currentRawPoints.length;
+    link.textContent = style[0] + ' · ' + this.currentRawPoints.length + ' 点 · ' +
+      document.getElementById('angleMultiplier').value + '×';
+    link.dataset.level = audit.claimLevel;
+    link.title = '查看数据质量与参与分析的分组';
+    link.onclick = () => {
+      const pane = output.closest('[role=tabpanel]');
+      if (pane) document.querySelector('[aria-controls="' + pane.id + '"]')?.click();
+      for (let node=output.parentElement; node; node=node.parentElement) if (node.tagName==='DETAILS') node.open=true;
+      output.scrollIntoView({block:'center'});
+    };
     badge.textContent = style[0]; badge.style.background = style[1]; badge.style.color = style[2];
   }
 
@@ -1131,7 +1143,9 @@ class PolarizationApp {
   updateSourceFingerprintDisplay() {
     const output = document.getElementById('sourceFingerprint');
     const indicator = document.getElementById('workspaceDatasetSource');
-    indicator.textContent = this.sourceMetadata.origin ? this.getSourceLabel() : '';
+    indicator.textContent = this.currentRawPoints.length ? this.getSourceLabel() : '';
+    indicator.title = indicator.textContent;
+    if (!this.currentRawPoints.length) document.getElementById('singleQualityLink').hidden = true;
     indicator.hidden = !indicator.textContent;
     if (!output) return;
     if (this.sourceMetadata.sourceType === 'empty') {
@@ -1166,7 +1180,7 @@ class PolarizationApp {
     const tMax = state.fitResult.params?.thetaMax ?? state.fitResult.params?.theta0 ?? '--';
     this.pinnedComparisons.push({
       name: `对比: ${shortLabel} (θmax=${tMax}°)`,
-      color: colors[this.pinnedComparisons.length % colors.length],
+      color: colors.find(color => !this.pinnedComparisons.some(item=>item.color===color)) || colors[0],
       fitCurve: state.fitResult.denseFitCurve.map(pt => [pt[0], pt[1]])
     });
     this.syncComparisonUi();
@@ -1188,6 +1202,23 @@ class PolarizationApp {
   syncComparisonUi() {
     const btnClear = document.getElementById('btnClearCompareCurves');
     const countEl = document.getElementById('compareCurveCount');
+    document.getElementById('singlePinnedList').replaceChildren(...this.pinnedComparisons.map((entry,i) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.title = '移除 ' + entry.name;
+      chip.textContent = entry.name.replace(/^对比: /,'') + ' ×';
+      chip.className = 'btn btn-secondary btn-xs';
+      chip.style.borderLeft = '4px solid ' + entry.color;
+      chip.onclick = () => {
+        this.pinnedComparisons.splice(i,1);
+        this.syncComparisonUi();
+        if (this.parsedState) {
+          this.parsedState.pinnedComparisons = this.pinnedComparisons;
+          this.chartManager.updateData(this.parsedState);
+        }
+      };
+      return chip;
+    }));
     if (countEl) countEl.textContent = String(this.pinnedComparisons.length);
     if (btnClear) btnClear.style.display = this.pinnedComparisons.length > 0 ? 'inline-flex' : 'none';
   }
