@@ -86,7 +86,7 @@
           </div>
         </details>
         <button id="themeToggle" class="btn btn-secondary btn-sm" title="切换暗室荧光实验/明亮主题"><svg class="ui-icon"><use href="#i-moon"/></svg>暗色模式</button>
-        <button id="matrixBtnClear" class="btn btn-secondary btn-sm" type="button" hidden disabled title="清空当前工作台的所有分组和处理步骤，返回导入页。保留源文件和历史项目。"><svg class="ui-icon" aria-hidden="true"><use href="#i-clear"/></svg>清空数据</button>
+        <button id="btnClearAllData" class="btn btn-secondary btn-sm" type="button" title="清空所有工作区的当前数据，保留历史项目和源文件"><svg class="ui-icon" aria-hidden="true"><use href="#i-clear"/></svg>清空数据</button>
       </div>
       <div class="brand-section">
         <h1 class="brand-title">PolarisView <span>科研数据工作台</span></h1>
@@ -2760,6 +2760,16 @@
   </div>
 
   <div id="workspaceNotice" class="workspace-notice" role="status" aria-live="polite"></div>
+  <dialog id="clearAllDialog" class="workspace-transfer" aria-labelledby="clearAllTitle" aria-describedby="clearAllSummary">
+    <form method="dialog">
+      <h2 id="clearAllTitle">清空所有工作区的数据？</h2>
+      <p id="clearAllSummary">所有页面将重新载入。未保存的数据、处理步骤和分析结果将丢失，无法撤销。源文件、历史项目和已导出的参数文件会保留。</p>
+      <div class="workspace-transfer-actions">
+        <button class="btn btn-secondary" value="cancel" autofocus>取消</button>
+        <button class="btn btn-primary" value="clear">清空全部数据</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="workspaceTransferDialog" class="workspace-transfer" aria-labelledby="workspaceTransferTitle" aria-describedby="workspaceTransferSummary">
     <form method="dialog">
       <h2 id="workspaceTransferTitle"></h2>

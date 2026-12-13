@@ -5,6 +5,12 @@
 class WorkspaceRouter {
   constructor() {
     this.mode = null;
+    const url = new URL(location.href);
+    this.freshStart = url.searchParams.get('fresh') === '1';
+    if (this.freshStart) {
+      url.searchParams.delete('fresh');
+      history.replaceState(history.state, '', url);
+    }
     this.modules = new Map();
     this.pendingTransfer = null;
     this.opticsMode = 'hwpsim';
@@ -18,6 +24,18 @@ class WorkspaceRouter {
   start() {
     this.links = [...document.querySelectorAll('[data-workspace]')];
     this.opticsLinks = [...document.querySelectorAll('[data-optics-view]')];
+    const reset = document.getElementById('clearAllDialog');
+    document.getElementById('btnClearAllData').onclick = () => reset.showModal();
+    reset.addEventListener('submit', event => {
+      if (event.submitter?.value !== 'clear') return;
+      event.preventDefault();
+      // Recreate every module together, including hidden frames and pending computations.
+      const url = new URL(location.href);
+      url.search = '?fresh=1';
+      url.searchParams.set('mode', this.mode);
+      if (this.isOpticsView(this.mode)) url.searchParams.set('optics', this.opticsMode);
+      location.replace(url.href);
+    });
     this.dialog = document.getElementById('workspaceTransferDialog');
     this.dialog.addEventListener('submit', event => {
       event.preventDefault();
@@ -196,7 +214,6 @@ class WorkspaceRouter {
       document.getElementById(id).style.display = this.mode === 'single' && id === activeTab ? 'block' : 'none';
     }
 
-    document.getElementById('matrixBtnClear').hidden = this.mode !== 'matrix';
     const hasExports = analysisMode || this.mode === 'matrix';
     const menu = document.getElementById('workspaceExports');
     menu.open = false;
@@ -274,10 +291,6 @@ class WorkspaceRouter {
       onThemeChange: syncTheme
     };
     if (mode === 'matrix') {
-      const clear = document.getElementById('matrixBtnClear');
-      clear.addEventListener('click', () => {
-        if (this.mode === 'matrix') frame.contentWindow?.PolarisData?.app?.clearData();
-      });
       const exportMap = [
         ['matrixBtnExportPng', 'dwPng'],
         ['matrixBtnExportXlsx', 'dwExcel'],
@@ -291,7 +304,6 @@ class WorkspaceRouter {
         });
       }
       this.syncMatrixExports = status => {
-        clear.disabled = !frame.contentWindow?.PolarisData?.app?.state.rawRows.length;
         const s = status || {};
         for (const [hostId, childId] of exportMap) {
           const hostBtn = document.getElementById(hostId);

@@ -274,14 +274,22 @@
 </header>
 <div id="dwMessage" role="status" hidden></div>
 
+<dialog id="dwRecipeDialog" aria-labelledby="dwRecipeTitle">
+  <form method="dialog">
+    <h2 id="dwRecipeTitle">导入处理参数</h2>
+    <p id="dwRecipeTarget"></p>
+    <ol id="dwRecipeSteps"></ol>
+    <p id="dwRecipeNotice"></p>
+    <div class="tools">
+      <button value="cancel" autofocus>取消</button>
+      <button value="apply" class="primary">应用并重算</button>
+    </div>
+  </form>
+</dialog>
 <div id="dwEmpty">
   <section class="dw-welcome-card">
     <small>01　导入数据</small>
     <h2>打开实验矩阵或 XY 数据</h2>
-    <div id="dwCleared" role="status" hidden>
-      已清空当前数据
-      ${button('UndoClear', '撤销清空', 'btn-sm', '15 秒内可恢复，导入新数据后失效')}
-    </div>
     <p>支持直接拖放本地文件，导入后自动识别坐标并立即呈现可视化对比。</p>
     <button type="button" id="dwChoose" class="dw-dropzone">
       <span class="dw-drop-icon" aria-hidden="true">↑</span>
@@ -334,7 +342,12 @@
           <option value="raw">恢复原始数据（清空步骤）</option>
         </select>
       </label>
-      <div class="tools" style="margin-top:8px;">
+      <div class="tools dw-recipe-actions" role="group" aria-label="处理参数文件">
+        ${button('ImportRecipe', '导入参数', 'btn-sm', '用参数文件替换当前处理步骤并重算，可撤销')}
+        ${button('ExportRecipe', '导出参数', 'btn-sm', '保存当前处理步骤为 JSON，不含原始数据')}
+        <input id="dwRecipeFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="tools" style="margin-top:5px;">
         ${button('Undo', '撤销', 'btn-sm', '撤销上一步 (Ctrl+Z)')}
         ${button('Redo', '重做', 'btn-sm', '重做 (Ctrl+Shift+Z)')}
         ${button('Reset', '恢复原始', 'btn-sm', '清空全部处理步骤')}
@@ -618,6 +631,8 @@
     'Quality',
     'BatchExport',
     'SaveTemplate',
+    'ImportRecipe',
+    'ExportRecipe',
     'Separate',
     'Align',
   ];
@@ -1161,7 +1176,6 @@
       b.sheets[index].rows.every((r) => r.length <= 4096) || m?.transpose,
       '数据超出 4096 列，先在源文件中转置',
     );
-    discardCleared();
     book = b;
     autoFullRange = fullRange;
     state.fileName = b.fileName;
@@ -1497,7 +1511,7 @@
     plot();
   }
   let pendingSteps = null;
-  function change(next, mode = 'edit') {
+  function change(next, mode = 'edit', fullRange = autoFullRange) {
     $('ComputeStatus').hidden = true;
     const id = ++calculationId, started = performance.now(), rows = sheet().rows, m = mapping;
     const cancelled = () => id !== calculationId || dirty || sheet().rows !== rows || mapping !== m;
@@ -1510,14 +1524,15 @@
     const finish = data => {
       if (cancelled()) return;
       if (mode === 'undo') {
-        redo.push(steps);
+        redo.push({ steps, autoFullRange });
         undo.pop();
       } else {
-        undo.push(steps);
+        undo.push({ steps, autoFullRange });
         if (undo.length > 50) undo.shift();
         if (mode === 'redo') redo.pop();
         else redo = [];
       }
+      autoFullRange = fullRange;
       steps = next;
       result = data;
       lastDuration = performance.now() - started;
@@ -2975,64 +2990,6 @@
   });
 
   /* ── Standard Controls Event Bindings ── */
-  let cleared = null, clearTimer;
-  function discardCleared() {
-    clearTimeout(clearTimer);
-    cleared = null;
-    $('Cleared').hidden = true;
-  }
-  function clearData() {
-    if (!book) return;
-    ++request;
-    ++calculationId;
-    calculating = false;
-    pendingSteps = null;
-    releasePreview();
-    // Store references only until the grace period expires or another workbook is accepted.
-    cleared = { book, index: activeSheetIndex, project: !dirty && result ? buildProject() : null, undo, redo };
-    clearTimer = setTimeout(discardCleared, 15000);
-    dirty = true;
-    book = result = mapping = analysis = baseCache = heatMeta = null;
-    activeSheetIndex = -1;
-    steps = [];
-    undo = [];
-    redo = [];
-    pins = [];
-    for (const key of Object.keys(stageCache)) delete stageCache[key];
-    state.rawRows = [];
-    state.fileName = '';
-    lastDuration = null;
-    lastPlotXKey = '';
-    locked = boxZoomOn = false;
-    $('BoxZoom').setAttribute('aria-pressed', 'false');
-    chart?.clear();
-    $('File').value = '';
-    $('Name').textContent = '通用 XY 与二维光谱矩阵';
-    $('Name').title = '';
-    $('SourceTitle').textContent = '数据来源';
-    for (const id of ['Sheet', 'Batch', 'Cols', 'Steps', 'Series', 'Table', 'Metrics', 'PinnedBar', 'Selection', 'Read'])
-      $(id).replaceChildren();
-    for (const pop of root.querySelectorAll('details.dw-popover[open]')) pop.open = false;
-    for (const id of ['Body', 'Visual', 'WorkActions', 'Collapse', 'ComputeStatus']) $(id).hidden = true;
-    root.removeAttribute('aria-busy');
-    $('Empty').hidden = $('Cleared').hidden = false;
-    renderGroupBar();
-    note();
-    sync();
-    $('Choose').focus();
-  }
-  click('UndoClear', () => {
-    if (!cleared) return;
-    const saved = cleared;
-    if (saved.project) restoreProject(saved.project);
-    else {
-      ++request;
-      start(saved.book, null, [], saved.index);
-    }
-    undo = saved.undo;
-    redo = saved.redo;
-    sync();
-  });
   click('Choose', () => $('File').click());
   click('WelcomePull', () => $('Pull').click());
   click('WelcomePolar', () => $('Polar').click());
@@ -3096,6 +3053,69 @@
     columns();
   });
   click('Apply', () => apply(read(), steps));
+  // Only portable processing fields cross the file boundary. Rebuild timestamps on import.
+  function recipeStep({ op, enabled, a, b, passes, fill }) {
+    return { op, enabled, a, b, passes, fill };
+  }
+  const recipeType = 'polarisview_processing_params';
+  click('ExportRecipe', () => {
+    const recipe = {
+      type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange,
+      steps: steps.map(recipeStep),
+    };
+    const blob = new Blob([JSON.stringify(recipe, null, 2)], { type: 'application/json' });
+    MF.io.downloadBlob(blob, ExportNames.file(book.fileName, 'parameters', 'json'));
+  });
+  click('ImportRecipe', () => $('RecipeFile').click());
+  let recipeRequest = 0;
+  $('RecipeFile').onchange = guard(async () => {
+    const file = $('RecipeFile').files[0];
+    $('RecipeFile').value = '';
+    if (!file) return;
+    const id = ++recipeRequest, source = book, active = mapping, generation = calculationId;
+    D.check(file.size <= 256 * 1024, '参数文件不能超过 256 KB');
+    const text = await file.text();
+    if (id !== recipeRequest || source !== book || active !== mapping || generation !== calculationId || dirty || calculating) return;
+    let recipe;
+    try { recipe = JSON.parse(text); } catch { throw new Error('参数文件不是有效的 JSON'); }
+    D.check(recipe?.type === recipeType && recipe.version === 1 &&
+      typeof recipe.xUnit === 'string' && typeof recipe.autoFullRange === 'boolean' &&
+      Array.isArray(recipe.steps) && recipe.steps.length <= 100, '参数文件格式或版本不受支持');
+    const time = new Date().toISOString();
+    const next = recipe.steps.map((s, i) => {
+      D.check(typeof s?.op === 'string' && Object.hasOwn(D.ops, s.op) && typeof s.enabled === 'boolean' &&
+        [s.a, s.b].every(v => v == null || Number.isFinite(v)) &&
+        (s.passes === undefined || (Number.isInteger(s.passes) && s.passes >= 1 && s.passes <= 4)) &&
+        (s.fill === undefined || ['pchip', 'linear'].includes(s.fill)), '第 ' + (i + 1) + ' 步参数无效');
+      return { ...recipeStep(s), time };
+    });
+    const physical = next.some(s => s.enabled && ['crop', 'resample'].includes(s.op));
+    if (physical && recipe.xUnit && mapping.xUnit)
+      D.check(recipe.xUnit === mapping.xUnit, '参数文件的 X 单位与当前数据不一致');
+    const dialog = $('RecipeDialog');
+    $('RecipeTarget').textContent = file.name + ' → ' + book.fileName + ' · ' + sheet().name;
+    $('RecipeSteps').replaceChildren(...next.map(s => {
+      const li = document.createElement('li');
+      const args = [s.a, s.b].filter(Number.isFinite);
+      if (s.passes) args.push(s.passes + ' 轮');
+      if (s.fill) args.push(s.fill === 'linear' ? '线性插值' : '保形插值');
+      li.textContent = (s.enabled ? '' : '已停用 · ') + D.ops[s.op] + (args.length ? '  (' + args.join(', ') + ')' : '');
+      return li;
+    }));
+    const notes = [next.length ? '将替换当前 ' + steps.length + ' 个步骤，可撤销。' : '空方案将移除全部处理步骤，可撤销。'];
+    if (physical) notes.push('X 单位（参数 / 数据）为 ' + (recipe.xUnit || '未标明') + ' / ' + (mapping.xUnit || '未标明') + '，请核对范围。');
+    if (next.some(s => s.enabled && s.op.startsWith('ref'))) notes.push('参考列按当前所选序列的顺序编号，请核对。');
+    $('RecipeNotice').textContent = notes.join(' ');
+    dialog.returnValue = '';
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    dialog.showModal();
+    await closed;
+    if (dialog.returnValue !== 'apply') return;
+    D.check(id === recipeRequest && source === book && active === mapping && generation === calculationId &&
+      !dirty && !calculating, '数据或处理步骤已变化，请重新导入参数');
+    await change(next, 'edit', recipe.autoFullRange);
+    if (steps === next) note('参数已导入，启用 ' + next.filter(s => s.enabled).length + ' 步，可撤销');
+  });
   click('SaveTemplate', () => {
     localStorage.setItem('polaris.data.mapping', JSON.stringify(mapping));
     note('导入模板已保存在当前浏览器');
@@ -3135,8 +3155,8 @@
     validateStepInputs(s, ['A', 'B']);
     return change(next);
   });
-  click('Undo', () => change(undo.at(-1), 'undo'));
-  click('Redo', () => change(redo.at(-1), 'redo'));
+  click('Undo', () => change(undo.at(-1).steps, 'undo', undo.at(-1).autoFullRange));
+  click('Redo', () => change(redo.at(-1).steps, 'redo', redo.at(-1).autoFullRange));
   click('Reset', () => change([]));
   click('Plot', plot);
   click('Raw', preview);
@@ -3642,7 +3662,6 @@
   MF.app = {
     state,
     ready: true,
-    clearData,
     buildProject,
     restoreProject,
     load,

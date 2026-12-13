@@ -337,6 +337,10 @@ try {
     const croppedMarkers = marker?.length === 1 && marker[0][0] === 10 && marker[0][1] === 100 &&
       heatMarker?.length === 1 && heatMarker[0][0] === 7 && heatMarker[0][1] === 0 &&
       general.result.Y[0][7] < 15 && dw('MarkCount').textContent === '本列 1';
+    win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
+    await dw('ExportRecipe').onclick();
+    win.PolarisData.io.downloadBlob = download;
+    const spikeRecipe = JSON.parse(await exported.at(-1).blob.text());
     const priorResult = general.result;
     dw('ShowOutliers').click();
     const hideMarks = !series('异常位置') && !series('异常点 · 原始') && priorResult === general.result;
@@ -372,27 +376,67 @@ try {
     await sleep(150);
     const latestWins = dw('ComputeStatus').hidden && !dw('Excel').disabled &&
       general.buildProject().steps.at(-1).a === 11 && dw('Metrics').textContent.includes('ms');
-    const clear = document.getElementById('matrixBtnClear');
+    win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
+    await dw('ExportRecipe').onclick();
+    win.PolarisData.io.downloadBlob = download;
+    const recipe = JSON.parse(await exported.at(-1).blob.text());
+    const paramExport = exported.at(-1).name.endsWith('.json') && recipe.steps.at(-1).a === 11 &&
+      !recipe.sheets && !recipe.steps[0].time && !recipe.fileName;
+    const importParams = async (value, action = 'apply') => {
+      const dt = new win.DataTransfer();
+      dt.items.add(new win.File([JSON.stringify(value)], 'params.json'));
+      dw('RecipeFile').files = dt.files;
+      let done = false;
+      const pendingImport = dw('RecipeFile').onchange().finally(() => {done = true;});
+      for (let i=0; i<100 && !done && !dw('RecipeDialog').open; i++) await sleep(10);
+      if (dw('RecipeDialog').open) dw('RecipeDialog').querySelector('[value=' + action + ']').click();
+      else if (!done) throw new Error('missing parameter preview');
+      await pendingImport;
+    };
+    general.acceptExternalMatrix({rows:longRows.map(row=>row.slice(0,2)),fileName:'next.csv',headerRows:1});
+    const untouched = general.result;
+    await importParams(recipe,'cancel');
+    const cancelParams = general.result === untouched && dw('RecipeTarget').textContent.includes('next.csv') &&
+      dw('RecipeSteps').textContent.includes('11');
+    await importParams(recipe);
+    const paramImport = general.result.Y.length === 1 && general.buildProject().steps.at(-1)?.a === 11 &&
+      general.state.fileName === 'next.csv';
+    await dw('Undo').onclick();
+    const paramUndo = !general.result.log.length;
+    await dw('Redo').onclick();
+    const savedResult = general.result;
+    await importParams({...recipe,steps:[{op:'sm_sgolay',enabled:true,a:201,b:2}]});
+    const invalidParams = general.result === savedResult && !dw('Message').hidden;
+    await importParams({...recipe,version:99});
+    const wrongVersion = general.result === savedResult && !dw('Message').hidden;
+    general.acceptExternalMatrix({rows:sample.map(row=>row.slice(0,2)),fileName:'second-spike.csv',headerRows:1});
+    await importParams(spikeRecipe);
+    const spikeSteps = general.buildProject().steps;
+    const multipleSteps = spikeSteps.length === 2 && spikeSteps[0].op === 'crop' &&
+      spikeSteps[1].op === 'out_posspike' && spikeSteps[1].fill === 'pchip' &&
+      spikeSteps[1].passes === spikeRecipe.steps[1].passes &&
+      JSON.stringify(general.result.Y[0]) === JSON.stringify(priorResult.Y[0]) &&
+      general.result.x[0] === 3 && general.result.x.at(-1) === 17;
+    const beforeCancel = general.result;
+    const clear = document.getElementById('btnClearAllData');
     const clearPlaced = clear.previousElementSibling.id === 'themeToggle' && !clear.hidden && !clear.disabled;
     clear.click();
-    const cleared = clear.disabled && general.result === null && !general.state.rawRows.length &&
-      !general.state.fileName && !dw('Empty').hidden && dw('Body').hidden &&
-      document.getElementById('matrixBtnExportXlsx').disabled && !window.ProjectArchive.detectActiveProjectContext();
-    dw('UndoClear').click();
-    const undoClear = general.buildProject().steps.at(-1).a === 11 && general.result.Y.length === 12;
-    const repeatFile = new win.File(['X,A\\n1,10\\n2,20\\n3,30'], 'again.csv');
-    clear.click();
-    await general.load(repeatFile);
-    const a = general.state.rawRows;
-    clear.click();
-    await general.load(repeatFile);
-    const reimport = general.state.rawRows !== a && general.result.Y[0][2] === 30 &&
-      general.result.log.length === 0 && dw('Cleared').hidden && !clear.disabled;
+    const dialog = document.getElementById('clearAllDialog');
+    const prompted = dialog.open;
+    dialog.querySelector('[value=cancel]').click();
     document.getElementById('btnWorkspaceRaman').click();
-    const scopedClear = clear.hidden && window.ramanStudio.matrix.rowCount === count;
-    return {clearPlaced, cleared, undoClear, reimport, scopedClear, simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    const cancelClear = prompted && !dialog.open && !clear.hidden && general.result === beforeCancel &&
+      window.ramanStudio.matrix.rowCount === count && window.app.currentRawPoints.length === 37;
+    return {multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
+  await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
+  for (let i = 0; i < 80; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (await evalJs('!!(window.workspaceRouter?.freshStart && window.app && window.ramanStudio)').catch(()=>false)) break;
+  }
+  result.globalClear = await evalJs("(!!window.workspaceRouter?.freshStart && workspaceRouter.mode==='raman' && !window.app.currentRawPoints.length && !window.ramanStudio.matrix?.rowCount)");
+  result.reimport = await evalJs("(async()=>{document.getElementById('btnWorkspaceMatrix').click(); const win=document.querySelector('#matrixFilterStage iframe').contentWindow; for(let i=0;i<60&&!win.PolarisData?.app?.ready;i++) await new Promise(r=>setTimeout(r,100)); const app=win.PolarisData.app; if(app.result||app.state.rawRows.length)return false; await app.load(new win.File(['X,A\\n1,10\\n2,20\\n3,30'],'again.csv'));return app.result.Y[0][2]===30 && !app.result.log.length})()");
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
   console.log('PASS data-workspace-smoke:', JSON.stringify(result));

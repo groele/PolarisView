@@ -848,8 +848,12 @@ window.addEventListener('hashchange', selectToolFromHash);
 initCalculatorFileInput();
 buildWizard();
 calcFourAdvanced();
-fitG();
-fitPower();
+if (window.parent.workspaceRouter?.freshStart) {
+  $('#gData').value = $('#powerData').value = '';
+} else {
+  fitG();
+  fitPower();
+}
 syncPhotonUnits('wavelength');
 $('#laserWl')?.addEventListener('input', () => convertSpectra(ramanCalcSource));
 $('#ramanShift')?.addEventListener('input', () => { ramanCalcSource = 'shift'; convertSpectra('shift'); });

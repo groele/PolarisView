@@ -54,7 +54,7 @@ class PolarizationApp {
       this.updateBaselineControls(document.getElementById('baselineAlgo')?.value || 'none');
 
       // 4. 检查是否有从浏览器插件 Popup 传递过来的剪贴板数据
-      ExtensionBridge.checkPendingClipboard((clipboardText) => {
+      if (!window.workspaceRouter?.freshStart) ExtensionBridge.checkPendingClipboard((clipboardText) => {
         if (clipboardText && clipboardText.trim().length > 0) {
           const rawDataInput = document.getElementById('rawDataInput');
           if (rawDataInput) rawDataInput.value = clipboardText;
