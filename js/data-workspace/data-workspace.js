@@ -1212,6 +1212,7 @@
     );
     bindCrop(null);
     book = b;
+    state.loading = null;
     state.projectId = crypto.randomUUID();
     autoFullRange = fullRange;
     state.fileName = b.fileName;
@@ -2446,7 +2447,7 @@
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
         ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.5.1'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.6.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2563,6 +2564,14 @@
   async function load(file) {
     if (!file) return;
     const id = ++request;
+    state.loading = id;
+    try {
+      await readWorkbook(file, id);
+    } finally {
+      if (state.loading === id) state.loading = null;
+    }
+  }
+  async function readWorkbook(file, id) {
     XlsxReader.validateFileList([file]);
     const bytes = await file.arrayBuffer();
     let sheets;
@@ -2730,7 +2739,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.5.1',
+      version: parent.POLARISVIEW_VERSION || '9.6.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -3356,7 +3365,7 @@
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-          ['Version', parent.POLARISVIEW_VERSION || '9.5.1'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.6.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -3623,7 +3632,7 @@
     },
     true,
   );
-  // Link only an explicit transfer, never a saved project or another file with the same name.
+  // Save only the explicit connection. A reopened project gets a new session key.
   let cropLink = null;
   function cropRange(list) {
     const crop = list.find(t => t.enabled && t.op === 'crop');
@@ -3874,6 +3883,7 @@
       steps = []; undo = []; redo = []; pins = [];
       state.rawRows = [];
       state.fileName = '';
+      state.loading = null;
       state.projectId = undefined;
       dirty = true;
       calculating = previewRaw = false;
@@ -3887,6 +3897,16 @@
       $('Name').textContent = '';
       note();
       sync();
+    },
+    projectCropLink() {
+      if (!cropLink) return null;
+      linkedStudio();
+      return cropLink && { enabled: $('CropLink').checked, base: cropLink.base };
+    },
+    restoreCropLink(link) {
+      if (!link || !parent.ramanStudio?.cropLinkKey) return;
+      bindCrop(parent.ramanStudio.cropLinkKey, link.base);
+      $('CropLink').checked = link.enabled;
     },
     async syncForSave() {
       if (!cropLink || !$('CropLink').checked) return;

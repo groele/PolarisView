@@ -1614,7 +1614,15 @@ class RamanStudioApp {
 
   renderAll() {
     this.pendingRender = this.mode !== 'raman';
-    if (this.pendingRender) return;
+    if (this.pendingRender) {
+      // Project restore and linked edits may run before the spectrum canvas exists.
+      if (this.matrix && this.summary) {
+        this.charts.syncSpectrumDomain();
+        this.applyCropRangeToZoom(document.getElementById('ramanInputCropMin').valueAsNumber,
+          document.getElementById('ramanInputCropMax').valueAsNumber);
+      }
+      return;
+    }
     this.renderSpectrumChart();
     this.renderPreviewCharts();
     this.chartTheme = document.body.dataset.theme || 'light';

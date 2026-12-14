@@ -642,6 +642,7 @@ class PolarizationApp {
       return;
     }
     const [file] = files;
+    this.pendingFile = requestId;
     studio.showToast(`正在读取 ${file.name}…`);
     try {
       let content;
@@ -689,6 +690,8 @@ class PolarizationApp {
       if (requestId === this.dataImportId) {
         studio.showToast(`文件读取失败：${err.message || err}`, true);
       }
+    } finally {
+      if (this.pendingFile === requestId) this.pendingFile = null;
     }
   }
 
@@ -1088,6 +1091,9 @@ class PolarizationApp {
       commit: () => {
         if (this.currentRawPoints !== currentPoints) throw new Error('单通道数据已更新，请重新发起交接。');
         this.acceptSeriesTransfer(text, parsed, source);
+        if (['raman', 'matrix'].includes(source.origin)) {
+          window.ProjectArchive?.attachSingleResult(this.currentRawPoints);
+        }
       },
       after: () => this.switchToView(targetView),
       message: '已导入 ' + payload.rows.length + ' 点 · ' + kind + ' · 光学角（°，1×）' +

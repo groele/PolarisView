@@ -350,16 +350,25 @@ class RamanChartRenderer {
     return true;
   }
 
+  syncSpectrumDomain() {
+    const s = this.studio;
+    const indices = s.summary.activeIndices;
+    const xMin = indices.length ? s.matrix.shiftAxis[indices[0]] : s.matrix.shiftMin;
+    const xMax = indices.length ? s.matrix.shiftAxis[indices.at(-1)] : s.matrix.shiftMax;
+    s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
+    return s.spectrumZoomRange;
+  }
+
   applyCropRangeToZoom(minVal, maxVal) {
     const s = this.studio;
-    if (!s.spectrumChart || !s.spectrumZoomRange) return;
+    if (!s.spectrumZoomRange) return;
     const { min, max } = s.spectrumZoomRange;
     const lo = Number.isFinite(minVal) ? Math.max(min, Math.min(max, minVal)) : min;
     const hi = Number.isFinite(maxVal) ? Math.max(min, Math.min(max, maxVal)) : max;
     const startValue = Math.min(lo, hi);
     const endValue = Math.max(lo, hi);
     if (endValue <= startValue) return;
-    if (this._lastSpectrumDisplayMode === 'heatmap') {
+    if (s.pendingRender || !s.spectrumChart || this._lastSpectrumDisplayMode === 'heatmap') {
       this.setSpectrumZoomBounds(startValue, endValue);
       return;
     }
@@ -507,9 +516,7 @@ class RamanChartRenderer {
     const controls = document.getElementById('ramanIntensityControls');
     const resetZoom = document.getElementById('ramanBtnResetZoom');
     resetZoom.disabled = displayMode === 'heatmap';
-    const xMin = activeIndices.length ? shiftAxis[activeIndices[0]] : s.matrix.shiftMin;
-    const xMax = activeIndices.length ? shiftAxis[activeIndices.at(-1)] : s.matrix.shiftMax;
-    s.spectrumZoomRange = { min: Math.min(xMin, xMax), max: Math.max(xMin, xMax) };
+    const { min: xMin, max: xMax } = this.syncSpectrumDomain();
     const sourceChanged = this.intensitySource !== s.rawMatrix;
     const resetX = sourceChanged || this.spectrumAxisMode !== spec.id || !s.currentZoomBounds;
     this.intensitySource = s.rawMatrix;

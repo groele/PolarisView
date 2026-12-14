@@ -16,6 +16,8 @@ class RamanIoController {
     if (files.length === 0) return false;
     const importKey = isRef ? 'referenceImportId' : 'primaryImportId';
     const requestId = ++s[importKey];
+    const pendingKey = isRef ? 'pendingReference' : 'pendingPrimary';
+    this[pendingKey] = requestId;
     const canApply = () => requestId === s[importKey] && isCurrent();
     const name = files[0].name;
     s.showToast(files.length === 1 ? `正在读取 ${name}…` : `正在读取 ${files.length} 个光谱文件…`);
@@ -75,7 +77,14 @@ class RamanIoController {
         s.showToast(`${isRef ? '对照谱' : '光谱'}导入失败：${err.message || err}`, true);
       }
       return false;
+    } finally {
+      if (this[pendingKey] === requestId) this[pendingKey] = null;
     }
+  }
+
+  get loading() {
+    return this.pendingPrimary === this.studio.primaryImportId ||
+      this.pendingReference === this.studio.referenceImportId;
   }
 
   async describeSource(file, buffer, encoding) {

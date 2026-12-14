@@ -136,6 +136,12 @@
         if (part === null) continue;
         requireValid(part?.type === type && validateSnapshot(part) === id, labels[id] + ' 快照无效。');
       }
+      if (snap.cropLink != null) {
+        const { enabled, base } = snap.cropLink;
+        requireValid(parts.raman && parts.matrix && typeof enabled === 'boolean' &&
+          (base === null || (Array.isArray(base) && base.length === 2 && base.every(Number.isFinite) &&
+            base[0] < base[1])), '项目中的 X 轴联动信息无效。');
+      }
       return 'project';
     }
     // Retired project files remain portable in backups. Never execute their processing settings.
@@ -342,6 +348,7 @@
       const studio = global.ramanStudio, data = matrixApp()?.state;
       return {
         session: this.projectSession, raman: studio?.rawMatrix, reference: studio?.refRawMatrix,
+        loading: data?.loading || null,
         book: data?.projectId, rows: data?.rawRows.length ? data.rawRows : null,
         single: global.app?.currentRawPoints, ramanImport: studio?.primaryImportId,
         referenceImport: studio?.referenceImportId, singleImport: global.app?.dataImportId
@@ -353,7 +360,15 @@
       requireValid(Object.keys(before).every(key => now[key] === before[key]), '操作期间数据已切换，请重试。');
     }
 
+    assertImportsComplete() {
+      requireValid(!global.app?.pendingFile || global.app.pendingFile !== global.app.dataImportId,
+        '单通道偏振正在导入，请完成后再保存。');
+      requireValid(!global.ramanStudio?.io?.loading, 'Raman / PL 正在导入，请完成后再保存。');
+      requireValid(!matrixApp()?.state.loading, '数据处理正在导入，请完成后再保存。');
+    }
+
     async prepareSave(before) {
+      this.assertImportsComplete();
       this.checkSources(before);
       const studio = global.ramanStudio;
       await Promise.all([studio?.rawMatrix?.fingerprintPromise, studio?.refRawMatrix?.fingerprintPromise,
@@ -366,6 +381,11 @@
       try { await matrixApp()?.syncForSave(); }
       catch (e) { throw new Error('数据处理 · ' + e.message); }
       this.checkSources(before);
+    }
+
+    attachSingleResult(points) {
+      // Only a successful transfer belongs to this project across page changes.
+      if (this.detectActiveProjectContext() === 'project') this.projectSession.singleSource = points;
     }
 
     includeSingle() {
@@ -383,7 +403,8 @@
       const page = global.workspaceRouter?.mode;
       const active = workspaces[page] ? page : raman ? 'raman' : 'matrix';
       return { app: 'PolarisView', type: PROJECT_TYPE, schemaVersion: 1, savedAt: new Date().toISOString(),
-        version: global.POLARISVIEW_VERSION, active, workspaces };
+        version: global.POLARISVIEW_VERSION, active, workspaces,
+        cropLink: raman && matrix ? matrixApp().projectCropLink() : null };
     }
 
     buildSingleSnapshot() {
@@ -836,9 +857,12 @@
           { ...raman.rawMatrix, nativeSpectralMode: raman.nativeSpectralMode });
         if (raman) studio.io.restoreSnapshotPayload(raman, fileName, 'full');
         else studio.clearProjectData();
-        if (applyMatrix) applyMatrix();
-        else matrixApp()?.clearProjectData();
+        if (applyMatrix) {
+          applyMatrix();
+          if (mode === 'project') matrixApp().restoreCropLink(payload.cropLink);
+        } else matrixApp()?.clearProjectData();
         if (single) this.restoreSingleSnapshot(single, 'full');
+        else global.app.dataImportId++;
         this.projectSession = { singleSource: single ? global.app.currentRawPoints : null };
         this.fileProjects.clear();
         this.activeProjectId = this.activeSource = null;
@@ -997,8 +1021,12 @@
     }
 
     async buildPortableBlob(buildData) {
-      const blob = new Blob([JSON.stringify(await buildData(), null, 2) + '\n'], { type: 'application/json;charset=utf-8' });
-      requireValid(blob.size <= MAX_ARCHIVE_BYTES, '导出超过 128 MiB，请分别备份较小的项目。');
+      const data = await buildData();
+      const encode = space => new Blob([JSON.stringify(data, null, space) + '\n'], { type: 'application/json;charset=utf-8' });
+      let blob = encode(2);
+      // Deeply nested spectra can exceed the file limit solely because of indentation.
+      if (blob.size > MAX_ARCHIVE_BYTES) blob = encode(0);
+      requireValid(blob.size <= MAX_ARCHIVE_BYTES, '文件超过 128 MiB，无法完整保存。');
       return blob;
     }
 
@@ -1059,6 +1087,7 @@
     }
 
     async saveWorkspaceFile({ saveAs = false, title = '', note = null } = {}) {
+      this.assertImportsComplete();
       const mode = this.detectActiveProjectContext();
       requireValid(mode, '当前没有可保存的数据项目。');
       const before = this.captureSources();

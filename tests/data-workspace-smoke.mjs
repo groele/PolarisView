@@ -539,6 +539,15 @@ try {
     dw('CropLink').click();
     await sleep(100);
     const relinked = Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9;
+    const projectApi = window.ProjectArchive;
+    const linkedRecord = await projectApi.saveCurrentProject('Linked project');
+    const includedTransfer = linkedRecord.payload.workspaces.single?.rawPoints.length===37;
+    dw('CropLink').click();
+    await projectApi.openRecord(linkedRecord,'full');
+    const connectionRestored = dw('CropLink').checked && !dw('CropLinkRow').hidden;
+    await dw('QCropFull').onclick();
+    const connectionWorks = !studio.currentZoomBounds.isCropped;
+    await dw('Undo').onclick();
     document.getElementById('btnWorkspaceRaman').click();
     ra('BtnLoadPlDemo').click();
     await sleep(250);
@@ -572,6 +581,30 @@ try {
       portableProject.workspaces.raman.rawMatrix.shiftAxis.length===pl.shiftAxis.length &&
       portableProject.workspaces.matrix.steps[0].a===general.buildProject().steps[0].a;
     const history = await archive.saveCurrentProject('Both workspaces');
+    const stalled = new win.File(['not data'],'pending.csv');
+    let releaseRead;
+    stalled.arrayBuffer = () => new Promise((_, reject) => { releaseRead = reject; });
+    const loading = general.load(stalled).catch(()=>{});
+    let importGuard = false;
+    try { await archive.saveWorkspaceFile(); } catch(e) {
+      importGuard = e.message.includes('正在导入') && writes===3;
+    }
+    releaseRead(new Error('cancel test import'));
+    await loading;
+    const readingSpectrum = studio.loadFiles([stalled]);
+    let spectrumGuard = false;
+    try { await archive.saveWorkspaceFile(); } catch(e) {
+      spectrumGuard = e.message.includes('正在导入') && writes===3;
+    }
+    releaseRead(new Error('cancel test import'));
+    await readingSpectrum;
+    const readingSingle = window.app.readFiles([stalled]);
+    let singleGuard = false;
+    try { await archive.saveWorkspaceFile(); } catch(e) {
+      singleGuard = e.message.includes('正在导入') && writes===3;
+    }
+    releaseRead(new Error('cancel test import'));
+    await readingSingle;
     dw('QCropMin').setAttribute('aria-invalid','true');
     let blockedHidden = false;
     try { await archive.saveWorkspaceFile(); }
@@ -607,7 +640,7 @@ try {
     window.showSaveFilePicker = oldPicker;
     window.confirm = oldConfirm;
     document.getElementById('btnWorkspaceRaman').click();
-    return {blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {singleGuard,connectionRestored,connectionWorks,includedTransfer,importGuard,spectrumGuard,blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
