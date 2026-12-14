@@ -997,7 +997,7 @@
     }
 
     async buildPortableBlob(buildData) {
-      const blob = new Blob([JSON.stringify(await buildData())], { type: 'application/json;charset=utf-8' });
+      const blob = new Blob([JSON.stringify(await buildData(), null, 2) + '\n'], { type: 'application/json;charset=utf-8' });
       requireValid(blob.size <= MAX_ARCHIVE_BYTES, '导出超过 128 MiB，请分别备份较小的项目。');
       return blob;
     }

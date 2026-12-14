@@ -568,7 +568,7 @@ try {
     workspaceRouter.setMode('knowledge');
     await archive.saveWorkspaceFile();
     const portableProject = JSON.parse(savedText);
-    const sharedFile = writes===3 && picks===1 && firstProject.projectMeta.recordId===portableProject.projectMeta.recordId &&
+    const sharedFile = savedText.charCodeAt(1)===10 && savedText.charCodeAt(savedText.length-1)===10 && savedText.includes('  "app":') && writes===3 && picks===1 && firstProject.projectMeta.recordId===portableProject.projectMeta.recordId &&
       portableProject.workspaces.raman.rawMatrix.shiftAxis.length===pl.shiftAxis.length &&
       portableProject.workspaces.matrix.steps[0].a===general.buildProject().steps[0].a;
     const history = await archive.saveCurrentProject('Both workspaces');
