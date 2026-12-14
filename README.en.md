@@ -104,6 +104,6 @@ Pol.txt                                 Optional measured example
 
 ## Version
 
-Current extension version **v9.4.0**.
+Current extension version **v9.5.0**.
 
 Raman / PL and Data Processing each support independent processing presets and a shared JSON bundle. Import a dataset first, preview the settings, then apply each workspace separately. The bundle excludes raw spectra, calibration and acquisition settings. The last applied recipe survives a workspace clear within the same tab session. Export a file to reuse it in another session. Raman crop bounds affect the display and cropped exports, while Data Processing crops affect calculations too.

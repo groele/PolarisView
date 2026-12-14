@@ -1,7 +1,7 @@
 /**
  * PolarisView Local Project History & Archive Manager (IndexedDB + .polaris.json).
  * Enables saving, searching, reviewing, restoring, exporting, and importing
- * complete Raman/PL and Single-Channel analysis projects for historical traceability.
+ * complete processing projects and single-channel analyses for historical traceability.
  */
 (function (global) {
   'use strict';
@@ -11,6 +11,10 @@
   const STORE_NAME = 'projects';
   const PROJECT_FILE_TYPES = [{ description: 'PolarisView 项目 JSON', accept: { 'application/json': ['.json'] } }];
 
+  const PROJECT_TYPE = 'polarisview_project';
+  const sectionTypes = { raman: 'polarisview_raman_snapshot', matrix: 'polarisview_data_snapshot', single: 'polarisview_single_snapshot' };
+  const labels = { raman: 'Raman / PL', matrix: '数据处理', single: '单通道偏振', project: '完整项目' };
+  const projectMode = mode => ['raman', 'matrix'].includes(mode) ? 'project' : mode;
   const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
   const SPECTRAL_MODES = new Set(['raman_cm', 'pl_nm', 'pl_ev']);
   const WINDOW_METHODS = new Set(['area_local_bg', 'area_min_bg', 'peak_local_bg', 'area_raw']);
@@ -121,6 +125,19 @@
 
   function validateSnapshot(snap) {
     requireValid(isObject(snap) && (snap.app === undefined || snap.app === 'PolarisView'), '无效的 PolarisView 工程文件。');
+    if (snap.type === PROJECT_TYPE) {
+      requireValid(snap.schemaVersion === 1 && isObject(snap.workspaces), '不支持的项目版本。');
+      const parts = snap.workspaces;
+      requireValid(Object.keys(parts).every(k => Object.hasOwn(sectionTypes, k)) &&
+        (parts.raman || parts.matrix) && Object.hasOwn(sectionTypes, snap.active) && parts[snap.active],
+        '项目缺少工作区数据。');
+      for (const [id, type] of Object.entries(sectionTypes)) {
+        const part = parts[id];
+        if (part === null) continue;
+        requireValid(part?.type === type && validateSnapshot(part) === id, labels[id] + ' 快照无效。');
+      }
+      return 'project';
+    }
     // Retired project files remain portable in backups. Never execute their processing settings.
     if (['polarisview_data_snapshot', 'polarisview_matrix_snapshot'].includes(snap.type)) {
       requireValid(snap.schemaVersion === 1 && typeof snap.fileName === 'string' && snap.fileName &&
@@ -288,6 +305,7 @@
       this.activeProjectId = null;
       this.activeSource = null;
       this.fileProjects = new Map();
+      this.projectSession = {};
       this.busy = false;
     }
 
@@ -314,13 +332,58 @@
     }
 
     detectActiveProjectContext() {
-      const mode = global.workspaceRouter?.mode;
-      const ramanHas = Boolean(global.ramanStudio?.rawMatrix);
-      const singleHas = Boolean(global.app?.currentRawPoints?.length);
-      if (mode === 'matrix' && matrixApp()?.state.rawRows.length) return 'matrix';
-      if (mode === 'raman' && ramanHas) return 'raman';
-      if (mode === 'single' && singleHas) return 'single';
-      return null;
+      if (global.ramanStudio?.rawMatrix || matrixApp()?.state.rawRows.length) return 'project';
+      return global.app?.currentRawPoints?.length ? 'single' : null;
+    }
+
+    // Project identity survives switching pages, changing sheets and filling an empty workspace.
+    // Data identity is checked separately across the asynchronous file picker and hashing.
+    captureSources() {
+      const studio = global.ramanStudio, data = matrixApp()?.state;
+      return {
+        session: this.projectSession, raman: studio?.rawMatrix, reference: studio?.refRawMatrix,
+        book: data?.projectId, rows: data?.rawRows.length ? data.rawRows : null,
+        single: global.app?.currentRawPoints, ramanImport: studio?.primaryImportId,
+        referenceImport: studio?.referenceImportId, singleImport: global.app?.dataImportId
+      };
+    }
+
+    checkSources(before) {
+      const now = this.captureSources();
+      requireValid(Object.keys(before).every(key => now[key] === before[key]), '操作期间数据已切换，请重试。');
+    }
+
+    async prepareSave(before) {
+      this.checkSources(before);
+      const studio = global.ramanStudio;
+      await Promise.all([studio?.rawMatrix?.fingerprintPromise, studio?.refRawMatrix?.fingerprintPromise,
+        global.app?.fingerprintPromise]);
+      this.checkSources(before);
+      if (studio?.rawMatrix) {
+        try { studio.validateProjectDraft?.(); }
+        catch (e) { throw new Error('Raman / PL · ' + e.message); }
+      }
+      try { await matrixApp()?.syncForSave(); }
+      catch (e) { throw new Error('数据处理 · ' + e.message); }
+      this.checkSources(before);
+    }
+
+    includeSingle() {
+      return global.app?.currentRawPoints?.length &&
+        (global.workspaceRouter?.mode === 'single' || this.projectSession.singleSource === global.app.currentRawPoints);
+    }
+
+    buildProjectSnapshot() {
+      const raman = global.ramanStudio?.rawMatrix ? global.ramanStudio.io.buildSnapshotPayload() : null;
+      let matrix = null;
+      try {
+        if (matrixApp()?.state.rawRows.length) matrix = matrixApp().buildProject();
+      } catch (e) { throw new Error('数据处理 · ' + e.message); }
+      const workspaces = { raman, matrix, single: this.includeSingle() ? this.buildSingleSnapshot() : null };
+      const page = global.workspaceRouter?.mode;
+      const active = workspaces[page] ? page : raman ? 'raman' : 'matrix';
+      return { app: 'PolarisView', type: PROJECT_TYPE, schemaVersion: 1, savedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION, active, workspaces };
     }
 
     buildSingleSnapshot() {
@@ -489,17 +552,16 @@
     buildCurrentRecord(customTitle = '', note = '', parentId = null) {
       const ctx = this.detectActiveProjectContext();
       if (!ctx) return null;
-      const payload = ctx === 'matrix' ? matrixApp().buildProject() :
-        ctx === 'raman' ? global.ramanStudio?.io?.buildSnapshotPayload() : this.buildSingleSnapshot();
+      const payload = ctx === 'project' ? this.buildProjectSnapshot() : this.buildSingleSnapshot();
       if (!payload) return null;
-      const fallback = ctx === 'raman' ? 'Raman_Matrix' : payload.metadata?.metaSampleId || 'Single_Channel_Data';
+      const fallback = ctx === 'project' ? 'PolarisView' : payload.metadata?.metaSampleId || 'Single_Channel_Data';
       const { mode, summary } = this.describeSnapshot(payload, fallback);
       const current = this.getFileProject(ctx);
       return {
         id: newId(),
         integrityOrigin: current?.integrityOrigin === 'legacy_unverified' ? 'legacy_unverified' : 'local',
         parentId,
-        title: customTitle.trim() || current?.title || summary.fileName.replace(/\.[^.]+$/, ''),
+        title: customTitle.trim() || current?.title || this.suggestDefaultTitle(),
         note: note === null ? current?.note || '' : note.trim(),
         mode,
         savedAt: payload.savedAt,
@@ -517,9 +579,8 @@
 
     suggestDefaultTitle() {
       const ctx = this.detectActiveProjectContext();
-      if (ctx === 'matrix') return matrixApp().state.fileName.replace(/\.[^.]+$/, '');
-      if (ctx === 'raman') {
-        const fn = global.ramanStudio?.rawMatrix?.fileName || 'Raman_PL_Project';
+      if (ctx === 'project') {
+        const fn = global.ramanStudio?.rawMatrix?.fileName || matrixApp()?.state.fileName || 'PolarisView';
         return fn.replace(/\.[^.]+$/, '');
       }
       if (ctx === 'single') {
@@ -574,7 +635,7 @@
       if (!container) return;
       const q = this.searchTerm.trim().toLowerCase();
       const filtered = this.cache.filter(item => {
-        if (this.filterMode !== 'all' && item.mode !== this.filterMode) return false;
+        if (this.filterMode !== 'all' && item.mode !== this.filterMode && !item.summary?.sections?.includes(this.filterMode)) return false;
         if (!q) return true;
         const hay = `${item.title} ${item.note} ${item.summary?.fileName || ''} ${item.mode}`.toLowerCase();
         return hay.includes(q);
@@ -589,11 +650,13 @@
       for (const item of filtered) {
         const row = document.createElement('div');
         row.className = 'archive-item-card';
-        const modeLabel = item.mode === 'matrix' ? '数据处理' : item.mode === 'raman' ? 'Raman / PL' : '单通道偏振';
+        const modeLabel = labels[item.mode];
         const modeColor = item.mode === 'raman' ? '#2563eb' : '#087168';
         const s = item.summary || {};
         const metaParts = [];
-        if (item.mode === 'raman' || item.mode === 'matrix') {
+        if (item.mode === 'project') {
+          metaParts.push(s.sections.map(id => labels[id]).join(' + '));
+        } else if (item.mode === 'raman' || item.mode === 'matrix') {
           metaParts.push(`${s.rowCount || 0} 点 × ${s.spectrumCount || 0} ${item.mode === 'matrix' ? '列' : '谱'}`);
           if (s.peakCount) metaParts.push(`${s.peakCount} 个峰位窗口`);
           if (Math.abs(s.shiftOffset || 0) > 1e-6) metaParts.push(`Δω ${s.shiftOffset > 0 ? '+' : ''}${Number(s.shiftOffset).toFixed(2)}`);
@@ -649,7 +712,12 @@
           }
           row.append(details);
         }
-        row.querySelector('.btn-archive-open').addEventListener('click', () => this.run('正在校验并恢复项目…', () => this.openRecord(item)));
+        row.querySelector('.btn-archive-open').addEventListener('click', () => {
+          const scope = this.getSelectedImportScope();
+          if (scope === 'full' && projectMode(item.mode) === 'project' && this.detectActiveProjectContext() === 'project' &&
+              !global.confirm('恢复「' + item.title + '」将替换 Raman / PL 和数据处理的当前内容，包括空工作区。未保存的更改将丢失。')) return;
+          this.run('正在校验并恢复项目…', () => this.openRecord(item, scope));
+        });
         row.querySelector('.btn-archive-saveas').addEventListener('click', () => this.run('正在另存项目…', () => this.saveAsRecordFile(item)));
         row.querySelector('.btn-archive-export').addEventListener('click', () => this.run('正在校验并导出项目…', () => this.exportRecordFile(item)));
         row.querySelector('.btn-archive-del').addEventListener('click', () => this.run('正在删除历史记录…', async () => {
@@ -668,14 +736,23 @@
     }
 
     getActiveSource(mode) {
-      if (mode === 'matrix') return matrixApp()?.state.rawRows;
-      return mode === 'raman' ? global.ramanStudio?.rawMatrix : global.app?.currentRawPoints;
+      return projectMode(mode) === 'project' ? this.projectSession : global.app?.currentRawPoints;
     }
 
     validateForRestore(snap, scope) {
       const mode = validateSnapshot(snap);
       requireValid(snap.type !== 'polarisview_matrix_snapshot', '旧版二维滤波工程可继续备份和导出。请用 8.1 打开并导出原始矩阵，在新工作台重新映射。');
       requireValid(['full', 'params_only', 'windows_only'].includes(scope), '打开范围无效。');
+      if (mode === 'project') {
+        const parts = snap.workspaces;
+        if (scope !== 'full') {
+          requireValid(parts.raman, '该项目没有 Raman / PL 数据，数据处理请使用完整恢复。');
+          this.validateForRestore(parts.raman, scope);
+        } else {
+          for (const part of Object.values(parts)) if (part) this.validateForRestore(part, scope);
+        }
+        return mode;
+      }
       if (mode === 'matrix') {
         requireValid(scope === 'full', '数据处理项目请使用完整恢复。');
         return mode;
@@ -719,7 +796,9 @@
     async openRecord(record, explicitScope = null) {
       try {
         const scope = explicitScope || this.getSelectedImportScope();
+        const before = this.captureSources();
         await this.verifyIntegrity(record.payload, record.payloadSha256);
+        this.checkSources(before);
         await this.applyRecord(record, scope);
         return true;
       } catch (error) {
@@ -733,8 +812,8 @@
       await this.restoreProject(record.payload, mode, scope, record.summary.fileName);
       if (scope === 'full') {
         this.activeProjectId = record.id;
-        this.activeSource = this.getActiveSource(mode);
-        this.fileProjects.delete(mode);
+        this.activeSource = this.getActiveSource(projectMode(mode));
+        this.fileProjects.delete(projectMode(mode));
       }
       document.getElementById('projectArchiveDialog')?.close();
       this.announce('已' + this.getScopeLabel(scope) + '：' + record.title +
@@ -743,29 +822,32 @@
     }
 
     async restoreProject(payload, mode, scope, fileName) {
-      if (mode === 'matrix') {
-        const frame = document.querySelector('#matrixFilterStage iframe');
-        global.workspaceRouter.setMode('matrix');
-        if (!matrixApp()?.ready) {
-          await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-              frame.removeEventListener('load', loaded);
-              reject(new Error('数据处理工作区加载超时。'));
-            }, 10000);
-            function loaded() {
-              clearTimeout(timer);
-              resolve();
-            }
-            frame.addEventListener('load', loaded, { once: true });
-          });
-        }
-        requireValid(matrixApp()?.ready, '数据处理工作区未就绪。');
-        matrixApp().restoreProject(payload);
+      if (scope === 'full' && projectMode(mode) === 'project') {
+        // Earlier files stored one processing section. The absent section starts empty.
+        const { raman, matrix, single } = mode === 'project' ? payload.workspaces : { [mode]: payload };
+        const before = this.captureSources();
+        if (matrix) await this.ensureMatrix();
+        this.checkSources(before);
+        // Preflight mapping, calculations, chart options and references before replacing either source.
+        const applyMatrix = matrix && matrixApp().prepareProject(matrix);
+        const studio = global.ramanStudio;
+        if (raman?.refRawMatrix) studio.validateReference(
+          { ...raman.refRawMatrix, nativeSpectralMode: raman.refNativeSpectralMode },
+          { ...raman.rawMatrix, nativeSpectralMode: raman.nativeSpectralMode });
+        if (raman) studio.io.restoreSnapshotPayload(raman, fileName, 'full');
+        else studio.clearProjectData();
+        if (applyMatrix) applyMatrix();
+        else matrixApp()?.clearProjectData();
+        if (single) this.restoreSingleSnapshot(single, 'full');
+        this.projectSession = { singleSource: single ? global.app.currentRawPoints : null };
+        this.fileProjects.clear();
+        this.activeProjectId = this.activeSource = null;
+        global.workspaceRouter.setMode(mode === 'project' ? payload.active : mode);
         return;
       }
-      if (mode === 'raman') {
-        global.ramanStudio.io.restoreSnapshotPayload(payload, fileName, scope);
-        if (scope === 'full') global.app.dataImportId++;
+      if (mode === 'project' || mode === 'raman') {
+        global.ramanStudio.io.restoreSnapshotPayload(mode === 'project' ? payload.workspaces.raman : payload, fileName, scope);
+        mode = 'raman';
       } else {
         this.restoreSingleSnapshot(payload, scope);
         if (scope === 'full') global.ramanStudio.primaryImportId++;
@@ -773,7 +855,28 @@
       global.workspaceRouter?.setMode(mode);
     }
 
+    async ensureMatrix() {
+      if (matrixApp()?.ready) return;
+      const frame = document.querySelector('#matrixFilterStage iframe');
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          frame.removeEventListener('load', loaded);
+          reject(new Error('数据处理工作区加载超时。'));
+        }, 10000);
+        function loaded() {
+          if (frame.contentDocument?.URL === 'about:blank') return;
+          frame.removeEventListener('load', loaded);
+          clearTimeout(timer);
+          resolve();
+        }
+        frame.addEventListener('load', loaded);
+        if (!frame.hasAttribute('src')) frame.src = frame.dataset.src;
+      });
+      requireValid(matrixApp()?.ready, '数据处理工作区未就绪。');
+    }
+
     restoredImageNotice(payload, scope) {
+      payload = payload.workspaces?.single || payload;
       return scope === 'full' && payload.overlayImageName ? '。请重新载入底图 ' + payload.overlayImageName : '';
     }
 
@@ -785,9 +888,7 @@
     }
 
     async openProjectFile(file, handle = null) {
-      const matrixRows = matrixApp()?.state.rawRows;
-      const ramanImport = global.ramanStudio?.primaryImportId;
-      const singleImport = global.app?.dataImportId;
+      const before = this.captureSources();
       const bytes = await readArchiveBytes(file);
       const { data, integrity } = await this.checkArchiveEnvelope(parseArchive(bytes));
       requireValid(data.type !== 'polarisview_archive_bundle', '这是历史库备份包。请在「历史项目」中选择「导入到历史库」。');
@@ -795,17 +896,17 @@
       requireValid(projectMeta == null || isObject(projectMeta), '归档描述无效。');
       const mode = this.validateForRestore(payload, 'full');
       const fileHash = handle ? await sha256(bytes) : null;
-      requireValid(ramanImport === global.ramanStudio?.primaryImportId && singleImport === global.app?.dataImportId,
-        '读取期间有新的数据操作，请重新打开项目文件。');
-
-      requireValid(mode !== 'matrix' || matrixRows === matrixApp()?.state.rawRows, '读取期间矩阵已切换，请重新打开项目。');
-      const current = mode === 'matrix' ? matrixApp()?.state.fileName : mode === 'raman'
-        ? global.ramanStudio.rawMatrix?.fileName || (global.ramanStudio.rawMatrix && '当前光谱矩阵')
-        : global.app.currentRawPoints?.length && (global.app.sourceMetadata?.fileName || '当前偏振序列');
+      this.checkSources(before);
+      const target = projectMode(mode);
+      const singleName = global.app.currentRawPoints?.length && (global.app.sourceMetadata?.fileName || '当前偏振序列');
+      const current = target === 'project' ? [
+        before.raman && (before.raman.fileName || '当前光谱矩阵'), matrixApp()?.state.fileName,
+        payload.workspaces?.single && singleName
+      ].filter(Boolean).join('、') : singleName;
       const title = (typeof projectMeta?.title === 'string' && projectMeta.title.trim()) ||
         file.name.replace(/\.polaris\.json$|\.json$/i, '');
       if (current && !global.confirm('打开「' + title + '」将替换' +
-        (mode === 'matrix' ? '数据处理' : mode === 'raman' ? ' Raman / PL ' : '单通道偏振') + '工作区当前数据「' + current +
+        (target === 'project' ? '项目内各' : labels[mode]) + '工作区当前数据「' + current +
         '」。如需保留当前工作，请先取消并保存。')) {
         this.announce('已取消打开项目文件。');
         return false;
@@ -817,8 +918,8 @@
         this.activeSource = null;
       }
       const integrityOrigin = !integrity || projectMeta?.integrityOrigin === 'legacy_unverified' ? 'legacy_unverified' : 'verified_file';
-      this.fileProjects.set(mode, {
-        source: this.getActiveSource(mode), name: file.name, handle, fileHash, title,
+      this.fileProjects.set(target, {
+        source: this.getActiveSource(target), name: file.name, handle, fileHash, title,
         note: typeof projectMeta?.note === 'string' ? projectMeta.note : '',
         originId: typeof projectMeta?.recordId === 'string' ? projectMeta.recordId : null,
         parentId: typeof projectMeta?.parentId === 'string' ? projectMeta.parentId : null,
@@ -912,13 +1013,14 @@
       requireValid(currentHash === expectedHash, '原项目文件已在外部修改。请选择「另存为」，或重新打开原文件。');
     }
 
-    async writeFileHandle(handle, blob, expectedHash = null) {
+    async writeFileHandle(handle, blob, expectedHash = null, sources = null) {
       await this.checkFileVersion(handle, expectedHash);
       let writable;
       try {
         writable = await handle.createWritable({ mode: 'exclusive' });
         await writable.write(blob);
         await this.checkFileVersion(handle, expectedHash);
+        if (sources) this.checkSources(sources);
         await writable.close();
       } catch (error) {
         try { await writable?.abort(); } catch {}
@@ -951,6 +1053,7 @@
     }
 
     getFileProject(mode) {
+      mode = projectMode(mode);
       const entry = this.fileProjects.get(mode);
       return entry?.source === this.getActiveSource(mode) ? entry : null;
     }
@@ -958,6 +1061,7 @@
     async saveWorkspaceFile({ saveAs = false, title = '', note = null } = {}) {
       const mode = this.detectActiveProjectContext();
       requireValid(mode, '当前没有可保存的数据项目。');
+      const before = this.captureSources();
       const source = this.getActiveSource(mode);
       const current = this.getFileProject(mode);
       const initialTitle = title.trim() || current?.title || this.suggestDefaultTitle();
@@ -980,33 +1084,31 @@
         return false;
       }
 
-      if (mode === 'raman') {
-        await Promise.all([source?.fingerprintPromise, global.ramanStudio?.refRawMatrix?.fingerprintPromise]);
-      } else {
-        await global.app?.fingerprintPromise;
-      }
-      requireValid(this.detectActiveProjectContext() === mode && this.getActiveSource(mode) === source,
-        '保存期间当前数据已切换，请重试。');
+      await this.prepareSave(before);
 
       const record = this.buildCurrentRecord(title, note);
       requireValid(record, '当前没有可保存的数据项目。');
-      record.originId = updateExisting ? current.originId || record.id : record.id;
-      record.parentId = updateExisting ? current.parentId : current?.originId || null;
+      const continuing = !saveAs && current;
+      record.originId = continuing ? current.originId || record.id : record.id;
+      record.parentId = continuing ? current.parentId : current?.originId || null;
       if (current?.integrityOrigin === 'legacy_unverified') record.integrityOrigin = current.integrityOrigin;
       const blob = await this.buildPortableBlob(() => this.buildPortableRecord(record));
-      requireValid(this.getActiveSource(mode) === source, '保存期间当前数据已切换，请重试。');
+      this.checkSources(before);
       const name = handle?.name || suggestedName;
       if (!handle) {
         this.downloadFile(blob, name);
-        if (!updateExisting) this.fileProjects.set(mode, { source, name, handle: null, title: record.title, note: record.note,
+        this.fileProjects.set(mode, { source, name, handle: null, title: record.title, note: record.note,
           originId: record.originId, parentId: record.parentId, integrityOrigin: record.integrityOrigin });
       } else {
         const fileHash = await sha256(await blob.arrayBuffer());
-        await this.writeFileHandle(handle, blob, updateExisting ? current.fileHash : null);
+        this.checkSources(before);
+        await this.writeFileHandle(handle, blob, updateExisting ? current.fileHash : null, before);
         this.fileProjects.set(mode, { source, name, handle, fileHash, title: record.title, note: record.note,
           originId: record.originId, parentId: record.parentId, integrityOrigin: record.integrityOrigin });
-        this.announce('已保存项目文件：' + name);
+        const included = record.summary.sections?.map(id => labels[id]).join(' + ');
+        this.announce('已保存项目文件：' + name + (included ? ' · ' + included : ''));
       }
+      if (record.payload.workspaces?.single) source.singleSource = before.single;
       if (document.getElementById('projectArchiveDialog')?.open) this.syncDialogSaveState(false);
       return true;
     }
@@ -1037,6 +1139,13 @@
 
     describeSnapshot(snap, fallbackName) {
       const mode = validateSnapshot(snap);
+      if (mode === 'project') {
+        const sections = Object.keys(sectionTypes).filter(id => snap.workspaces[id]);
+        const { raman, matrix, single } = snap.workspaces;
+        const names = [raman && (raman.rawMatrix.fileName || 'Raman / PL'), matrix?.fileName,
+          single && (single.sourceMetadata?.fileName || '单通道偏振')].filter(Boolean);
+        return { mode, summary: { sections, fileName: names.join(' · ') } };
+      }
       if (mode === 'matrix') {
         const rows = snap.sheets.find(sheet => sheet.name === snap.activeSheetName).rows;
         return { mode, summary: {
@@ -1142,7 +1251,7 @@
       const btnSaveAs = document.getElementById('btnArchiveSaveAs');
       const btnSaveAndDownload = document.getElementById('btnArchiveSaveDownload');
       const existingActive = this.activeProjectId
-        ? this.cache.find(r => r.id === this.activeProjectId && r.mode === ctx && this.activeSource === this.getActiveSource(ctx))
+        ? this.cache.find(r => r.id === this.activeProjectId && projectMode(r.mode) === ctx && this.activeSource === this.getActiveSource(ctx))
         : null;
 
       if (ctx) {
@@ -1150,8 +1259,10 @@
         if (resetFields && titleInput) titleInput.value = existingActive?.title || fileProject?.title || this.suggestDefaultTitle();
         if (resetFields && noteInput) noteInput.value = existingActive?.note ?? fileProject?.note ?? '';
         if (ctxHint) {
-          const baseHint = ctx === 'matrix' ? `当前待保存：数据处理 (${matrixApp().state.fileName})` : ctx === 'raman'
-            ? `当前待保存：Raman / PL 光谱矩阵 (${global.ramanStudio.rawMatrix.fileName || '未命名'})`
+          const baseHint = ctx === 'project'
+            ? ['Raman / PL（' + (global.ramanStudio?.rawMatrix?.fileName || '空') + '）',
+              '数据处理（' + (matrixApp()?.state.fileName || '空') + '）',
+              this.includeSingle() ? '单通道偏振' : ''].filter(Boolean).join(' + ')
             : `当前待保存：单通道偏振数据 (${global.app.sourceMetadata?.fileName || '当前序列'})`;
           const locations = [
             existingActive ? '历史记录「' + existingActive.title + '」' : '',
@@ -1214,14 +1325,9 @@
     async saveCurrentProject(title = '', note = '', alsoDownload = false, parentId = null) {
       const ctx = this.detectActiveProjectContext();
       const source = this.getActiveSource(ctx);
-      if (ctx === 'raman') {
-        await Promise.all([source?.fingerprintPromise, global.ramanStudio?.refRawMatrix?.fingerprintPromise]);
-      } else if (ctx === 'single') {
-        await global.app?.fingerprintPromise;
-      }
-      requireValid(this.detectActiveProjectContext() === ctx && this.getActiveSource(ctx) === source,
-        '生成快照时当前数据已切换，请重试。');
-      if (parentId) requireValid(this.cache.some(row => row.id === parentId && row.mode === ctx) &&
+      const before = this.captureSources();
+      await this.prepareSave(before);
+      if (parentId) requireValid(this.cache.some(row => row.id === parentId && projectMode(row.mode) === ctx) &&
         this.activeSource === source, '当前数据已更换，请另存为新项目。');
       const record = this.buildCurrentRecord(title, note, parentId);
       requireValid(record, '当前没有可保存的数据项目。');
@@ -1230,7 +1336,9 @@
       record.summary.approxBytes = new Blob([json]).size;
       requireValid(record.summary.approxBytes < MAX_ARCHIVE_BYTES, '工程快照超过 128 MiB。');
       record.payloadSha256 = await sha256(json);
+      this.checkSources(before);
       await this.store.put(record);
+      if (record.payload.workspaces?.single) source.singleSource = before.single;
       this.activeProjectId = record.id;
       this.activeSource = source;
       const warning = await this.refreshAfterCommit();
@@ -1274,10 +1382,7 @@
         }
         if (mode === 'saveas') return this.saveWorkspaceFile({ saveAs: true, title, note });
         if (mode === 'download') {
-          const ctx = this.detectActiveProjectContext();
-          const source = this.getActiveSource(ctx);
-          await Promise.all([source?.fingerprintPromise, ctx === 'single' ? global.app?.fingerprintPromise : undefined]);
-          requireValid(this.detectActiveProjectContext() === ctx && this.getActiveSource(ctx) === source, '当前数据已切换，请重试。');
+          await this.prepareSave(this.captureSources());
           const record = this.buildCurrentRecord(title, note);
           requireValid(record, '当前没有可保存的数据项目。');
           return this.exportRecordFile(record);
@@ -1301,7 +1406,7 @@
 
       document.getElementById('projectArchiveImportScope')?.addEventListener('change', event => {
         const notes = {
-          full: '完整恢复会替换目标工作区数据。',
+          full: '完整恢复会同时还原 Raman / PL 和数据处理，项目中为空的工作区也会清空。',
           params_only: '保留当前数据。光谱项目须与当前横轴单位一致。',
           windows_only: '替换当前光谱峰位窗口。要求横轴单位一致，保留当前校准和预处理。'
         };

@@ -1212,6 +1212,7 @@
     );
     bindCrop(null);
     book = b;
+    state.projectId = crypto.randomUUID();
     autoFullRange = fullRange;
     state.fileName = b.fileName;
     $('Mode').value = b.origin?.mode || 'none';
@@ -2445,7 +2446,7 @@
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
         ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.4.0'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.5.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2729,7 +2730,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.4.0',
+      version: parent.POLARISVIEW_VERSION || '9.5.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -2755,7 +2756,7 @@
       ],
     });
   }
-  function restoreProject(payload) {
+  function prepareProject(payload) {
     const p = structuredClone(payload);
     const index = p.sheets.findIndex((t) => t.name === p.activeSheetName);
     D.check(
@@ -2818,6 +2819,12 @@
           )),
       '缩放范围无效',
     );
+    return () => restorePreparedProject(p, index);
+  }
+  function restoreProject(payload) {
+    prepareProject(payload)();
+  }
+  function restorePreparedProject(p, index) {
     ++request;
     start(
       { fileName: p.fileName, hash: p.hash, sheets: p.sheets, demo: p.demo, origin: p.origin },
@@ -3349,7 +3356,7 @@
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-          ['Version', parent.POLARISVIEW_VERSION || '9.4.0'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.5.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -3857,7 +3864,37 @@
     state,
     ready: true,
     buildProject,
+    prepareProject,
     restoreProject,
+    clearProjectData() {
+      ++request;
+      ++calculationId;
+      bindCrop(null);
+      book = result = mapping = analysis = pendingSteps = null;
+      steps = []; undo = []; redo = []; pins = [];
+      state.rawRows = [];
+      state.fileName = '';
+      state.projectId = undefined;
+      dirty = true;
+      calculating = previewRaw = false;
+      chart?.clear();
+      for (const k of Object.keys(stageCache)) delete stageCache[k];
+      root.removeAttribute('aria-busy');
+      root.removeAttribute('data-preview');
+      $('Table').replaceChildren();
+      $('Body').hidden = $('Collapse').hidden = $('WorkActions').hidden = true;
+      $('Empty').hidden = false;
+      $('Name').textContent = '';
+      note();
+      sync();
+    },
+    async syncForSave() {
+      if (!cropLink || !$('CropLink').checked) return;
+      D.check(!dirty && !calculating && !invalidDraft() && !root.querySelector('[data-editing]'),
+        '请先完成参数编辑、映射或计算');
+      await pullCrop();
+      D.check(!cropLink || $('CropLink').checked, '联动区间未能应用，请检查计算范围后再保存');
+    },
     load,
     compute,
     get result() {

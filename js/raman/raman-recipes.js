@@ -229,6 +229,13 @@ document.addEventListener('DOMContentLoaded', () => {
       baselineClamp:false, stokesOnly:spec.defaultStokesOnly, rayleighEnabled:spec.defaultRayleigh,
       rayleighMin:-50, rayleighMax:50}});
   });
+  s.clearProjectRecipe = () => {
+    raw = last = null;
+    revision++;
+    undo.length = redo.length = 0;
+    update();
+  };
+  s.validateProjectDraft = read;
   recipes.register('raman', {read, preview, loaded:()=>!!s.matrix, update});
   update();
 });

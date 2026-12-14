@@ -31,6 +31,7 @@ class RamanStudioApp {
     this.toastTimer = null;
 
     this.spectrumChart = null;
+    this.emptyPreview = [...document.getElementById('ramanPreviewContainer').childNodes];
     this.previewCharts = [];
     this.previewChartOptions = new Map();
     this.previewResizeObserver = null;
@@ -1076,6 +1077,46 @@ class RamanStudioApp {
   loadPastedText(text, sourceName = '粘贴文本数据', source = null) { return this.io?.loadPastedText(text, sourceName, source); }
   readWorkbookMatrix(book, fileName, selectedSheet) { return this.io?.readWorkbookMatrix(book, fileName, selectedSheet); }
   applyWorkbook(book, fileName, selectedSheet, source) { return this.io?.applyWorkbook(book, fileName, selectedSheet, source); }
+
+  clearProjectData() {
+    this.primaryImportId++;
+    this.clearReference();
+    this.rawMatrix = this.matrix = this.workbook = this.summary = null;
+    this._lastRawMatrixRef = this._lastRefRawMatrixRef = this._lastPreprocessSig = null;
+    this.preBaselineMatrix = this.preBaselineSummary = null;
+    this.lastShiftOffset = 0;
+    this.previewResizeObserver?.disconnect();
+    this.currentZoomBounds = this.spectrumZoomRange = this.activeWindowId = null;
+    this.windows = [];
+    this.extractedList = [];
+    this.lastSiCalibInfo = null;
+    if (this.calibration) this.calibration.lastSiCalibInfo = null;
+    this.disposePreviewCharts();
+    this.spectrumChart?.clear();
+    if (this.charts) this.charts.intensitySource = null;
+    const el = id => document.getElementById('raman' + id);
+    el('SheetSelect').replaceChildren();
+    el('SheetField').style.display = 'none';
+    el('InputCropMin').value = el('InputCropMax').value = '';
+    el('CropBadge').textContent = '全范围';
+    el('DatasetStatus').textContent = '未加载光谱矩阵';
+    el('SpectrumHint').textContent = '请导入、粘贴或载入演示光谱';
+    el('SiCalibStatus').textContent = '';
+    el('PreviewContainer').replaceChildren(...this.emptyPreview);
+    el('IntensityControls').hidden = true;
+    el('InputShiftOffset').value = '0';
+    el('SummaryBody').replaceChildren();
+    for (const name of ['AddWindow','AutoPeaks','SavePreset','LoadPreset','Brush','CalibSi','LoadRef',
+      'ResetZoom','ExportCsv','ExportExcel','ExportExcelSidebar','ExportMatrixTop','GenerateReport',
+      'ExportMatrixXlsx','ExportMatrixCsv','SendToMatrix','ExportMatrixXlsxPreproc','ExportMatrixCsvPreproc',
+      'ExportSnapshot','ExportMontage']) {
+      const button = el('Btn' + name);
+      if (button) button.disabled = true;
+    }
+    this.renderWindowList();
+    this.renderSummaryTable();
+    this.clearProjectRecipe?.();
+  }
 
   clearReference() {
     this.referenceImportId++;

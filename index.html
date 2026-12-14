@@ -56,8 +56,8 @@
         <button id="workspaceGuide" class="btn btn-secondary btn-sm" type="button" hidden>相关知识</button>
         <div class="project-file-actions" role="group" aria-label="项目文件">
           <button id="btnOpenProjectFile" class="btn btn-secondary btn-sm" type="button" data-open-project-file aria-keyshortcuts="Control+O Meta+O" title="从任意文件夹打开单个 .polaris.json 项目">打开项目文件</button>
-          <button id="btnSaveProjectArchive" data-save-project-file class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+S Meta+S" title="保存当前项目文件">保存项目</button>
-          <button id="btnSaveProjectAs" class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+Shift+S Meta+Shift+S" title="将当前项目另存为文件">另存为</button>
+          <button id="btnSaveProjectArchive" data-save-project-file class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+S Meta+S" title="保存项目，自动包含已载入的 Raman / PL 和数据处理数据">保存项目</button>
+          <button id="btnSaveProjectAs" class="btn btn-secondary btn-sm" type="button" aria-keyshortcuts="Control+Shift+S Meta+Shift+S" title="将项目及两个处理工作区的数据另存为文件">另存为</button>
         </div>
         <button id="btnOpenProjectArchive" class="btn btn-secondary btn-sm" type="button" title="打开本地历史项目库">历史项目<span id="projectArchiveCountBadge" class="archive-count-badge" hidden></span></button>
         <details id="workspaceExports" class="workspace-exports">
@@ -2832,7 +2832,7 @@
       </header>
 
       <section id="projectArchiveSaveSection" class="archive-section" aria-labelledby="archiveSaveTitle">
-        <h3 id="archiveSaveTitle">保存当前工作区</h3>
+        <h3 id="archiveSaveTitle">保存项目</h3>
         <p id="projectArchiveCtxHint">载入数据后可保存工程快照。</p>
         <div class="archive-fields">
           <label>项目名称<input id="projectArchiveTitleInput" type="text" class="input-text" maxlength="120" placeholder="样品、温度或扫描批次"></label>
@@ -2863,11 +2863,12 @@
             <option value="windows_only">仅替换峰位窗口</option>
           </select>
         </div>
-        <p id="archiveRestoreHelp">完整恢复会替换目标工作区数据。</p>
+        <p id="archiveRestoreHelp">完整恢复会同时还原 Raman / PL 和数据处理，项目中为空的工作区也会清空。</p>
         <div class="archive-filters">
           <input id="projectArchiveSearch" type="search" class="input-text" placeholder="搜索项目、备注或来源文件" aria-label="搜索历史项目">
           <select id="projectArchiveFilter" class="select-input" aria-label="筛选工作区类型">
             <option value="all">全部类型</option>
+            <option value="project">完整项目</option>
             <option value="matrix">数据处理</option>
             <option value="raman">Raman / PL</option>
             <option value="single">单通道偏振</option>

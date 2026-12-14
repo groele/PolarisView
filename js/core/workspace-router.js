@@ -275,6 +275,13 @@ class WorkspaceRouter {
       const doc = frame.contentDocument;
       if (!doc || doc.URL === 'about:blank') return;
       syncTheme(document.body.dataset.theme || 'light');
+      // Keyboard events inside the reference/tool frames do not bubble to the project toolbar.
+      if (mode !== 'matrix') doc.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey) ||
+            event.key.toLowerCase() !== 's' || doc.querySelector('dialog[open]')) return;
+        event.preventDefault();
+        if (!event.repeat) document.getElementById(event.shiftKey ? 'btnSaveProjectAs' : 'btnSaveProjectArchive').click();
+      });
       deliverPending();
       if (mode === 'matrix') frame.contentWindow?.PolarisData?.app?.onParentActivate?.();
       doc.addEventListener('click', event => {
@@ -413,5 +420,5 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '9.4.0';
+window.POLARISVIEW_VERSION = '9.5.0';
 window.workspaceRouter = new WorkspaceRouter();

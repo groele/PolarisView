@@ -174,7 +174,7 @@ try {
     const genericProject = genericRestore && general.result.log.length === 1 &&
       general.buildProject().params.xUnit === 's' && general.buildProject().demo;
     const before = general.state.rawRows;
-    const damaged = structuredClone(genericRecord.payload);
+    const damaged = structuredClone(genericRecord.payload.workspaces.matrix);
     damaged.params.x = 100;
     let badGeneric = false;
     try { general.restoreProject(damaged); } catch { badGeneric = before === general.state.rawRows; }
@@ -545,7 +545,69 @@ try {
     btn.click();
     const detached = dw('CropLinkRow').hidden && Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9;
     document.getElementById('btnWorkspaceRaman').click();
-    return {cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    const archive = window.ProjectArchive;
+    const oldPicker = window.showSaveFilePicker, oldConfirm = window.confirm;
+    let picks = 0, writes = 0, savedText;
+    const handle = {
+      name:'both.polaris.json',
+      getFile: async () => new File([savedText], 'both.polaris.json'),
+      createWritable: async () => {
+        let pending;
+        return {
+          write: async blob => { pending = await blob.text(); },
+          close: async () => { savedText = pending; writes++; }
+        };
+      }
+    };
+    window.showSaveFilePicker = async () => { picks++; return handle; };
+    window.confirm = () => true;
+    await archive.saveWorkspaceFile({saveAs:true});
+    const firstProject = JSON.parse(savedText);
+    btn.click();
+    await archive.saveWorkspaceFile();
+    workspaceRouter.setMode('knowledge');
+    await archive.saveWorkspaceFile();
+    const portableProject = JSON.parse(savedText);
+    const sharedFile = writes===3 && picks===1 && firstProject.projectMeta.recordId===portableProject.projectMeta.recordId &&
+      portableProject.workspaces.raman.rawMatrix.shiftAxis.length===pl.shiftAxis.length &&
+      portableProject.workspaces.matrix.steps[0].a===general.buildProject().steps[0].a;
+    const history = await archive.saveCurrentProject('Both workspaces');
+    dw('QCropMin').setAttribute('aria-invalid','true');
+    let blockedHidden = false;
+    try { await archive.saveWorkspaceFile(); }
+    catch(e) { blockedHidden = e.message.includes('数据处理') && writes===3; }
+    dw('QCropMin').removeAttribute('aria-invalid');
+    const invalid = structuredClone(history.payload);
+    invalid.workspaces.matrix.params.x=99999;
+    const oldRaw = studio.rawMatrix, oldResult = general.result;
+    const jointPreflight = !await archive.openRecord({...history,payload:invalid,payloadSha256:undefined},'full') &&
+      oldRaw===studio.rawMatrix && oldResult===general.result;
+    await archive.openRecord(genericRecord,'full');
+    const emptySlot = !studio.rawMatrix && !studio.matrix && general.buildProject().params.xUnit==='s';
+    await archive.openProjectFile(await handle.getFile(),handle);
+    const jointRestored = studio.spectralMode==='pl_ev' && studio.rawMatrix.shiftAxis.length===pl.shiftAxis.length &&
+      general.buildProject().activeSheetName===portableProject.workspaces.matrix.activeSheetName &&
+      Math.abs(dw('QCropMin').valueAsNumber-1.512345)<1e-9;
+    const jointHistory = await archive.openRecord(history,'full') && general.buildProject().params.xUnit==='eV' &&
+      studio.rawMatrix.shiftAxis.length===pl.shiftAxis.length;
+    await archive.openRecord(genericRecord,'full');
+    await archive.saveWorkspaceFile({saveAs:true});
+    const oneSide = JSON.parse(savedText);
+    document.getElementById('btnWorkspaceRaman').click();
+    ra('BtnLoadDemo').click();
+    await sleep(180);
+    await archive.saveWorkspaceFile();
+    const filled = JSON.parse(savedText);
+    const sameProject = picks===2 && writes===5 && oneSide.workspaces.raman===null &&
+      filled.projectMeta.recordId===oneSide.projectMeta.recordId && !!filled.workspaces.raman && !!filled.workspaces.matrix;
+    const singleSide = { ...filled, workspaces:{ ...filled.workspaces, matrix:null } };
+    delete singleSide.integrity;
+    await archive.openProjectFile(new File([JSON.stringify(singleSide)],'only-raman.polaris.json'));
+    const emptyMatrix = !general.state.rawRows.length && !general.result && !!studio.rawMatrix;
+    window.showSaveFilePicker = oldPicker;
+    window.confirm = oldConfirm;
+    document.getElementById('btnWorkspaceRaman').click();
+    return {blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
@@ -556,6 +618,16 @@ try {
   result.sessionParams = await evalJs("!!(ProcessingRecipes.get('raman')?.recipe?.windows?.length && ProcessingRecipes.get('matrix')?.pending)");
   result.globalClear = await evalJs("(!!window.workspaceRouter?.freshStart && workspaceRouter.mode==='raman' && !window.app.currentRawPoints.length && !window.ramanStudio.matrix?.rowCount)");
   result.reimport = await evalJs("(async()=>{document.getElementById('btnWorkspaceMatrix').click(); const win=document.querySelector('#matrixFilterStage iframe').contentWindow; for(let i=0;i<60&&!win.PolarisData?.app?.ready;i++) await new Promise(r=>setTimeout(r,100)); const app=win.PolarisData.app; if(app.result||app.state.rawRows.length)return false; await app.load(new win.File(['X,A\\n1,10\\n2,20\\n3,30'],'again.csv'));return app.result.Y[0][2]===30 && !app.result.log.length})()");
+  result.coldRestore = await evalJs(`(async()=>{
+    const archive = window.ProjectArchive;
+    const record = (await archive.store.list()).find(r=>r.title==='Both workspaces');
+    const frame = document.querySelector('#matrixFilterStage iframe');
+    frame.removeAttribute('src');
+    await new Promise(resolve=>setTimeout(resolve,100));
+    const ok = await archive.openRecord(record,'full');
+    return ok && frame.contentWindow.PolarisData.app.buildProject().params.xUnit==='eV' &&
+      window.ramanStudio.spectralMode==='pl_ev';
+  })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
   console.log('PASS data-workspace-smoke:', JSON.stringify(result));

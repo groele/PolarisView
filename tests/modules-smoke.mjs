@@ -442,7 +442,7 @@ function waitLoad(fr, expectedPath) {
   const safeId = savedPl.id;
   const main = studio.rawMatrix;
   const sourceHash = await archive.sha256(await highPrecision.arrayBuffer());
-  const snapshotsKeepSource = savedPl.payload.rawMatrix.provenance.sources[0].sha256 === sourceHash;
+  const snapshotsKeepSource = savedPl.payload.workspaces.raman.rawMatrix.provenance.sources[0].sha256 === sourceHash;
   const validMatrixFile = new w.File([JSON.stringify(portable)], 'verified.polaris.json');
   const tamperedFile = new w.File([JSON.stringify({ ...portable, spectralMode: 'pl_nm' })], 'tampered.polaris.json');
   let allOrNothing = false;
@@ -454,7 +454,7 @@ function waitLoad(fr, expectedPath) {
   let incompatibleRef = false;
   try { studio.applyRefMatrix(refWrongUnit); } catch { incompatibleRef = !studio.refRawMatrix; }
   const malformed = structuredClone(savedPl.payload);
-  malformed.rawMatrix.spectra[0][0] = null;
+  malformed.workspaces.raman.rawMatrix.spectra[0][0] = null;
   const invalidUnchanged = !await archive.openRecord({ ...savedPl, payloadSha256: undefined, payload: malformed }) && studio.rawMatrix === main;
   const revision = await archive.saveCurrentProject('PL rev2', '', false, safeId);
   const revisionRows = await archive.store.list();
@@ -472,7 +472,7 @@ function waitLoad(fr, expectedPath) {
   const separateCopies = restoredCount === 2 && importedA && importedB &&
     importedA.id !== safeId && importedB.parentId === importedA.id && allCopies.some(row => row.id === safeId);
 
-  const savedX = savedPl.payload.rawMatrix.shiftAxis.slice();
+  const savedX = savedPl.payload.workspaces.raman.rawMatrix.shiftAxis.slice();
   d.getElementById('ramanBtnLoadDemo').click();
   const wrongUnitData = studio.rawMatrix;
   const unitMismatch = !await archive.openRecord(savedPl, 'params_only') && studio.rawMatrix === wrongUnitData;
@@ -511,13 +511,16 @@ function waitLoad(fr, expectedPath) {
   const singleOpened = await archive.openRecord(singleRecord, 'full');
   const singleRoundTrip = singleOpened && w.app.currentRawPoints[0].y === 1.000000000123 &&
     w.app.currentRawText === rawText && w.app.sourceMetadata.fileName === 'Single-source.csv' &&
-    w.app.parserDiagnostics.rejectedLines === singleRecord.payload.parserDiagnostics.rejectedLines &&
-    w.app.analysisId === singleRecord.payload.analysisId && w.app.activeView === 'cartesian' &&
+    w.app.parserDiagnostics.rejectedLines === singleRecord.payload.workspaces.single.parserDiagnostics.rejectedLines &&
+    w.app.analysisId === singleRecord.payload.workspaces.single.analysisId && w.app.activeView === 'cartesian' &&
     d.getElementById('metaSampleId').value === 'sample 01';
 
   const savedRows = await archive.store.list();
   const plText = JSON.stringify(portable);
-  const singleText = JSON.stringify(await archive.buildPortableRecord(singleRecord));
+  // Keep the legacy single-channel file path under test independently of the new project format.
+  const singleText = JSON.stringify(await archive.buildPortableRecord({
+    ...singleRecord, payload: singleRecord.payload.workspaces.single, payloadSha256: undefined
+  }));
   const bundles = new w.File([JSON.stringify(backup)], 'library.polaris-bundle.json');
   const makeHandle = (name, initial) => ({
     name, text: initial, writes: 0, aborts: 0,
@@ -582,7 +585,7 @@ function waitLoad(fr, expectedPath) {
   d.getElementById('btnSaveProjectArchive').click();
   await until(() => !archive.busy && plFileHandle.writes === 1);
   const edited = JSON.parse(plFileHandle.text);
-  const savedInPlace = edited.settings.normalize === false && edited.projectMeta.title === portable.projectMeta.title &&
+  const savedInPlace = edited.workspaces.raman.settings.normalize === false && edited.projectMeta.title === portable.projectMeta.title &&
     edited.projectMeta.note === portable.projectMeta.note && edited.projectMeta.recordId === portable.projectMeta.recordId;
   await archive.checkArchiveEnvelope(edited);
   await archive.saveWorkspaceFile();
