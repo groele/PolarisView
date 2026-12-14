@@ -95,55 +95,48 @@
     if (method !== 'movmean') {
       slidingOrder(y, half, (a, i) => {
         const med = sortedMedian(a), sigma = madScale * sortedMad(a, med);
-        if (sigma > 1e-12 && Math.abs(y[i] - med) > thresh * sigma) mask[i] = 1;
+        const delta = y[i] - med;
+        if (sigma > 0 ? Math.abs(delta) > thresh * sigma :
+          y[i-1] === med && y[i+1] === med && PolarisNumerics.isolatedSpike(y, i, Math.sign(delta))) mask[i] = 1;
       });
       return mask;
     }
     for (let i = 0; i < n; i++) {
       const lo = Math.max(0, i - half);
       const hi = Math.min(n - 1, i + half);
-      const len = hi - lo + 1;
-      let sum = 0;
-      for (let k = lo; k <= hi; k++) sum += y[k];
-      const mu = sum / len;
-      let sq = 0;
-      for (let k = lo; k <= hi; k++) sq += (y[k] - mu) ** 2;
-      const sd = Math.sqrt(sq / Math.max(1, len - 1));
-      if (sd > 1e-12 && Math.abs(y[i] - mu) > thresh * sd) mask[i] = 1;
+      // Estimate dispersion without the point being tested. With the centre
+      // included a 7-point window can never reach the default 3.5 SD threshold.
+      let nRef = 0, mu = 0, m2 = 0;
+      for (let k = lo; k <= hi; k++) {
+        if (k === i) continue;
+        const delta = y[k] - mu;
+        mu += delta / ++nRef;
+        m2 += delta * (y[k] - mu);
+      }
+      const sd = Math.sqrt(Math.max(0, m2) / (nRef - 1));
+      if (nRef >= 2 && Math.abs(y[i] - mu) > thresh * sd * Math.sqrt(1 + 1/nRef) &&
+          PolarisNumerics.isolatedSpike(y, i, Math.sign(y[i] - mu))) mask[i] = 1;
     }
     return mask;
   }
 
-  function despikeWhitakerHayes(y, thresh, m) {
-    const n = y.length;
-    const out = Float64Array.from(y);
-    if (n < 5) return out;
+  function differenceMask(y, thresh, radius) {
+    const n = y.length, mask = new Uint8Array(n);
     const d = new Float64Array(n - 1);
     for (let i = 0; i < n - 1; i++) d[i] = y[i + 1] - y[i];
-    const med = medianOf(d);
-    const devs = new Float64Array(n - 1);
-    for (let i = 0; i < n - 1; i++) devs[i] = Math.abs(d[i] - med);
-    const mad = medianOf(devs);
-    if (mad <= 1e-12) return out;
-    const scale = 0.6744897501960817 / mad;
-    const mask = new Uint8Array(n);
-    const zLim = Math.max(1.5, thresh || 6);
-    for (let i = 0; i < n - 1; i++) {
-      if (Math.abs((d[i] - med) * scale) > zLim) {
-        mask[i] = 1;
-        mask[i + 1] = 1;
-      }
+    const center = medianOf(d);
+    const limit = thresh * 1.482602218505602 * medianOf(d.map(v => Math.abs(v - center)));
+    // Pair the entry and exit gradients. Do not erase both neighbours of a
+    // single bad pixel, or treat the two flanks of a resolved peak as spikes.
+    for (let i = 1; i < n - 1; i++) {
+      const rise = d[i-1] - center, fall = d[i] - center;
+      if (Math.min(Math.abs(rise), Math.abs(fall)) <= limit || Math.sign(rise) === Math.sign(fall)) continue;
+      if (!PolarisNumerics.isolatedSpike(y, i, Math.sign(rise))) continue;
+      const lo = Math.max(0, i-radius), hi = Math.min(n-1, i+radius);
+      const local = y[lo] + (y[hi]-y[lo]) * (i-lo) / (hi-lo);
+      if (Math.sign(rise) * (y[i] - local) > limit / Math.SQRT2) mask[i] = 1;
     }
-    const half = Math.max(1, Math.min(20, Math.round(m || 3)));
-    for (let i = 0; i < n; i++) {
-      if (!mask[i]) continue;
-      let sum = 0, cnt = 0;
-      for (let k = Math.max(0, i - half); k <= Math.min(n - 1, i + half); k++) {
-        if (!mask[k] && Number.isFinite(y[k])) { sum += y[k]; cnt++; }
-      }
-      if (cnt > 0) out[i] = sum / cnt;
-    }
-    return out;
+    return mask;
   }
 
   function detectPositiveSpikes(y, win, thresh) {
@@ -155,7 +148,7 @@
     slidingOrder(y, half, (a, i) => {
       const med = sortedMedian(a);
       const sigma = madScale * sortedMad(a, med);
-      if (sigma > 1e-12 && (y[i] - med) > thresh * sigma) mask[i] = 1;
+      if (y[i] - med > thresh * sigma && PolarisNumerics.isolatedSpike(y, i)) mask[i] = 1;
     });
     return mask;
   }
@@ -173,7 +166,8 @@
       const q1 = percentileOf(buf, 25);
       const q3 = percentileOf(buf, 75);
       const iqr = q3 - q1;
-      if (iqr > 1e-12 && (y[i] > q3 + kMul * iqr || y[i] < q1 - kMul * iqr)) mask[i] = 1;
+      if (iqr > 0 ? y[i] > q3 + kMul * iqr || y[i] < q1 - kMul * iqr :
+        y[i-1] === q1 && y[i+1] === q1 && PolarisNumerics.isolatedSpike(y, i, Math.sign(y[i] - q1))) mask[i] = 1;
     }
     return mask;
   }
@@ -184,29 +178,27 @@
     const fill = fillMethod === 'linear' ? 'linear' : 'pchip';
     let cur = Float64Array.from(y);
     for (let r = 0; r < rounds; r++) {
-      if (mode === 'whitaker') {
-        cur = despikeWhitakerHayes(cur, p1 || 6, p2 || 3);
-      } else {
-        let mask;
-        if (mode === 'posspike') mask = detectPositiveSpikes(cur, p1 || 7, p2 || 3.5);
-        else if (mode === 'iqr') mask = detectIqrOutliers(cur, p1 || 9, p2 || 2.0);
-        else if (mode === 'movmean') mask = detectOutliersColumn(cur, 'movmean', p1 || 7, p2 || 3.5);
-        else if (mode === 'median') mask = detectOutliersColumn(cur, 'median', 7, p1 || 4.0);
-        else mask = detectOutliersColumn(cur, 'movmedian', p1 || 7, p2 || 3.5);
-        let any = false;
-        for (let i = 0; i < mask.length; i++) if (mask[i]) { any = true; break; }
-        if (!any) break;
-        cur = fillMaskedValues(x, cur, mask, fill);
-      }
+      let mask;
+      if (mode === 'whitaker') mask = differenceMask(cur, p1 || 6, p2 || 3);
+      else if (mode === 'posspike') mask = detectPositiveSpikes(cur, p1 || 7, p2 || 3.5);
+      else if (mode === 'iqr') mask = detectIqrOutliers(cur, p1 || 9, p2 || 2.0);
+      else if (mode === 'movmean') mask = detectOutliersColumn(cur, 'movmean', p1 || 7, p2 || 3.5);
+      else if (mode === 'median') mask = detectOutliersColumn(cur, 'median', 7, p1 || 4.0);
+      else mask = detectOutliersColumn(cur, 'movmedian', p1 || 7, p2 || 3.5);
+      // Do not extrapolate from a single side at the boundaries.
+      for (let i = 0; i < mask.length && mask[i]; i++) mask[i] = 0;
+      for (let i = mask.length - 1; i >= 0 && mask[i]; i--) mask[i] = 0;
+      if (!mask.includes(1)) break;
+      cur = fillMaskedValues(x, cur, mask, fill);
     }
     return cur;
   }
 
   const OUTLIER_META = {
     whitaker: {
-      p1: { lbl: '差分 Z 阈值 (2~25)', def: 6, min: 1.5, max: 30, step: 0.5 },
-      p2: { lbl: '邻域修复半宽 (点)', def: 3, min: 1, max: 15, int: true },
-      hint: 'Whitaker-Hayes (2018)：基于一阶差分修正 Z-Score，精准剔除拉曼/PL 宇宙射线尖峰且极少损伤窄特征峰。'
+      p1: { lbl: '差分 Z 阈值 (1.5~30)', def: 6, min: 1.5, max: 30, step: 0.5 },
+      p2: { lbl: '邻域核对半宽 (点)', def: 3, min: 1, max: 15, int: true },
+      hint: '一阶差分修正 Z 值与邻域联合检测。仅修复两侧突变方向相反的孤立点，单像素真峰仍需核对。'
     },
     movmedian: {
       p1: { lbl: '奇数窗口 (点)', def: 7, min: 3, max: 101, int: true, window: true },
@@ -226,7 +218,7 @@
     movmean: {
       p1: { lbl: '奇数窗口 (点)', def: 7, min: 3, max: 101, int: true, window: true },
       p2: { lbl: '标准差阈值倍数', def: 3.5, min: 1, max: 15, step: 0.1 },
-      hint: '滑动均值标准差 + PCHIP 插值：适合高斯噪声背景下的孤立离群点剔除。'
+      hint: '剔除中心点后计算邻域均值与标准差，加上双侧突变检查，仅修复孤立点。'
     },
     median: {
       p1: { lbl: '全局 MAD 阈值', def: 4.5, min: 1, max: 20, step: 0.1 },

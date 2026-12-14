@@ -482,6 +482,41 @@ class XlsxReader {
     return null;
   }
 
+  // Internal handoff: copy numeric columns once. Never round-trip through text or
+  // drop empty columns, and apply exactly the same permutation to X and every Y.
+  static fromProcessedColumns({x, Y, labels, angles, title}, fileName) {
+    if (!Array.isArray(x) || x.length < 3 || !Array.isArray(Y) || !Y.length ||
+        !Array.isArray(labels) || labels.length !== Y.length || !labels.every(v => typeof v === 'string' && v.trim()))
+      throw new Error('光谱矩阵维度或列名不完整。');
+    if ((x.length + (angles ? 1 : 0)) * (Y.length + 1) > 3000000)
+      throw new Error('光谱矩阵超过 300 万个单元格，请拆分后导入。');
+    if (angles != null && (!Array.isArray(angles) || angles.length !== Y.length || !angles.every(Number.isFinite)))
+      throw new Error('Angle_deg 与光谱列不对应。');
+    const descending = x[1] < x[0];
+    const copy = (values, label) => {
+      if (!Array.isArray(values) || values.length !== x.length) throw new Error(label + '长度与横轴不一致。');
+      const out = new Float64Array(x.length);
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        if (!Number.isFinite(v)) throw new Error(label + '第 ' + (i + 1) + ' 点无效，请先处理缺失值。');
+        out[descending ? x.length - i - 1 : i] = v;
+      }
+      return out;
+    };
+    const shiftAxis = copy(x, '横轴');
+    for (let i = 1; i < x.length; i++) {
+      if (shiftAxis[i] <= shiftAxis[i-1]) throw new Error('光谱横轴重复或折返，请先分段处理。');
+    }
+    const spectra = Array.from(Y, (column, j) => copy(column, '第 ' + (j + 1) + ' 列'));
+    return {
+      fileName, hasHeader:true, xAxisHeader:title, columnLabels:labels.slice(), witecMeta:{},
+      rowCount:x.length, spectrumCount:Y.length, isSingleSpectrum:Y.length === 1,
+      shiftAxis, spectra, shiftMin:shiftAxis[0], shiftMax:shiftAxis.at(-1),
+      importDiagnostics: {axisReordered:descending, retainedIntensityColumns:labels.map((_, i) => i + 2),
+        ...(angles ? {columnOpticalAnglesDeg:angles.slice()} : {})},
+    };
+  }
+
   static buildSpectralMatrix(rows, fileName = 'dataset', witecMeta = {}, { allowRepeatedAxis = false } = {}) {
     if (!Array.isArray(rows) || rows.length < 3) {
       throw new Error('数据行数不足（至少需要 3 行光谱数据）');

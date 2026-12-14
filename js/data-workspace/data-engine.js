@@ -15,21 +15,25 @@
     const a = y.filter(finite).sort((u, v) => u - v),
       n = a.length;
     if (!n) return { n: 0, mean: null, sd: null, sem: null, min: null, median: null, max: null };
+    const sum = new PolarisNumerics.Accumulator();
     let mean = 0,
       s = 0;
     a.forEach((v, i) => {
+      sum.add(v);
       const d = v - mean;
       mean += d / (i + 1);
       s += d * (v - mean);
     });
+    if (finite(sum.value)) mean = sum.value / n;
     const sd = n > 1 ? Math.sqrt(s / (n - 1)) : null;
+    check(finite(mean) && (sd === null || finite(sd)), '统计量超出数值范围，请调整强度单位');
     return {
       n,
       mean,
       sd,
       sem: n > 1 ? sd / Math.sqrt(n) : null,
       min: a[0],
-      median: (a[(n - 1) >> 1] + a[n >> 1]) / 2,
+      median: n % 2 ? a[n >> 1] : a[(n >> 1) - 1] / 2 + a[n >> 1] / 2,
       max: a.at(-1),
     };
   }
@@ -41,23 +45,57 @@
   }
   function grid(x) {
     const h = x[1] - x[0];
-    let mono = !!h,
+    let mono = finite(h) && h !== 0,
       uniform = true,
       smoothGrid = !!h,
       prev = h;
     for (let i = 1; i < x.length; i++) {
       const d = x[i] - x[i - 1];
-      if (Math.sign(d) !== Math.sign(h)) mono = false;
+      if (!finite(d) || Math.sign(d) !== Math.sign(h)) mono = false;
       if (Math.abs(d - h) > Math.abs(h) * 1e-6) uniform = false;
       if (i > 1 && Math.abs(d - prev) > Math.max(Math.abs(prev), Math.abs(d)) * 0.05) smoothGrid = false;
       prev = d;
     }
     return { mono, uniform, smoothGrid: mono && smoothGrid };
   }
-  function integral(x, y) {
-    check(y.every(finite), '积分区间有缺失值，请先修复或裁剪');
-    let acc = 0;
-    return y.map((v, i) => (i ? (acc += ((x[i] - x[i - 1]) * (v + y[i - 1])) / 2) : 0));
+  function integral(x, y, totalOnly = false) {
+    check(x.length === y.length && x.length >= 2 && grid(x).mono, '积分需要等长、严格单调的有效坐标');
+    const area = new PolarisNumerics.Accumulator(), out = totalOnly ? null : [0];
+    for (let i = 0; i < x.length; i++) {
+      check(finite(y[i]), '积分区间有缺失值，请先修复或裁剪');
+      if (!i) continue;
+      area.trapezoid(x[i] - x[i - 1], y[i - 1], y[i]);
+      check(finite(area.value), '积分超出数值范围，请调整数据单位');
+      if (out) out.push(area.value);
+    }
+    return out ?? area.value;
+  }
+
+  // Build one interpolation plan per pair of monotone axes, shared by every column.
+  // Walk both axes in the same direction, retaining the target's original order.
+  function linearPlan(x, target) {
+    const direction = x.at(-1) > x[0] ? 1 : -1;
+    const forward = (target.at(-1) > target[0]) === (direction > 0);
+    const index = new Uint32Array(target.length), weight = new Float64Array(target.length);
+    let j = 0;
+    for (let k = 0; k < target.length; k++) {
+      const i = forward ? k : target.length - 1 - k, v = target[i];
+      while (j + 2 < x.length && (v - x[j + 1]) * direction > 0) j++;
+      const t = (v - x[j]) / (x[j + 1] - x[j]);
+      check(finite(t) && t >= 0 && t <= 1, '重采样位置超出实测范围');
+      index[i] = j;
+      weight[i] = t;
+    }
+    return y => {
+      check(y.length === x.length, '光谱与横轴长度不一致');
+      const result = new Array(target.length);
+      for (let i = 0; i < result.length; i++) {
+        const j = index[i], t = weight[i];
+        result[i] = t === 0 ? y[j] : t === 1 ? y[j + 1] : (1 - t) * y[j] + t * y[j + 1];
+        check(finite(result[i]), '重采样结果溢出');
+      }
+      return result;
+    };
   }
   function diff(x, y, second) {
     check(x.length >= 3, '求导需要至少 3 点');
@@ -152,6 +190,7 @@
   }
   for (const [mode, label] of Object.entries({
     sgolay: 'Savitzky–Golay',
+    adaptive: '自适应双窗 SG',
     whittaker: 'Whittaker',
     bilateral: '双边保峰',
     tv: '全变分保边 TV',
@@ -183,13 +222,13 @@
       hint: meta.hint,
     };
   }
-  function filter(y, x, algo, a, b, outBase, stepMeta) {
-    const { mono, uniform, smoothGrid } = grid(x);
+  function filter(y, x, algo, a, b, outBase, stepMeta, axis, sigma) {
+    const { mono, uniform, smoothGrid } = axis;
     check(mono && y.every(finite) && x.length >= 3, '请先处理缺失值、折返及重复坐标，至少需要 3 点');
     check(
       uniform ||
         smoothGrid ||
-        ['loess', 'lowess', 'rloess', 'rlowess', 'imodpoly', 'modpoly', 'poly', 'rubberband', 'linear', 'colPct', 'colMin', 'const'].includes(
+        ['sgolay', 'adaptive', 'loess', 'lowess', 'rloess', 'rlowess', 'imodpoly', 'modpoly', 'poly', 'rubberband', 'linear', 'colPct', 'colMin', 'const'].includes(
           algo.mode,
         ),
       '该算法要求等间距或平滑单调采样，请先重采样',
@@ -211,7 +250,7 @@
       ? MF.outliers.despikeColumn(y, x, algo.mode, a, b, stepMeta?.passes || 1, stepMeta?.fill || 'pchip')
       : algo.baseline
         ? MF.baseline.estimateBaselineCurve(y, x, algo.mode, a, b)
-        : MF.smoothing.smoothColumn(y, x, algo.mode, a, b);
+        : MF.smoothing.smoothColumn(y, x, algo.mode, a, b, algo.mode === 'adaptive' ? sigma(y) : undefined);
     check(values?.length === y.length && values.every(finite), '算法未返回完整有限数值，未应用本步');
     if (algo.baseline && outBase) outBase.push(Array.from(values));
     return Array.from(values, (v, i) => (algo.baseline ? y[i] - v : v));
@@ -274,6 +313,38 @@
     });
     return { x, Y, ids, issues, skipped };
   }
+  // Compare only the input and output of a single step, on the same grid
+  // and in the same units. A review flag never changes the measured data.
+  function inspectFilter(x, y, z, step, j, op, unit, sigma) {
+    const before = sigma(y), after = sigma(z);
+    const smooth = op === 'smooth' || op.startsWith('sm_');
+    const background = op === 'baseline' || op.startsWith('bg_');
+    let n = 0, scale = 0, ss = 0, negative = 0, changed = 0, peak = false;
+    for (let i = 0; i < y.length; i++) {
+      if (!finite(y[i]) || !finite(z[i])) continue;
+      const d = y[i] - z[i], a = Math.abs(d);
+      check(finite(a), '处理差值溢出，请先缩放强度');
+      n++;
+      if (a) {
+        changed++;
+        if (a > scale) { ss = 1 + ss * (scale / a) ** 2; scale = a; }
+        else ss += (a / scale) ** 2;
+      }
+      if (before === null) continue;
+      const floor = Math.max(3 * before, 64 * Number.EPSILON * Math.abs(y[i]));
+      if (background && z[i] < -floor) negative++;
+      if (smooth && i >= 2 && i + 2 < y.length && y[i] > y[i-1] && y[i] >= y[i+1]) {
+        const prominence = y[i] - Math.max(y[i-2], y[i+2]);
+        if (prominence > 2 * floor && d > Math.max(floor, 0.2 * prominence)) peak = true;
+      }
+    }
+    const negativePct = background && n && before !== null ? 100 * negative / n : null;
+    const repairedPct = !smooth && !background && n ? 100 * changed / n : null;
+    const note = peak ? '局部峰顶下降明显，请核对窗口与峰宽' :
+      negativePct > 5 ? '扣背景后负偏较多，请核对基线与负峰' :
+      repairedPct > 5 ? '修复比例超过 5%，请核对尖峰阈值' : '';
+    return { step, j, op, unit, n, before, after, rms: n ? scale * Math.sqrt(ss / n) : null, negativePct, repairedPct, note };
+  }
   function* processStages(raw, m, steps = [], opts = {}) {
     check(Array.isArray(steps) && steps.length <= 100, '处理步骤过多');
     for (const s of steps) {
@@ -286,7 +357,13 @@
     const trackAll = opts.trackChanges !== false;
     const issues = base.issues.slice(),
       changes = [],
+      diagnostics = [],
       log = [];
+    const scales = new WeakMap();
+    const sigma = y => {
+      if (!scales.has(y)) scales.set(y, PolarisNumerics.noiseSigma(x, y));
+      return scales.get(y);
+    };
     let x = base.x,
       ids = base.ids,
       Y = base.Y,
@@ -299,7 +376,7 @@
     const entries = [];
     let prefix = '', reusable = true, retained = 0;
     for (let si = 0; si < steps.length; si++) {
-      const step = steps[si];
+      const step = steps[si], checks = [];
       prefix += JSON.stringify(step) + '\n';
       const hit = reusable && prior[si]?.key === prefix ? prior[si] : null;
       if (hit) {
@@ -307,6 +384,10 @@
         issues.length = 0;
         for (const issue of hit.issues) issues.push(issue);
         for (const change of hit.changes) changes.push(change);
+        for (const q of hit.checks || []) {
+          diagnostics.push(q);
+          scales.set(Y[q.j], q.after);
+        }
         log.push(hit.log);
         entries.push(hit);
         retained += x.length * Y.length;
@@ -326,7 +407,8 @@
         }
         continue;
       }
-      const { mono, uniform, smoothGrid } = grid(x);
+      const axis = grid(x);
+      const { mono, uniform, smoothGrid } = axis;
       if (
         ['linear', 'pchip', 'resample', 'area', 'd1', 'd2', 'sum', 'baseline', 'smooth', 'hampel'].includes(op)
       )
@@ -372,7 +454,12 @@
         const target = Array.from({ length: n }, (_, i) => x[0] + i * a * Math.sign(span));
         if (Math.abs(target.at(-1) - x.at(-1)) < a * 1e-9) target[n - 1] = x.at(-1);
         check(grid(target).mono, '步长低于数值分辨率');
-        Y = Y.map((y) => interp(x, y, target, 'linear'));
+        const sample = linearPlan(x, target);
+        Y = [];
+        for (const y of previous) {
+          Y.push(sample(y));
+          yield;
+        }
         x = target;
         ids = x.map(() => null);
         baseline = null;
@@ -383,7 +470,7 @@
         const stepBase = [];
         Y = [];
         const applyColumn = (y, j) => {
-          if (algorithms[op]) return filter(y, x, algorithms[op], a, b, stepBase, step);
+          if (algorithms[op]) return filter(y, x, algorithms[op], a, b, stepBase, step, axis, sigma);
           if (op === 'linear' || op === 'pchip') {
             const z = interp(x, y, x, op);
             return y.map((v, i) => (finite(v) ? v : z[i]));
@@ -416,25 +503,39 @@
               const mad = stats(win.map((t) => Math.abs(t - s.median))).median;
               return Math.abs(v - s.median) > 3 * 1.4826 * mad ? s.median : v;
             });
-          const s = stats(y),
-            den = {
-              max: s.max,
-              abs: Math.max(Math.abs(s.min), Math.abs(s.max)),
-              range: s.max - s.min,
-              z: s.sd,
-              area: op === 'area' ? integral(x, y).at(-1) : null,
-            }[op];
+          // Scalar and reference operations need no column sort or median.
+          let den, offset = 0;
+          if (op === 'area') den = integral(x, y, true);
+          else if (op === 'z') {
+            const s = stats(y);
+            den = s.sd;
+            offset = s.mean;
+          } else if (op === 'max' || op === 'abs' || op === 'range') {
+            let min = Infinity, max = -Infinity;
+            for (const v of y) if (finite(v)) {
+              if (v < min) min = v;
+              if (v > max) max = v;
+            }
+            if (op === 'range') offset = min;
+            den = op === 'range' ? max - min : op === 'max' ? max : Math.max(Math.abs(min), Math.abs(max));
+          }
           return y.map((v, i) => {
             const t = op.startsWith('ref') ? ref[i] : a;
             if (['add', 'refAdd'].includes(op)) return v + t;
             if (['sub', 'refSub'].includes(op)) return v - t;
             if (['mul', 'refMul'].includes(op)) return v * t;
             if (['div', 'refDiv'].includes(op)) return t ? v / t : NaN;
-            return den ? (v - (op === 'range' ? s.min : op === 'z' ? s.mean : 0)) / den : NaN;
+            return den && finite(den) ? (v - offset) / den : NaN;
           });
         };
         for (let j = 0; j < previous.length; j++) {
           Y.push(applyColumn(previous[j], j));
+          if (algorithms[op] || ['smooth', 'baseline', 'hampel'].includes(op)) {
+            const q = inspectFilter(x, previous[j], Y[j], si + 1, j, op, unit, sigma);
+            checks.push(q);
+            diagnostics.push(q);
+            if (q.note) issues.push([...(m.transpose ? [cols[j] + 1, ''] : ['', cols[j] + 1]), '第 ' + q.step + ' 步 · ' + ops[op] + ' · ' + q.note]);
+          }
           yield;
         }
         if (stepBase.length === Y.length) {
@@ -470,13 +571,18 @@
       log.push([op, JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, x.length, affected, step.time]);
       if (cache && retained + x.length * Y.length <= 8000000 && entries.length === si) {
         const countBefore = entries.reduce((n, e) => n + e.changes.length, 0);
-        entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: changes.slice(countBefore), log: log.at(-1) });
+        entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: changes.slice(countBefore), checks, log: log.at(-1) });
         retained += x.length * Y.length;
       }
       yield;
     }
+    const summaries = [];
+    for (const y of Y) {
+      summaries.push(stats(y));
+      yield;
+    }
     if (cache) Object.assign(cache, { base, mapKey, trackAll, entries });
-    return { x, Y, ids, original, issues, changes, log, unit, stats: Y.map(stats), skipped, baseline };
+    return { x, Y, ids, original, issues, changes, diagnostics, log, unit, stats: summaries, skipped, baseline };
   }
   function process(raw, m, steps = [], opts = {}) {
     const iterator = processStages(raw, m, steps, opts);
@@ -510,7 +616,7 @@
       high = Math.min(...sets.map((r) => Math.max(r.x[0], r.x.at(-1))));
     const x = sets[0].x.filter((v) => v >= low && v <= high);
     check(x.length >= 2, '公共区间内不足两个参考点');
-    return { x, Y: sets.flatMap((r) => r.Y.map((y) => interp(r.x, y, x, 'linear'))) };
+    return { x, Y: sets.flatMap(r => r.Y.map(linearPlan(r.x, x))) };
   }
   MF.data = { algorithms, align, parseBase, process, processCooperative, stats, ops, orient, grid, interp, integral, check, num };
 })(globalThis.PolarisData);

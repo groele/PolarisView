@@ -1208,29 +1208,10 @@ body.is-embedded #dwRoot .dw-export-sep {
 #dwRoot .dw-recipe-actions { margin-top: 8px; }
 #dwRoot .dw-recipe-actions button { flex: 1; color: var(--primary); background: var(--drop-bg); }
 #dwRoot .dw-recipe-actions button:hover { border-color: var(--primary); }
-#dwRecipeDialog {
-  width: min(420px, 88vw);
-  padding: 18px;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border-hi);
-  border-radius: 12px;
-  font-size: 13px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-#dwRecipeDialog::backdrop { background: rgb(15 23 42 / 35%); }
-#dwRecipeDialog h2 { margin: 0; font-size: 16px; }
-#dwRecipeDialog p { margin: 10px 0; color: var(--muted); }
-#dwRecipeSteps { max-height: 36vh; overflow: auto; padding: 10px 12px 10px 34px; background: var(--surface-subtle); border-radius: 6px; }
-#dwRecipeSteps:empty { display: none; }
-#dwRoot #dwRecipeDialog .tools { justify-content: flex-end; }
-
 #dwRoot #dwLastRow { margin-top: 6px; }
 #dwRoot #dwReuse { flex: 1; }
 #dwRoot #dwResultState { flex-shrink: 0; }
 .pv-recipe-choice { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-.pv-recipe-choice p { white-space: pre-line; }
 @media (max-width: 720px) { #dwRoot #dwResultState { font-size: 10px; } }
 
 #dwBatchDialog { width: min(540px,90vw); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }

@@ -29,6 +29,8 @@ class WorkspaceRouter {
     reset.addEventListener('submit', event => {
       if (event.submitter?.value !== 'clear') return;
       event.preventDefault();
+      // Flush the debounced spectrum zoom before the session is reloaded.
+      window.ramanStudio?.recipeChanged?.();
       // Recreate every module together, including hidden frames and pending computations.
       const url = new URL(location.href);
       url.search = '?fresh=1';
@@ -344,7 +346,10 @@ class WorkspaceRouter {
         if (payload?.type !== 'spectralMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
           throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
         }
-        const loadedState = frame.contentWindow?.PolarisData?.app?.state;
+        const receiver = frame.contentWindow?.PolarisData?.app;
+        if (receiver?.busy) throw new Error('数据处理正在载入或计算，请稍后再发送。');
+        const revision = receiver?.revision;
+        const loadedState = receiver?.state;
         const previous = loadedState?.rawRows;
         const hasData = Boolean(previous?.length);
         const nRows = Math.max(0, payload.rows.length - (payload.headerRows || 2));
@@ -359,7 +364,9 @@ class WorkspaceRouter {
             '确认后将在数据处理工作台替换当前矩阵并立即渲染伪彩对比图。'
           ].filter(Boolean).join('\n'),
           commit: () => {
-            if (previous && loadedState.rawRows !== previous) throw new Error('数据已切换，请重新发送。');
+            if (payload.isCurrent?.() === false || receiver?.busy || revision !== receiver?.revision ||
+                (receiver && receiver !== frame.contentWindow?.PolarisData?.app) ||
+                (previous && loadedState.rawRows !== previous)) throw new Error('来源或目标数据已变化，请重新发送。');
             if (pendingPayload) throw new Error('上一次交接尚未完成，请稍候。');
           },
           after: () => new Promise((resolve,reject) => {
@@ -420,5 +427,5 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '9.6.1';
+window.POLARISVIEW_VERSION = '9.7.0';
 window.workspaceRouter = new WorkspaceRouter();

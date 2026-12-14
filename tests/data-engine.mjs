@@ -1,3 +1,4 @@
+import '../js/core/spectral-math.js';
 import assert from 'node:assert/strict';
 import '../js/data-workspace/matrix-outliers.js';
 import '../js/data-workspace/matrix-baseline.js';
@@ -39,6 +40,28 @@ for (const op of ['linear', 'pchip']) {
   assert.deepEqual(out.Y[0], [NaN, 40, 30, 20, NaN]);
   assert.equal(out.changes.length, 1);
 }
+// Analytic directed trapezoids. Large cancelling lobes must not hide a unit-area peak.
+const ax = [0,1,2,3,4,5,6], lobes = [0,1e17,0,1,0,-1e17,0];
+assert.equal(D.stats([1e17,1,-1e17]).mean, 1/3);
+assert.equal(D.integral(ax, lobes).at(-1), 1);
+assert.equal(D.integral(ax.slice().reverse(), lobes.slice().reverse(), true), -1);
+assert.equal(D.integral([0,1],[1e308,1e308], true), 1e308);
+assert.throws(() => D.integral([0,2],[1e308,1e308]), /范围/);
+assert.throws(() => D.integral([0,1,1],[1,2,3]), /单调/);
+assert.throws(() => D.integral([0,1],[1,NaN]), /缺失/);
+assert.throws(() => D.integral([0,1],[1]), /等长/);
+assert.equal(D.process(ax.map((v,i) => [v,lobes[i]]), g, [step('sum')]).Y[0].at(-1), 1);
+for (const dir of [1, -1]) {
+  const source = [0,0.13,0.8,1.6,2,2.65,4].map(v => [v,3*v-2,Math.cos(v)]);
+  if (dir < 0) source.reverse();
+  const output = D.process(source, {...g,ys:[1,2]}, [step('resample',0.25)]);
+  assert.equal(output.x.length,17);
+  seq(output.Y[0],output.x.map(v => 3*v-2));
+  seq(output.Y[1],D.interp(source.map(row=>row[0]), source.map(row=>row[2]),output.x,'linear'));
+  assert.deepEqual(output.Y.map(y=>y[0]), source[0].slice(1));
+  assert.deepEqual(output.Y.map(y=>y.at(-1)), source.at(-1).slice(1));
+}
+console.log('PASS directed compensated integration, overflow guards and shared resampling on both axis directions');
 const invalid = [
   [1, 1],
   ['', 2],
@@ -140,4 +163,103 @@ assert.equal(D.process(profile, g, [step('bg_rollingball', 6), step('max')]).bas
 assert.equal(D.process(profile, g, [step('bg_rollingball', 6), step('d1')]).baseline, null);
 const bgAfterNorm = D.process(profile, g, [step('bg_rollingball', 6), step('max'), step('bg_const', 0.1)]);
 assert.ok(bgAfterNorm.baseline && bgAfterNorm.baseline[0].every(v => Math.abs(v - 0.1) < 1e-12));
+{
+  const axis = Array.from({length:101}, (_,i) => i);
+  const spike = axis.map(i => i === 50 ? 100 : 0);
+  for (const [mode, a, b] of [['movmean',7,3.5], ['movmedian',7,3.5], ['iqr',9,2], ['posspike',7,3.5], ['whitaker',6,3]]) {
+    const result = D.process(axis.map(i => [i,spike[i]]), g, [step('out_' + mode, a, b)]);
+    assert.equal(result.changes.length, 1, mode);
+    assert.equal(result.Y[0][50], 0);
+    close(result.diagnostics[0].repairedPct, 100/101);
+  }
+  const dip = spike.map(v => -v);
+  seq(outliers.despikeColumn(dip, axis, 'posspike', 7, 3.5), dip);
+  const peak = axis.map(i => 100*Math.exp(-((i-50)**2)/8) + Math.sin(i)*0.05);
+  seq(outliers.despikeColumn(peak, axis, 'whitaker', 6, 3), peak);
+  const withSpike = peak.slice();
+  withSpike[30] += 200;
+  const repaired = outliers.despikeColumn(withSpike, axis, 'whitaker', 6, 3, 1, 'linear');
+  close(repaired[30], (peak[29] + peak[31])/2);
+  assert.equal(repaired[29], peak[29]);
+  assert.equal(repaired[31], peak[31]);
+  for (const segments of [1, 3]) {
+    const bg = baseline.estimateBaselineCurve(peak, axis, 'rubberband', segments);
+    seq(baseline.estimateBaselineCurve(peak.toReversed(), axis.toReversed(), 'rubberband', segments).reverse(), bg);
+  }
+  close(baseline.estimateBaselineCurve(spike, axis, 'rubberband', 2)[50], 0);
+  for (const [mode, a, b] of [['asls',1e5,0.01], ['airpls',1e5,15], ['arpls',1e5,20],
+    ['modpoly',2,30], ['imodpoly',2,30], ['poly',2]]) {
+    const estimate = (k,c) => baseline.estimateBaselineCurve(peak.map((v,i)=>k*(v + 3 + i*0.01) + c), axis, mode, a, b)
+      .map(v => (v-c)/k);
+    seq(estimate(1,1e6), estimate(1,0));
+    seq(estimate(1e-12,0), estimate(1,0));
+  }
+  const quadratic = axis.map(i => 2 - i + i*i/30);
+  seq(smoothing.smoothColumn(quadratic, axis, 'sgolay', 5, 4), quadratic);
+  const height = lambda => smoothing.smoothColumn(spike, axis, 'whittaker', lambda, 2)[50];
+  assert.ok(height(0.5) > height(1));
+  assert.equal(PolarisNumerics.noiseSigma(axis, [0,1,2,3,4]), null);
+  const irregular = axis.map(i => i + (i%2)*0.3);
+  close(PolarisNumerics.noiseSigma(irregular, irregular.map(t => 3*t + 1)), 0);
+  seq(smoothing.smoothColumn(spike, axis, 'adaptive', 13, 3), spike);
+}
+{
+  // Fixed-seed Gaussian noise; compare peak position, height, FWHM, area and flat-region noise.
+  let seed = 7391;
+  const rand = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) + 0.5) / 2**32;
+  const axis = Array.from({length:401}, (_,i) => i);
+  const clean = axis.map(i => 100 * Math.exp(-((i-200)**2)/8));
+  const noisySample = () => clean.map(v => 10 + v + 2 * Math.sqrt(-2 * Math.log(rand())) * Math.cos(2*Math.PI*rand()));
+  const noisy = noisySample();
+  const flatRms = a => Math.sqrt(a.slice(0,160).reduce((s,v) => s + (v-10)**2, 0)/160);
+  const area = a => a.slice(188,213).reduce((s,v) => s + v - 10, 0);
+  const width = a => {
+    const h = (a[200] + 10) / 2;
+    const edge = dir => {
+      let i = 200;
+      while (a[i] >= h) i += dir;
+      return i + dir * (h - a[i]) / (a[i] - a[i-dir]);
+    };
+    return edge(1) - edge(-1);
+  };
+  const input = axis.map(i => [i,noisy[i]]);
+  const filtered = D.process(input, g, [step('sm_adaptive', 13, 3)]);
+  const result = filtered.Y[0];
+  close(filtered.diagnostics[0].before, 2, 0.3);
+  assert.ok(flatRms(result) < 0.6 * flatRms(noisy));
+  assert.equal(result.indexOf(Math.max(...result)), 200);
+  close(result[200] - 10, 100, 5);
+  close(width(result), 4 * Math.sqrt(2*Math.log(2)), 0.5);
+  close(area(result)/clean.reduce((s,v) => s+v,0), 1, 0.05);
+  assert.equal(filtered.diagnostics[0].note, '');
+  // Guard against a systematic area loss on the shoulders even when the
+  // tallest sample stays in place. Separate the random noise from this bias.
+  const expectedArea = clean.reduce((s,v) => s+v, 0);
+  let areaRatio = 0, rawNoise = 0, filteredNoise = 0, peakHeight = 0, fwhm = 0;
+  for (let i = 0; i < 100; i++) {
+    seed = 7391 + i;
+    const sample = noisySample();
+    const z = smoothing.smoothColumn(sample, axis, 'adaptive', 13, 3);
+    assert.equal(z.indexOf(Math.max(...z)), 200);
+    areaRatio += area(z) / expectedArea / 100;
+    rawNoise += flatRms(sample) / 100;
+    filteredNoise += flatRms(z) / 100;
+    peakHeight += (z[200]-10) / 100;
+    fwhm += width(z) / 100;
+  }
+  close(areaRatio, 1, 0.01);
+  close(peakHeight, 100, 3);
+  close(fwhm, 4 * Math.sqrt(2*Math.log(2)), 0.25);
+  assert.ok(filteredNoise < rawNoise/2);
+  console.log('PASS 100 noisy spectra: mean RMS %s -> %s, height %s, FWHM %s, area ratio %s',
+    ...[rawNoise, filteredNoise, peakHeight, fwhm, areaRatio].map(v=>v.toFixed(4)));
+  const excess = D.process(input, g, [step('sm_sgolay', 31, 2), step('bg_const', 50)]);
+  assert.match(excess.diagnostics[0].note, /峰顶/);
+  assert.match(excess.diagnostics[1].note, /负偏/);
+  assert.equal(excess.diagnostics[0].after, excess.diagnostics[1].before);
+  close(excess.diagnostics[1].rms, 50);
+  assert.ok(excess.Y[0][0] < 0);
+  console.log('PASS adaptive SG: flat RMS %s -> %s, peak %s, FWHM %s, area ratio %s',
+    ...[flatRms(noisy), flatRms(result), result[200]-10, width(result), area(result)/clean.reduce((s,v)=>s+v,0)].map(v=>v.toFixed(4)));
+}
 console.log('PASS SG, rolling ball, median/MAD, cached pipeline, baseline scaling and parameter validation');

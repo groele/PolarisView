@@ -19,7 +19,8 @@ class RamanWindowManager {
     if (!s.matrix) return;
     const spec = s.getAxisSpec();
     const rayleighCfg = s.getRayleighConfig();
-    const summary = RamanEngine.computeSummarySpectra(s.matrix, rayleighCfg);
+    s.ensurePreprocessed(rayleighCfg);
+    const summary = s.summary;
     const peaks = RamanEngine.findTopPeaks(s.matrix.shiftAxis, summary.mean, {
       rayleighCfg,
       maxPeaks,

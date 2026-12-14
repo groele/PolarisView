@@ -1,0 +1,32 @@
+#ramanRecipeScope, #dwRoot #dwRecipeScope {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted, var(--muted));
+  font-size: 11px;
+}
+dialog.pv-recipe-choice {
+  width: min(46rem, calc(100vw - 2rem));
+  max-height: 90vh;
+  margin: auto;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.pv-recipe-choice::backdrop { background: rgb(15 23 42 / 45%); }
+.pv-recipe-choice h2 { margin: 0 0 5px; font-size: 16px; }
+.pv-recipe-choice small { color: var(--text-muted, var(--muted)); font-size: 12px; }
+.pv-recipe-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+  max-height: 54vh;
+  overflow: auto;
+}
+.pv-recipe-preview section {
+  padding: 12px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 8px;
+}
+.pv-recipe-preview h3 { margin: 0 0 8px; font-size: 14px; color: var(--primary-600, var(--primary)); }
+.pv-recipe-preview p { white-space: pre-line; margin: 0; font-size: 13px; line-height: 1.65; }
+.pv-recipe-choice .workspace-transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

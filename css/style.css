@@ -437,8 +437,6 @@
 .pv-params-row button { flex: 1; min-height: 28px; }
 #ramanImportRecipe, #ramanExportRecipe { color: var(--primary-600); background: var(--primary-50); }
 #ramanForget { flex: none; }
-.pv-recipe-choice { max-width: min(480px,92vw); overflow: auto; }
-.pv-recipe-choice p { max-height: 52vh; overflow: auto; }
 
 /* Common navigation, selected states and concise dataset indicators. */
 .app-header :is(#workspaceGuide,#workspaceExports)[hidden] { display:none; }

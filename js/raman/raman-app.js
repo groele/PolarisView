@@ -440,11 +440,12 @@ class RamanStudioApp {
   }
 
   prepareMatrixTransfer(payload) {
-    if (payload?.type !== 'filteredMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
-      throw new Error('交接需要包含有效横轴与光谱列的滤波矩阵。');
-    }
+    if (payload?.type !== 'filteredMatrix') throw new Error('交接需要有效的光谱矩阵。');
+    if (this.io?.loading) throw new Error('Raman / PL 正在载入数据，请稍后再发送。');
+    const previous = this.primaryImportId, reference = this.referenceImportId, previousMatrix = this.matrix;
     const label = payload.fileName || '已处理矩阵';
-    const matrix = XlsxReader.buildSpectralMatrix(payload.rows, label);
+    const matrix = payload.columns ? XlsxReader.fromProcessedColumns(payload.columns, label)
+      : XlsxReader.buildSpectralMatrix(payload.rows, label);
     const mode = payload.targetSpectralMode;
     if (!['raman_cm', 'pl_nm', 'pl_ev'].includes(mode)) throw new Error('请先将输出横轴设为 Raman 位移、光子能量或波长。');
     if (mode !== 'raman_cm') RamanEngine.convertSpectralAxis({ ...matrix, spectra: [] }, mode, mode === 'pl_ev' ? 'pl_nm' : 'pl_ev');
@@ -467,7 +468,12 @@ class RamanStudioApp {
         payload.summary || '',
         '确认后将替换当前 Raman / PL 矩阵并自动重新寻峰与极化拟合。'
       ].filter(Boolean).join('\n'),
-      commit: () => this.applyMatrix(matrix, null, { displayMode: mode, processed: true }),
+      commit: () => {
+        if (previous !== this.primaryImportId || reference !== this.referenceImportId ||
+            this.io?.loading || previousMatrix !== this.matrix || payload.isCurrent?.() === false)
+          throw new Error('来源或目标数据已变化，请重新发送光谱矩阵。');
+        this.applyMatrix(matrix, null, { displayMode: mode, processed: true });
+      },
       message: `已接收处理后的矩阵：${matrix.rowCount} × ${matrix.spectrumCount}`
     };
   }
@@ -520,16 +526,18 @@ class RamanStudioApp {
 
   buildFilterTransferPayload() {
     if (!this.matrix) return null;
-    const payload = this.io?.buildCommonExportPayload?.() || {};
-    const allSheets = XlsxExporter.buildProcessedSpectrumMatrixSheets({
-      ...payload,
-      matrix: this.matrix,
-      cropRange: null,
-      exportScope: 'full',
-      maskRemovedRows: 0
-    });
-    if (!allSheets?.length) return null;
-    const groupSheets = allSheets.filter(sh => /^(Group_\d+|Groups_Mean_Matrix|Processed_Spectrum_Matrix)$/i.test(sh.name));
+    if (this.io?.loading) throw new Error('Raman / PL 正在载入数据，请稍后再发送。');
+    this.validateProjectDraft?.();
+    const signature = this.getPreprocessSignature(this.getRayleighConfig());
+    if (signature !== this._lastPreprocessSig) throw new Error('光谱预处理尚未完成，请先确认参数。');
+    const matrix = this.matrix, polarCfg = this.getPolarConfig(), link = this.cropLinkKey;
+    const angles = JSON.stringify(polarCfg);
+    for (const key of ['StartAngle','StepAngle','AngleOffset','ShiftOffset']) {
+      const value = document.getElementById('ramanInput' + key).valueAsNumber;
+      if (!Number.isFinite(value) || (key === 'StepAngle' && value <= 0))
+        throw new Error('采集角度、步进或光谱校准值无效，请先检查参数。');
+    }
+    const groupSheets = XlsxExporter.buildSpectralTables({matrix, polarCfg, spectralMode:this.spectralMode});
     const ordered = [
       ...groupSheets.filter(sh => /^Group_\d+$/i.test(sh.name)),
       ...groupSheets.filter(sh => /^Groups_Mean_Matrix$/i.test(sh.name)),
@@ -549,10 +557,20 @@ class RamanStudioApp {
     const laserInput = Number(document.getElementById('ramanPlExcitationNm')?.value);
     return {
       type: 'spectralMatrix',
-      cropLinkKey: this.cropLinkKey,
+      cropLinkKey: link,
+      isCurrent: () => !this.io?.loading && this.matrix === matrix && this.cropLinkKey === link &&
+        this.getPreprocessSignature(this.getRayleighConfig()) === signature && JSON.stringify(this.getPolarConfig()) === angles,
       fileName: this.matrix.fileName || 'Raman_PL_Matrix',
       sourceFileName: ExportNames.matrixSource(this.rawMatrix),
-      source: this.rawMatrix.provenance || null,
+      source: {
+        ...this.rawMatrix.provenance,
+        ramanProcessing: {
+          nativeAxis:this.nativeSpectralMode, outputAxis:this.spectralMode, shiftOffset:this.lastShiftOffset,
+          excitationNm:this.rawMatrix.plShiftConversion?.excitationNm ?? null, polarCfg,
+          despike:document.getElementById('ramanChkDespike').checked, repairedPixels:this.lastDespikeInfo?.repairedPixels || 0,
+          baseline:this.lastBaselineInfo, spectralMask:this.getRayleighConfig(), maskRemovedRows:0,
+        },
+      },
       dataKind: this.rawMatrix.isDemo ? 'simulation' : 'derived',
       headerRows: 2,
       rows: sheetsMap[defaultSheet],
@@ -566,7 +584,9 @@ class RamanStudioApp {
   }
 
   sendCurrentMatrixToFilter() {
-    const transferPayload = this.buildFilterTransferPayload();
+    let transferPayload;
+    try { transferPayload = this.buildFilterTransferPayload(); }
+    catch (err) { this.showToast(err.message, true); return; }
     if (!transferPayload) {
       this.showToast('请先在 Raman / PL 载入光谱矩阵。', true);
       return;
@@ -1297,10 +1317,14 @@ class RamanStudioApp {
           customValue: bRes.customValue ?? null,
           clampZero: bRes.clampZero,
           applied: bRes.applied,
-          meanSubtracted: bRes.meanSubtracted
+          meanSubtracted: bRes.meanSubtracted,
+          negativePercent: bRes.negativePercent,
+          clippedActivePoints: bRes.clippedActivePoints
         };
         const bBadge = document.getElementById('ramanBaselineBadge');
-        if (bBadge) bBadge.textContent = bRes.applied ? `已扣均值 ${bRes.meanSubtracted}` : '关闭';
+        if (bBadge) bBadge.textContent = bRes.applied
+          ? `均值扣除 ${Number(bRes.meanSubtracted.toPrecision(6))} · 有效区${baseClamp ? '归零' : '负值'} ${bRes.negativePercent.toFixed(1)}%`
+          : '有效点不足，未扣背景';
       }
     } else if (updateBadge) {
       this.lastBaselineInfo = { method: 'none', customValue: null, clampZero: false, applied: false, meanSubtracted: 0 };
@@ -1382,7 +1406,7 @@ class RamanStudioApp {
     if (!deferRender && !processed && targetSpec.supportsSiCalib && document.getElementById('ramanChkAutoSiCalib')?.checked) {
       this.calibration?.runSiCalibration({ silent: true, deferRender: true });
     }
-    if (!deferRender) this.matrix = this.prepareWorkingMatrix(matrix, true);
+    if (!deferRender) this.ensurePreprocessed();
     if (this.mode === 'raman') this.ensureSpectrumChart();
 
     // Auto-match WITec scan preset for common point counts (19/37/73/145)
@@ -1561,9 +1585,7 @@ class RamanStudioApp {
     ].join('|');
   }
 
-  recomputeAndRender() {
-    if (!this.rawMatrix) return;
-    const rayleighCfg = this.getRayleighConfig();
+  ensurePreprocessed(rayleighCfg = this.getRayleighConfig()) {
     const sig = this.getPreprocessSignature(rayleighCfg);
     const needPreprocess = !this.matrix || !this.summary ||
       this._lastPreprocessSig !== sig ||
@@ -1581,6 +1603,12 @@ class RamanStudioApp {
       this._lastRawMatrixRef = this.rawMatrix;
       this._lastRefRawMatrixRef = this.refRawMatrix;
     }
+  }
+
+  recomputeAndRender() {
+    if (!this.rawMatrix) return;
+    const rayleighCfg = this.getRayleighConfig();
+    this.ensurePreprocessed(rayleighCfg);
     if (!this.dragState) this.winMgr?.sortWindowsByAxis();
     const polarCfg = this.getPolarConfig();
     const extractionConfig = { ...polarCfg, spectralMask: rayleighCfg };
@@ -1707,7 +1735,7 @@ class RamanStudioApp {
       provenance: this.io?.buildExportProvenance?.() || null,
       spectrumImage,
       polarImages,
-      version: window.POLARISVIEW_VERSION || '9.6.1'
+      version: window.POLARISVIEW_VERSION || '9.7.0'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

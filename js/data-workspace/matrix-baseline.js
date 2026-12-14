@@ -29,7 +29,8 @@
         const uk = U[(i - k) * stride + k];
         sum -= uk * uk;
       }
-      const diag = Math.sqrt(sum > 1e-18 ? sum : 1e-18);
+      if (!(sum > 0) || !Number.isFinite(sum)) throw new Error('基线或平滑求解不稳定，请降低刚度或缩短迭代');
+      const diag = Math.sqrt(sum);
       U[iBase] = diag;
       const invDiag = 1 / diag;
       const jMax = n - 1 - i < bw ? n - 1 - i : bw;
@@ -188,7 +189,8 @@
         for (let cc = 0; cc < p; cc++) A[r][cc] += wi * pw[r + cc];
       }
     }
-    const coef = MF.math.solveLinearSystem(A, b) || new Array(p).fill(0);
+    const coef = MF.math.solveLinearSystem(A, b);
+    if (!coef) throw new Error('多项式基线拟合不稳定，请降低阶数或检查横坐标分布');
     const out = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       let v = 0, pk = 1;
@@ -307,9 +309,12 @@
 
   function baselineRubberband(x, y, segments) {
     const n = y.length;
+    // Always construct the lower hull in ascending physical coordinates,
+    // including the subdivision boundaries for non-divisible segment counts.
+    if (x[0] > x[n-1]) return baselineRubberband(x.slice().reverse(), y.slice().reverse(), segments).reverse();
     const out = new Float64Array(n);
     const segs = Math.max(1, Math.min(12, Math.round(segments || 1)));
-    const hullSegment = (lo, hi) => {
+    const lowerHull = (lo, hi) => {
       const hull = [];
       const cross = (o, a, b) => (x[a] - x[o]) * (y[b] - y[o]) - (y[a] - y[o]) * (x[b] - x[o]);
       for (let i = lo; i <= hi; i++) {
@@ -318,6 +323,10 @@
         }
         hull.push(i);
       }
+      return hull;
+    };
+    const hullSegment = (lo, hi) => {
+      const hull = lowerHull(lo, hi);
       for (let k = 0; k < hull.length - 1; k++) {
         const a = hull[k], b = hull[k + 1];
         const dx = x[b] - x[a] || 1;
@@ -331,11 +340,25 @@
       hullSegment(0, n - 1);
       return out;
     }
-    for (let s = 0; s < segs; s++) {
-      const lo = Math.floor((s * (n - 1)) / segs);
-      const hi = Math.floor(((s + 1) * (n - 1)) / segs);
-      hullSegment(lo, hi);
+    // Forcing an arbitrary sample onto the baseline erases a peak at a seam.
+    // Only join at a nearby lower-hull vertex, otherwise merge the segments.
+    const stride = (n - 1) / segs;
+    let start = 0;
+    for (let s = 1; s < segs; s++) {
+      const target = s * stride;
+      const candidates = lowerHull(Math.round((s-1)*stride), Math.round((s+1)*stride));
+      let anchor = -1, distance = stride / 2;
+      for (const i of candidates) {
+        if (i > start && Math.abs(i - target) < distance) {
+          anchor = i;
+          distance = Math.abs(i - target);
+        }
+      }
+      if (anchor < 0) continue;
+      hullSegment(start, anchor);
+      start = anchor;
     }
+    hullSegment(start, n-1);
     return out;
   }
 
@@ -372,14 +395,14 @@
     globalPct:   { p1: { lbl: '全局分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '所有列共用同一个低分位数作为背底，适合平坦暗计数背底。' },
     colPct:      { p1: { lbl: '逐列分位数 p (%)', def: 5, min: 0, max: 50, step: 1 }, p2: null, hint: '每列各自计算低分位数并扣除，适合各列整体漂移不同的扫描矩阵。' },
     colMin:      { p1: { lbl: '低点均值点数', def: 1, min: 1, max: 50, step: 1, int: true }, p2: null, hint: '取每列最低的 k 个点均值作为平底扣除，避免单个负向噪点拉偏零点。' },
-    rubberband:  { p1: { lbl: '凸包分段数 (1=全局)', def: 1, min: 1, max: 12, step: 1, int: true }, p2: null, hint: '橡皮筋下凸包基线 (Rubberband)：沿光谱谷底绷紧折线，永不过扣且无需调刚度，分段可贴合弯曲背底。' },
+    rubberband:  { p1: { lbl: '凸包分段数 (1=全局)', def: 1, min: 1, max: 12, step: 1, int: true }, p2: null, hint: '橡皮筋下凸包基线沿谷底连线。分段处优先选附近下凸包顶点，找不到则合并相邻段，请核对基线叠图。' },
     modpoly:     { p1: { lbl: '多项式阶数 (1~8)', def: 3, min: 1, max: 8, step: 1, int: true }, p2: { lbl: '最大迭代次数', def: 50, min: 5, max: 200, step: 5, int: true }, hint: 'ModPoly (Lieber 2003)：经典迭代裁剪多项式拟合，适合中高信噪比拉曼荧光背底。' },
     asls:        { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '非对称权重 p (0.001~0.2)', def: 0.01, min: 0.0005, max: 0.3, step: 0.005 }, hint: 'AsLS (Eilers 2005)：拉曼荧光背底扣除经典算法。λ 越大基线越平直，p 越小基线越贴近谷底。' },
     airpls:      { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 15, min: 3, max: 40, step: 1, int: true }, hint: 'airPLS (Zhang 2010)：自适应权重迭代，无需调节 p，适合复杂起伏的荧光背底。' },
     arpls:       { p1: { lbl: '平滑刚度 λ (1e2~1e8)', def: 1e5, min: 10, max: 1e9, step: 'any' }, p2: { lbl: '最大迭代轮数', def: 20, min: 3, max: 40, step: 1, int: true }, hint: 'arPLS (Baek 2015)：按负残差分布自动调整权重，在低信噪比强噪声光谱上更不易过扣。' },
     imodpoly:    { p1: { lbl: '多项式阶数 (1~8)', def: 3, min: 1, max: 8, step: 1, int: true }, p2: { lbl: '最大迭代次数', def: 60, min: 5, max: 200, step: 5, int: true }, hint: 'IModPoly (Zhao 2007)：迭代裁剪峰位并拟合多项式，抗噪声强、计算快，适合宽带荧光背景。' },
     poly:        { p1: { lbl: '多项式阶数 (0~8)', def: 2, min: 0, max: 8, step: 1, int: true }, p2: null, hint: '普通多项式最小二乘拟合，适合无强峰或仅需扣除线性/二次斜坡的场景。' },
-    snip:        { p1: { lbl: '半窗宽度 (点数)', def: 24, min: 3, max: 200, step: 2, int: true }, p2: { lbl: 'LLS 变换 (1开/0关)', def: 1, min: 0, max: 1, step: 1, int: true }, hint: 'SNIP 统计非线性迭代剥峰：按峰宽设置半窗，自动沿峰底包络剥离宽背景。' },
+    snip:        { p1: { lbl: '半窗宽度 (点数)', def: 24, min: 3, max: 200, step: 2, int: true }, p2: { lbl: 'LLS 变换 (1开/0关)', def: 1, min: 0, max: 1, step: 1, int: true }, hint: 'SNIP 统计非线性迭代剥峰：按峰宽设置半窗。LLS 对强度量级敏感，比较不同单位的数据时建议关闭。' },
     rollingball: { p1: { lbl: '滚球半径 (点数)', def: 20, min: 2, max: 200, step: 2, int: true }, p2: null, hint: '形态学滚球法：半径应略大于目标特征峰半高宽，直观可靠且不产生多项式边缘翘尾。' },
     linear:      { p1: { lbl: '两端平均点数 k', def: 8, min: 1, max: 100, step: 1, int: true }, p2: null, hint: '两端点线性基线：取光谱首尾各 k 点均值连线扣除线性斜坡，适合窄区间单峰光谱。' }
   };
@@ -390,14 +413,32 @@
 
   function estimateBaselineCurve(y, x, mode, p1, p2) {
     if (!y || y.length < 3) return null;
+    if (['airpls','arpls','asls','imodpoly','modpoly','poly'].includes(mode)) {
+      // A constant belongs to every fitted model. Condition the solve and
+      // convergence checks independently of detector bias and intensity units.
+      const bias = MF.math.medianOf(y);
+      const centered = Float64Array.from(y, v => v - bias);
+      let scale = 0;
+      for (const d of centered) scale = Math.max(scale, Math.abs(d));
+      if (!scale) return Float64Array.from(y);
+      if (!Number.isFinite(scale)) throw new Error('强度范围过大，请先缩放');
+      for (let i = 0; i < centered.length; i++) centered[i] /= scale;
+      const lambda = Math.max(1, p1 || 1e5);
+      const order = Math.max(1, Math.min(8, Math.round(p1 || 3)));
+      let fit;
+      switch (mode) {
+        case 'asls': fit = baselineAsLS(centered, lambda, Math.max(1e-4, Math.min(0.45, p2 || 0.01)), 12); break;
+        case 'airpls': fit = baselineAirPLS(centered, lambda, Math.round(p2) || 15); break;
+        case 'arpls': fit = baselineArPLS(centered, lambda, Math.round(p2) || 20); break;
+        case 'imodpoly': fit = baselineIModPoly(x, centered, order, Math.round(p2) || 60); break;
+        case 'modpoly': fit = baselineModPoly(x, centered, order, Math.round(p2) || 50); break;
+        case 'poly': fit = polyFitEval(x, centered, Math.max(0, Math.min(8, Math.round(p1 ?? 2)))); break;
+      }
+      for (let i = 0; i < fit.length; i++) fit[i] = bias + fit[i] * scale;
+      return fit;
+    }
     switch (mode) {
-      case 'asls':        return baselineAsLS(y, Math.max(1, p1 || 1e5), Math.max(1e-4, Math.min(0.45, p2 || 0.01)), 12);
-      case 'airpls':      return baselineAirPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 15);
-      case 'arpls':       return baselineArPLS(y, Math.max(1, p1 || 1e5), Math.round(p2) || 20);
       case 'rubberband':  return baselineRubberband(x, y, p1 || 1);
-      case 'imodpoly':    return baselineIModPoly(x, y, Math.max(1, Math.min(8, Math.round(p1 || 3))), Math.round(p2) || 60);
-      case 'modpoly':     return baselineModPoly(x, y, Math.max(1, Math.min(8, Math.round(p1 || 3))), Math.round(p2) || 50);
-      case 'poly':        return polyFitEval(x, y, Math.max(0, Math.min(8, Math.round(p1 ?? 2))));
       case 'snip':        return baselineSNIP(y, p1 || 24, Math.round(p2 ?? 1) !== 0);
       case 'rollingball': return baselineRollingBall(y, p1 || 20);
       case 'linear':      return baselineLinearEnds(x, y, p1 || 8);
@@ -444,6 +485,7 @@
   MF.baseline = {
     BASELINE_META,
     _rollingBallRef: baselineRollingBallRef,
+    slidingExtreme,
     isCurveMode,
     estimateBaselineCurve,
     computeScalarBackgrounds,

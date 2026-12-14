@@ -356,16 +356,16 @@ class RamanEngine {
     const modArr = new Float64Array(nRows);
 
     for (let r = 0; r < nRows; r++) {
-      let sum = 0;
+      const sum = new PolarisNumerics.Accumulator();
       let mn = Infinity;
       let mx = -Infinity;
       for (let c = 0; c < nSpec; c++) {
         const v = spectra[c][r];
-        sum += v;
+        sum.add(v);
         if (v < mn) mn = v;
         if (v > mx) mx = v;
       }
-      mean[r] = sum / nSpec;
+      mean[r] = sum.value / nSpec;
       minArr[r] = mn;
       maxArr[r] = mx;
       modArr[r] = mx - mn;
@@ -393,23 +393,26 @@ class RamanEngine {
       minProminenceRatio = 0.04
     } = options;
 
+    const masked = i => rayleighCfg?.enabled && shiftAxis[i] >= rayleighCfg.min && shiftAxis[i] <= rayleighCfg.max;
     const candidates = [];
     let globalMin = Infinity;
     let globalMax = -Infinity;
 
     for (let i = 1; i < shiftAxis.length - 1; i++) {
       const x = shiftAxis[i];
-      if (rayleighCfg?.enabled && x >= rayleighCfg.min && x <= rayleighCfg.max) continue;
+      if (masked(i)) continue;
       const y = meanSpectrum[i];
       if (y < globalMin) globalMin = y;
       if (y > globalMax) globalMax = y;
-      if (y > meanSpectrum[i - 1] && y >= meanSpectrum[i + 1]) {
+      if (!masked(i - 1) && !masked(i + 1) && y > meanSpectrum[i - 1] && y >= meanSpectrum[i + 1]) {
         let leftMin = y;
         for (let l = i - 1; l >= 0 && shiftAxis[i] - shiftAxis[l] <= prominenceSpan; l--) {
+          if (masked(l)) break;
           if (meanSpectrum[l] < leftMin) leftMin = meanSpectrum[l];
         }
         let rightMin = y;
         for (let r = i + 1; r < shiftAxis.length && shiftAxis[r] - shiftAxis[i] <= prominenceSpan; r++) {
+          if (masked(r)) break;
           if (meanSpectrum[r] < rightMin) rightMin = meanSpectrum[r];
         }
         const prominence = y - Math.max(leftMin, rightMin);
@@ -470,30 +473,41 @@ class RamanEngine {
       const prev = spectra[s === 0 ? 1 : s - 1];
       const next = spectra[s === nSpec - 1 ? nSpec - 2 : s + 1];
       const cur = spectra[s];
-      const absDiffs = [];
+      const deviations = [];
 
       for (let r = 0; r < nRows; r++) {
         const nbr = 0.5 * (prev[r] + next[r]);
         const d = cur[r] - nbr;
         diffBuf[r] = d;
         const x = shiftAxis[r];
-        if (!inMask(x)) absDiffs.push(Math.abs(d));
+        if (!inMask(x)) deviations.push(d);
       }
-      if (absDiffs.length < 10) continue;
-      absDiffs.sort((a, b) => a - b);
-      const mad = absDiffs[Math.floor(absDiffs.length * 0.5)] || 1;
-      const robustSigma = Math.max(1, 1.4826 * mad);
+      if (deviations.length < 10) continue;
+      // Remove a constant angle-to-angle background before estimating scatter.
+      const median = () => {
+        deviations.sort((a, b) => a - b);
+        return deviations[(deviations.length - 1) >> 1] / 2 + deviations[deviations.length >> 1] / 2;
+      };
+      const offset = median();
+      for (let k = 0; k < deviations.length; k++) deviations[k] = Math.abs(deviations[k] - offset);
+      const robustSigma = 1.482602218505602 * median();
       const threshCross = Math.max(minAbsJump, sigmaThreshold * robustSigma);
       const threshLocal = Math.max(minAbsJump * 0.6, (sigmaThreshold * 0.6) * robustSigma);
 
       let specHit = false;
       for (let r = 2; r < nRows - 2; r++) {
         const x = shiftAxis[r];
-        if (inMask(x)) continue;
-        if (diffBuf[r] > threshCross) {
-          const localBase = 0.5 * (cur[r - 2] + cur[r + 2]);
+        if (inMask(x) || inMask(shiftAxis[r-1]) || inMask(shiftAxis[r+1]) ||
+            inMask(shiftAxis[r-2]) || inMask(shiftAxis[r+2])) continue;
+        if (diffBuf[r] - offset > threshCross && PolarisNumerics.isolatedSpike(diffBuf, r)) {
+          const u = (x - shiftAxis[r-2]) / (shiftAxis[r+2] - shiftAxis[r-2]);
+          const localBase = (1-u) * cur[r-2] + u * cur[r+2];
           if (cur[r] - localBase > threshLocal) {
-            cleaned[s][r] = 0.5 * (prev[r] + next[r]);
+            // Preserve this angle's local offset from neighbouring spectra.
+            const t = (x - shiftAxis[r-1]) / (shiftAxis[r+1] - shiftAxis[r-1]);
+            const correction = diffBuf[r] - ((1-t) * diffBuf[r-1] + t * diffBuf[r+1]);
+            if (!(correction > threshLocal)) continue;
+            cleaned[s][r] = cur[r] - correction;
             repairedPixels++;
             specHit = true;
           }
@@ -682,7 +696,8 @@ class RamanEngine {
 
     const x0 = shiftAxis[activeIdx[0]];
     const x1 = shiftAxis[activeIdx[activeIdx.length - 1]];
-    const xSpan = Math.max(1e-9, x1 - x0);
+    const xSpan = x1 - x0;
+    if (!Number.isFinite(xSpan) || !xSpan) throw new Error('扣背景需要有效的光谱坐标范围');
     const uAll = new Float64Array(nRows);
     for (let i = 0; i < nRows; i++) uAll[i] = (shiftAxis[i] - x0) / xSpan;
 
@@ -708,8 +723,8 @@ class RamanEngine {
 
     const baselineMean = new Float64Array(nRows);
     const outSpectra = new Array(nSpec);
-    let totalSub = 0;
-    let totalCount = 0;
+    const totalSub = new PolarisNumerics.Accumulator();
+    let totalCount = 0, negative = 0;
 
     for (let s = 0; s < nSpec; s++) {
       const src = spectra[s];
@@ -727,13 +742,16 @@ class RamanEngine {
         base.fill(vals[pIdx] || 0);
       } else if (method === 'linear_ends') {
         const edgeN = Math.max(1, Math.floor(activeIdx.length * 0.05));
-        const leftVals = activeIdx.slice(0, edgeN).map(i => src[i]).sort((a, b) => a - b);
-        const rightVals = activeIdx.slice(-edgeN).map(i => src[i]).sort((a, b) => a - b);
-        const yL = leftVals[Math.floor(leftVals.length / 2)];
-        const yR = rightVals[Math.floor(rightVals.length / 2)];
-        for (let i = 0; i < nRows; i++) {
-          base[i] = yL + (yR - yL) * uAll[i];
-        }
+        // Fit through the actual centres of the two edge bands. Assigning their
+        // intensities to the outermost X samples biases even a perfect ramp.
+        const median = values => {
+          values.sort((a,b) => a-b);
+          return values[(values.length-1) >> 1]/2 + values[values.length >> 1]/2;
+        };
+        const left = activeIdx.slice(0,edgeN), right = activeIdx.slice(-edgeN);
+        const xL = median(left.map(i=>shiftAxis[i])), xR = median(right.map(i=>shiftAxis[i]));
+        const yL = median(left.map(i=>src[i])), yR = median(right.map(i=>src[i]));
+        for (let i = 0; i < nRows; i++) base[i] = yL + (yR-yL) * ((shiftAxis[i]-xL)/(xR-xL));
       } else if (method === 'poly2_iter') {
         // Iterative asymmetric 2nd-order polynomial (ModPoly) for smooth fluorescence background
         const work = activeIdx.map(i => src[i]);
@@ -759,16 +777,18 @@ class RamanEngine {
           const u = uAll[i];
           base[i] = coeffs[0] + coeffs[1] * u + coeffs[2] * u * u;
         }
-      }
+      } else throw new Error('未知的矩阵扣背景方法');
 
       const dst = new Float64Array(nRows);
       for (let i = 0; i < nRows; i++) {
         const diff = src[i] - base[i];
+        if (!Number.isFinite(diff)) throw new Error('扣背景产生非有限值，请检查输入强度和坐标');
         dst[i] = clampZero ? Math.max(0, diff) : diff;
         baselineMean[i] += base[i] / nSpec;
       }
       for (const i of activeIdx) {
-        totalSub += base[i];
+        totalSub.add(base[i]);
+        if (src[i] < base[i]) negative++;
         totalCount++;
       }
       outSpectra[s] = dst;
@@ -786,7 +806,9 @@ class RamanEngine {
       customValue: method === 'custom_const' ? customValue : null,
       clampZero,
       applied: true,
-      meanSubtracted: totalCount > 0 ? Number((totalSub / totalCount).toFixed(2)) : 0,
+      meanSubtracted: totalCount ? totalSub.value / totalCount : 0,
+      negativePercent: totalCount ? 100 * negative / totalCount : null,
+      clippedActivePoints: clampZero ? negative : 0,
       baselineMean
     };
   }
@@ -806,20 +828,16 @@ class RamanEngine {
     const xLow = center - halfWidth;
     const xHigh = center + halfWidth;
 
-    const indices = [];
-    for (let i = 0; i < shiftAxis.length; i++) {
-      if (shiftAxis[i] >= xLow && shiftAxis[i] <= xHigh) {
-        indices.push(i);
-      }
-    }
-
+    const [i0, end] = PolarisNumerics.windowBounds(shiftAxis, xLow, xHigh);
+    const iN = end - 1, pointCount = end - i0;
     const mask = polarCfg.spectralMask;
     let reason = '';
     if (!Number.isFinite(center) || !Number.isFinite(halfWidth) || halfWidth <= 0) reason = '窗口参数无效';
     else if (xLow < shiftAxis[0] || xHigh > shiftAxis[shiftAxis.length - 1]) reason = '窗口超出实测横轴范围';
     else if (mask?.enabled && !(mask.min < mask.max)) reason = '光谱屏蔽区间无效';
     else if (mask?.enabled && xHigh >= mask.min && xLow <= mask.max) reason = '窗口与屏蔽区间重叠';
-    else if (indices.length < (method === 'area_raw' ? 2 : 3)) reason = '窗口内有效采样点不足';
+    else if (!['area_raw','area_min_bg','area_local_bg','peak_local_bg'].includes(method)) reason = '未知的峰提取方法';
+    else if (pointCount < (method === 'area_raw' ? 2 : 3)) reason = '窗口内有效采样点不足';
 
     const startAngle = Number.isFinite(Number(polarCfg.startAngle)) ? Number(polarCfg.startAngle) : 0;
     const stepAngle = Number.isFinite(Number(polarCfg.stepAngle)) && Number(polarCfg.stepAngle) > 0 ? Number(polarCfg.stepAngle) : 5;
@@ -829,24 +847,24 @@ class RamanEngine {
     const normalize = Boolean(polarCfg.normalize);
     const selectedGroup = String(polarCfg.selectedGroup || 'mean');
 
+    // A masked shoulder outside the window must never enter its baseline.
+    const usable = i => i >= 0 && i < shiftAxis.length &&
+      (!mask?.enabled || shiftAxis[i] < mask.min || shiftAxis[i] > mask.max);
+    const useLeft = usable(i0 - 1), useRight = usable(iN + 1);
+    const x0 = shiftAxis[i0], xN = shiftAxis[iN], dxSpan = xN - x0;
     const rawSeries = [];
     let negativeOvershootCount = 0;
     for (let s = 0; !reason && s < spectra.length; s++) {
       const spec = spectra[s];
       let val = 0;
 
-      const i0 = indices[0];
-      const iN = indices[indices.length - 1];
-      const x0 = shiftAxis[i0];
-      const xN = shiftAxis[iN];
-      const yLeft = i0 > 0 ? 0.5 * (spec[i0] + spec[i0 - 1]) : spec[i0];
-      const yRight = iN < spec.length - 1 ? 0.5 * (spec[iN] + spec[iN + 1]) : spec[iN];
-      const dxSpan = xN - x0;
+      const yLeft = useLeft ? 0.5 * spec[i0] + 0.5 * spec[i0 - 1] : spec[i0];
+      const yRight = useRight ? 0.5 * spec[iN] + 0.5 * spec[iN + 1] : spec[iN];
 
       let minWindowY = Infinity;
       if (method === 'area_min_bg') {
         minWindowY = Math.min(yLeft, yRight);
-        for (const idx of indices) {
+        for (let idx = i0; idx < end; idx++) {
           if (spec[idx] < minWindowY) minWindowY = spec[idx];
         }
       }
@@ -860,7 +878,7 @@ class RamanEngine {
 
       if (method === 'peak_local_bg') {
         let maxNet = -Infinity;
-        for (const idx of indices) {
+        for (let idx = i0; idx < end; idx++) {
           const net = spec[idx] - bgAt(shiftAxis[idx]);
           if (net > maxNet) maxNet = net;
         }
@@ -870,35 +888,22 @@ class RamanEngine {
         } else {
           val = maxNet;
         }
-      } else if (method === 'area_local_bg') {
-        let signedArea = 0;
-        let posArea = 0;
-        for (let k = 0; k < indices.length - 1; k++) {
-          const idxA = indices[k];
-          const idxB = indices[k + 1];
-          const w = shiftAxis[idxB] - shiftAxis[idxA];
-          const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
-          const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
-          signedArea += 0.5 * (netA + netB) * w;
-          posArea += 0.5 * (Math.max(0, netA) + Math.max(0, netB)) * w;
-        }
-        if (signedArea < 0) {
-          negativeOvershootCount++;
-          val = posArea;
-        } else {
-          val = signedArea;
-        }
       } else {
-        let area = 0;
-        for (let k = 0; k < indices.length - 1; k++) {
-          const idxA = indices[k];
-          const idxB = indices[k + 1];
-          const w = shiftAxis[idxB] - shiftAxis[idxA];
-          const netA = spec[idxA] - bgAt(shiftAxis[idxA]);
-          const netB = spec[idxB] - bgAt(shiftAxis[idxB]);
-          area += 0.5 * (netA + netB) * w;
+        const area = new PolarisNumerics.Accumulator();
+        const positive = method === 'area_local_bg' ? new PolarisNumerics.Accumulator() : null;
+        let left = spec[i0] - bgAt(x0);
+        for (let i = i0 + 1; i < end; i++) {
+          const dx = shiftAxis[i] - shiftAxis[i - 1];
+          const right = spec[i] - bgAt(shiftAxis[i]);
+          area.trapezoid(dx, left, right);
+          if (positive) positive.trapezoid(dx, Math.max(0, left), Math.max(0, right));
+          left = right;
         }
-        val = area;
+        val = area.value;
+        if (positive && val < 0) {
+          negativeOvershootCount++;
+          val = positive.value;
+        }
       }
 
       if (!Number.isFinite(val)) {
@@ -947,14 +952,14 @@ class RamanEngine {
         const buckets = new Map();
         for (const pt of points) {
           const key = pt.wrappedAngle;
-          if (!buckets.has(key)) buckets.set(key, { angle: pt.wrappedAngle, count: 0, sum: 0 });
+          if (!buckets.has(key)) buckets.set(key, { angle: pt.wrappedAngle, count: 0, sum: new PolarisNumerics.Accumulator() });
           const bucket = buckets.get(key);
           bucket.count++;
-          bucket.sum += pt.y;
+          bucket.sum.add(pt.y);
         }
         return [...buckets.values()]
           .sort((a, b) => a.angle - b.angle)
-          .map(b => ({ angle: b.angle, y: b.sum / b.count }));
+          .map(b => ({ angle: b.angle, y: b.sum.value / b.count }));
       };
       const uniquePoints = aggregateUniqueAngles(pts);
       // The closing endpoint may be drawn in both groups, but only one independent group uses it.
@@ -993,7 +998,9 @@ class RamanEngine {
         .sort((a, b) => a.angle - b.angle)
         .map(b => {
           const n = b.values.length;
-          const meanVal = b.values.reduce((acc, v) => acc + v, 0) / n;
+          const total = new PolarisNumerics.Accumulator();
+          for (const value of b.values) total.add(value);
+          const meanVal = total.value / n;
           const variance = n > 1
             ? b.values.reduce((acc, v) => acc + (v - meanVal) * (v - meanVal), 0) / (n - 1)
             : 0;
@@ -1129,7 +1136,7 @@ class RamanEngine {
     }
 
     return {
-      window: { ...windowCfg, xLow, xHigh, pointCount: indices.length, valid: !reason, reason },
+      window: { ...windowCfg, xLow, xHigh, pointCount, valid: !reason, reason },
       rawSeries: normalizedSeries,
       cycles: normalizedCycles,
       meanCycle: normalizedMean,

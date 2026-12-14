@@ -202,8 +202,11 @@
 
     for (let it = 0; it < iters; it++) {
       for (let i = 0; i < n; i++) {
-        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
-        const maxD = Math.max(1e-12, Math.max(Math.abs(x[i] - x[lo]), Math.abs(x[hi] - x[i])));
+        // Shift the full SG window at the ends; truncation can leave fewer
+        // samples than polynomial coefficients. LOESS retains its distance weights.
+        const lo = tricube ? Math.max(0, i-half) : Math.max(0, Math.min(i-half, n-win));
+        const hi = tricube ? Math.min(n-1, i+half) : lo+win-1;
+        const maxD = Math.max(Math.abs(x[i]-x[lo]), Math.abs(x[hi]-x[i])) || 1;
         A.forEach(row => row.fill(0));
         b.fill(0);
         for (let k = lo; k <= hi; k++) {
@@ -287,8 +290,8 @@
     const res = [];
     for (const [a, b] of ranges) {
       for (let i = Math.max(0, a); i < Math.min(n, b); i++) {
-        const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
-        const maxD = Math.max(1e-12, Math.max(Math.abs(x[i] - x[lo]), Math.abs(x[hi] - x[i])));
+        const lo = Math.max(0, Math.min(i-half, n-win)), hi = lo+win-1;
+        const maxD = Math.max(Math.abs(x[i]-x[lo]), Math.abs(x[hi]-x[i])) || 1;
         const A = Array.from({ length: p }, () => new Array(p).fill(0));
         const bb = new Array(p).fill(0);
         for (let k = lo; k <= hi; k++) {
@@ -308,11 +311,30 @@
     return res;
   }
 
-  function smoothColumn(y, x, type, param, extraParam) {
+  // Compare two local quadratic fits. Where the wider fit suppresses resolved
+  // structure, taper back to the short fit across its neighbouring samples.
+  function adaptiveSG(y, x, win, threshold, sigma = PolarisNumerics.noiseSigma(x, y)) {
+    if (sigma === null) throw new Error('自适应平滑至少需要 9 个有效点');
+    if (sigma === 0) return Float64Array.from(y);
+    const fine = sgolayFast(y, x, 5, 2), broad = sgolayFast(y, x, win, 2);
+    const weights = new Float64Array(y.length);
+    for (let i = 0; i < y.length; i++) {
+      const delta = Math.abs(fine[i] - broad[i]) / sigma;
+      const t = Math.max(0, Math.min(1, delta / threshold - 0.5));
+      weights[i] = t*t*(3-2*t);
+    }
+    // Protect the entire support of the wide kernel around a detected peak.
+    // Switching back on the shoulders alone biases the integrated area.
+    const blend = MF.baseline.slidingExtreme(weights, win >> 1, false);
+    for (let i = 0; i < y.length; i++) broad[i] += blend[i] * (fine[i] - broad[i]);
+    return broad;
+  }
+
+  function smoothColumn(y, x, type, param, extraParam, noiseScale) {
     const n = y.length;
     if (type === 'none' || n < 3) return Float64Array.from(y);
     if (type === 'whittaker') {
-      const lam = (param > 0 && param < 1) ? Math.pow(10, param * 6) : Math.max(0.01, param);
+      const lam = Math.max(0.01, param);
       return whittakerSmooth(y, lam, extraParam);
     }
     if (type === 'fft') return fftLowpassSmooth(y, param, extraParam);
@@ -326,6 +348,7 @@
     const half = win >> 1;
     const out = new Float64Array(n);
 
+    if (type === 'adaptive') return adaptiveSG(y, x, win, extraParam || 3, noiseScale);
     if (type === 'movmean') {
       for (let i = 0; i < n; i++) {
         const lo = Math.max(0, i - half), hi = Math.min(n - 1, i + half);
@@ -413,19 +436,20 @@
   }
 
   const SMOOTH_META = {
-    sgolay:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'Savitzky-Golay：局部多项式拟合，保峰高与峰宽表现优异；常用窗长 7~15、阶数 2~3。' },
-    whittaker: { pLbl: '惩罚系数 λ (如 10~1e4)', pDef: 100,  eLbl: '差分阶数 d (1~3)',    eDef: 2, eMin: 1, eMax: 3,  eOff: false, hint: 'Whittaker (Eilers 2003)：光谱学黄金平滑算法，O(n) 带状求解，λ 越大越平滑，常用 d=2。' },
-    bilateral: { pLbl: '空间窗长 (点数或 0~1)', pDef: 11,   eLbl: '保峰灵敏度 (1~5)',     eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '双边保峰平滑：同时考虑位置与强度差，强力压制平坦背底噪声且不展宽尖锐峰。' },
-    tv:        { pLbl: '正则强度 λ (噪声倍数)', pDef: 1.5,  eLbl: '迭代次数 (10~120)',    eDef: 40, eMin: 10, eMax: 120, eOff: false, hint: '全变分保边去噪 (1D TV)：强力抚平背底起伏同时保持窄拉曼峰边缘锐利，不展宽半高宽。' },
+    adaptive: { pLbl:'宽窗口（点）', pDef:13, eLbl:'保峰阈值（σ）', eDef:3, eMin:1, eMax:8, eOff:false, hint:'自适应 SG：比较 5 点与宽窗二次拟合，差异显著时偏向窄窗。阈值越小越保留细节。建议先去尖峰，零噪声估计时保留输入。' },
+    sgolay:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'Savitzky-Golay：局部多项式拟合，窗口过宽可能压低窄峰，常用窗长 7~15、阶数 2~3。' },
+    whittaker: { pLbl: '惩罚系数 λ (如 10~1e4)', pDef: 100,  eLbl: '差分阶数 d (1~3)',    eDef: 2, eMin: 1, eMax: 3,  eOff: false, hint: 'Whittaker (Eilers 2003)：按输入的 λ 直接求解，λ 越大越平滑，常用 d=2。' },
+    bilateral: { pLbl: '空间窗长 (点数或 0~1)', pDef: 11,   eLbl: '保峰灵敏度 (1~5)',     eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '双边保峰平滑：同时考虑位置与强度差，减少平坦区噪声，窄峰仍需检查峰高与半高宽。' },
+    tv:        { pLbl: '正则强度 λ (噪声倍数)', pDef: 1.5,  eLbl: '迭代次数 (10~120)',    eDef: 40, eMin: 10, eMax: 120, eOff: false, hint: '全变分保边去噪 (1D TV)：有助于保留边缘，强度过大可能导致台阶或削峰。' },
     medsg:     { pLbl: 'SG 窗口大小 (奇数点)',  pDef: 9,    eLbl: 'SG 多项式阶数 (1~5)',  eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: '中值 + Savitzky-Golay 混合滤波：先用窄中值滤除残余毛刺，再用 SG 保峰平滑。' },
-    blackman:  { pLbl: '窗口大小 (奇数点)',     pDef: 9,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'Blackman 零相位窗卷积：极低旁瓣衰减，无振铃伪影，适合弱峰与宽带 PL 平滑。' },
+    blackman:  { pLbl: '窗口大小 (奇数点)',     pDef: 9,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'Blackman 零相位窗卷积：极低旁瓣衰减，适合弱峰与宽带 PL 平滑。' },
     wavelet:   { pLbl: '软阈值系数 (0.5~4)',    pDef: 1.2,  eLbl: '小波分解层数 (1~5)',   eDef: 3, eMin: 1, eMax: 5,  eOff: false, hint: 'db4 小波软阈值去噪：自动估计高频噪声并按通用阈值收缩，适合信噪比低且含窄峰的光谱。' },
     loess:     { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 2, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOESS 局部二次加权回归：对弯曲峰形与非均匀采样适应性好。' },
     lowess:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 11,   eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: 'LOWESS 局部线性加权回归：平滑过渡自然，计算快。' },
     rloess:    { pLbl: '窗口大小 (点数或 0~1)', pDef: 13,   eLbl: '鲁棒迭代次数 (2~5)',   eDef: 3, eMin: 2, eMax: 5,  eOff: false, hint: 'RLOESS 鲁棒局部二次回归：带 Tukey 双权迭代，可进一步抵抗残留尖峰干扰。' },
     rlowess:   { pLbl: '窗口大小 (点数或 0~1)', pDef: 13,   eLbl: '鲁棒迭代次数 (2~5)',   eDef: 3, eMin: 2, eMax: 5,  eOff: false, hint: 'RLOWESS 鲁棒局部线性回归：抗残余离群点，适合宽带 PL 或缓慢变化信号。' },
     gaussian:  { pLbl: '窗口大小 (点数或 0~1)', pDef: 9,    eLbl: '高斯陡峭因子 (win/σ)', eDef: 5, eMin: 1, eMax: 10, eOff: false, hint: '高斯加权平滑：对称钟形核，无振铃伪影；陡峭因子越大核越窄、保峰越强。' },
-    fft:       { pLbl: '截止频率 (0.02~0.49)',  pDef: 0.15, eLbl: '滚降阶数 (1~5)',       eDef: 2, eMin: 1, eMax: 5,  eOff: false, hint: 'FFT 零相位巴特沃斯低通：镜像延拓消除边界振铃，截止频率越小去噪越强。' },
+    fft:       { pLbl: '截止频率 (0.02~0.49)',  pDef: 0.15, eLbl: '滚降阶数 (1~5)',       eDef: 2, eMin: 1, eMax: 5,  eOff: false, hint: 'FFT 零相位巴特沃斯低通：镜像延拓减轻边界振铃，截止频率越小去噪越强。' },
     ema:       { pLbl: '等效窗长 (或 α∈0~1)',   pDef: 7,    eLbl: '双向滤波次数 (1~3)',   eDef: 1, eMin: 1, eMax: 3,  eOff: false, hint: '零相位指数滑动平均：正反向两次 EMA，无相位漂移，响应极快。' },
     movmean:   { pLbl: '窗口大小 (点数或 0~1)', pDef: 7,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: '滑动平均：最基础等权盒式滤波，计算最快，宽窗可能略微降低尖峰高度。' },
     movmedian: { pLbl: '窗口大小 (点数或 0~1)', pDef: 7,    eLbl: '辅助参数 (无)',        eDef: 1, eMin: 1, eMax: 5,  eOff: true,  hint: '滑动中位数：对脉冲型尖峰天然免疫，适合强尖峰干扰数据。' },
@@ -433,6 +457,7 @@
   };
 
   const SMOOTH_RANGE = {
+    adaptive:  { kind: 'window', min: 9, max: 101 },
     sgolay:    { kind: 'window', min: 3, max: 101 },
     bilateral: { kind: 'window', min: 3, max: 101 },
     medsg:     { kind: 'window', min: 5, max: 101 },

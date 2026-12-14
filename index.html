@@ -6,6 +6,7 @@
   <title>PolarisView | 偏振数据分析</title>
   <meta name="description" content="通用 XY、矩阵、光学偏振与半波片旋转测量数据预览、预处理、独立周期统计、条件性调制度评估与质量门控报告平台">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/processing-recipes.css">
   <link rel="stylesheet" href="styles/style.css">
   <link rel="stylesheet" href="css/raman-integrated.css">
   <link rel="stylesheet" href="css/hwp-sim.css">
@@ -828,17 +829,18 @@
                 <select id="ramanSheetSelect" class="select-input"></select>
               </div>
 
-              <section id="ramanRecipes" class="pv-params" aria-label="处理方案与参数">
-                <strong>处理方案与参数</strong>
+              <section id="ramanRecipes" class="pv-params" aria-label="项目处理参数">
+                <strong>项目处理参数</strong>
                 <span id="ramanRecipeState" role="status">待载入</span>
+                <small id="ramanRecipeScope" role="status"></small>
                 <div class="pv-params-row">
-                  <button class="btn btn-secondary btn-xs" id="ramanImportRecipe">导入参数</button>
-                  <button class="btn btn-secondary btn-xs" id="ramanExportRecipe">导出参数</button>
+                  <button class="btn btn-secondary btn-xs" id="ramanImportRecipe" title="一起预览 Raman / PL 与数据处理参数">导入参数</button>
+                  <button class="btn btn-secondary btn-xs" id="ramanExportRecipe" title="备份两个工作区的处理参数，不含实验数据">导出参数</button>
                   <input type="file" hidden id="ramanRecipeFile" accept=".json,application/json">
                 </div>
                 <div class="pv-params-row" id="ramanLastRow" hidden>
                   <button id="ramanReuse" class="btn btn-secondary btn-xs">沿用上次参数</button>
-                  <button id="ramanForget" class="btn btn-secondary btn-xs">忘记</button>
+                  <button id="ramanForget" class="btn btn-secondary btn-xs">忘记方案</button>
                 </div>
                 <div class="pv-params-row">
                   <button class="btn btn-secondary btn-xs" id="ramanRecipeUndo">撤销</button>
@@ -2906,6 +2908,7 @@
   <script src="js/ui/single-export.js"></script>
   <script src="js/extension/extension-bridge.js"></script>
   <script src="js/raman/xlsx-reader.js"></script>
+  <script src="js/core/spectral-math.js"></script>
   <script src="js/raman/raman-engine.js"></script>
   <script src="js/raman/raman-calibration.js"></script>
   <script src="js/raman/raman-io.js"></script>

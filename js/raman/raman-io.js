@@ -132,7 +132,7 @@ class RamanIoController {
     const skipSheets = new Set([
       ...metaSheets, 'Analysis_Recipe', 'Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series',
       'Mean_Summary', 'Mean_Spectrum', 'Baseline_Curves', 'Outlier_Summary', 'Statistics',
-      'Quality_Report', 'Modified_Points', 'Processing_Log', 'Integration', 'Alignment'
+      'Quality_Report', 'Filter_Diagnostics', 'Modified_Points', 'Processing_Log', 'Integration', 'Alignment'
     ]);
     const candidates = selectedSheet
       ? [selectedSheet]
@@ -295,7 +295,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '9.6.1',
+      version: window.POLARISVIEW_VERSION || '9.7.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,

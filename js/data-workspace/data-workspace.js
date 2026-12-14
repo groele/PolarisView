@@ -158,6 +158,7 @@
       '光谱保峰推荐',
       {
         sm_sgolay: 'Savitzky-Golay 多项式',
+        sm_adaptive: '自适应双窗 SG（保留窄峰）',
         sm_whittaker: 'Whittaker 惩罚最小二乘',
         sm_bilateral: '双边保峰平滑',
         sm_tv: '全变分保边去噪（1D TV）',
@@ -286,18 +287,6 @@
     </div>
   </form>
 </dialog>
-<dialog id="dwRecipeDialog" aria-labelledby="dwRecipeTitle">
-  <form method="dialog">
-    <h2 id="dwRecipeTitle">导入处理参数</h2>
-    <p id="dwRecipeTarget"></p>
-    <ol id="dwRecipeSteps"></ol>
-    <p id="dwRecipeNotice"></p>
-    <div class="tools">
-      <button value="cancel" autofocus>取消</button>
-      <button value="apply" class="primary">应用并重算</button>
-    </div>
-  </form>
-</dialog>
 <div id="dwEmpty">
   <section class="dw-welcome-card">
     <small>01　导入数据</small>
@@ -311,6 +300,7 @@
     <div class="dw-welcome-actions">
       ${button('WelcomePull', '从 Raman / PL 读取', 'btn-accent')}
     </div>
+    <div id="dwWelcomeRecipes"></div>
     <div class="dw-example-actions">
       <span>快速体验示例</span>
       ${button('WelcomePolar', '偏振矩阵示例', 'btn-sm')}
@@ -338,7 +328,7 @@
 
     <section class="dw-card" id="dwQuickCard">
       <div class="dw-card-head">
-        <h2 class="dw-card-title">处理方案与参数</h2>
+        <h2 class="dw-card-title">项目处理参数</h2>
         <span class="dw-badge" id="dwQuickBadge">原始数据</span>
       </div>
       <label>一键处理方案
@@ -354,15 +344,18 @@
           <option value="raw">恢复原始数据（清空步骤）</option>
         </select>
       </label>
-      <div class="tools dw-recipe-actions" role="group" aria-label="处理参数文件">
-        ${button('ImportRecipe', '导入参数', 'btn-sm', '用参数文件替换当前处理步骤并重算，可撤销')}
-        ${button('ExportRecipe', '导出参数', 'btn-sm', '保存当前处理步骤为 JSON，不含原始数据')}
+      <div id="dwRecipeSlot"><div id="dwSharedRecipes">
+      <small id="dwRecipeScope" role="status"></small>
+      <div class="tools dw-recipe-actions" role="group" aria-label="项目处理参数">
+        ${button('ImportRecipe', '导入参数', 'btn-sm', '一起预览 Raman / PL 与数据处理参数')}
+        ${button('ExportRecipe', '导出参数', 'btn-sm', '备份两个工作区的处理参数，不含实验数据')}
         <input id="dwRecipeFile" type="file" accept=".json,application/json" hidden>
       </div>
       <div id="dwLastRow" class="tools" hidden>
         ${button('Reuse','沿用上次参数','btn-sm')}
-        ${button('Forget','忘记','btn-sm')}
+        ${button('Forget','忘记方案','btn-sm')}
       </div>
+      </div></div>
       <div class="tools" style="margin-top:5px;">
         ${button('Undo', '撤销', 'btn-sm', '撤销上一步 (Ctrl+Z)')}
         ${button('Redo', '重做', 'btn-sm', '重做 (Ctrl+Shift+Z)')}
@@ -865,7 +858,7 @@
     }
     const groupIndices = book.sheets
       .map((t, i) => ({ t, i }))
-      .filter(({ t }) => !/^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Raw_Data|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(t.name.trim()));
+      .filter(({ t }) => !/^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Raw_Data|Statistics|Quality_Report|Filter_Diagnostics|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(t.name.trim()));
     if (groupIndices.length < 2) {
       bar.hidden = true;
       tabsEl.innerHTML = '';
@@ -951,8 +944,8 @@
     $('Mapping').open = true;
     loadMap(null);
     // Raman group tables share the same physical X axis even when their column counts differ.
-    if (book.origin?.mode && cropLink && !cropLink.transpose && cropLink.x === 0)
-      $('XUnit').value = cropLink.unit;
+    if (book.origin?.mode && !$('Transpose').checked && +$('X').value === 0)
+      $('XUnit').value = spectralUnits[book.origin.mode] || '';
     const autoMap = read();
     try {
       const risk = prevSteps.some(t => t.enabled && (t.op.startsWith('ref') ||
@@ -994,7 +987,11 @@
     $('Undo').disabled = calculating || dirty || !undo.length;
     $('Redo').disabled = calculating || dirty || !redo.length;
     $('Reset').disabled = dirty || !steps.length;
-    $('Reuse').disabled = calculating || dirty;
+    $('Reuse').disabled = !!book && blocked;
+    if (!book) {
+      $('ImportRecipe').disabled = false;
+      $('ExportRecipe').disabled = !canSaveRecipe;
+    }
     $('Preset').disabled = dirty;
     $('QCrop').disabled = dirty;
     $('QCropMin').disabled = dirty;
@@ -1200,7 +1197,13 @@
   // The full range follows each sheet until the user sets explicit bounds.
   // Avoid a redundant crop step that would truncate wider sheets during batch export.
   let autoFullRange = true;
-  function start(b, m = null, s = [], index = 0, fullRange = true) {
+  // A validated result is bound to the exact rows, mapping and steps passed to start.
+  function precompute(rows, m, s) {
+    const start = performance.now();
+    const data = compute(rows, m, s);
+    return {data, duration:performance.now() - start};
+  }
+  function start(b, m = null, s = [], index = 0, fullRange = true, prepared = null) {
     if (!m)
       D.check(
         b.sheets[index].rows.some((r) => r.length >= 2),
@@ -1254,9 +1257,10 @@
     pins = [];
     renderSteps();
     renderGroupBar();
+    recipes.notify();
     loadMap(m);
     if (m) {
-      apply(m, s);
+      apply(m, s, prepared);
     } else {
       // Auto-apply clean numeric-X datasets immediately (v8.0-style instant visualization).
       // Fall back to mapping drawer if manual column selection is needed (e.g. non-numeric col 0).
@@ -1268,10 +1272,9 @@
     }
     renderGroupBar();
   }
-  function apply(m, s) {
-    const started = performance.now();
-    const next = compute(sheet().rows, m, s);
-    lastDuration = performance.now() - started;
+  function apply(m, s, prepared = null) {
+    const {data:next, duration} = prepared ?? precompute(sheet().rows, m, s);
+    lastDuration = duration;
     $('ComputeStatus').hidden = true;
     ++calculationId;
     pendingSteps = null;
@@ -1302,6 +1305,7 @@
     $('Mapping').open = false;
     mobile();
     refresh();
+    recipes.notify();
   }
 
   /* ── Quick Spectral Pipeline Sync & Apply ── */
@@ -1390,7 +1394,7 @@
       if (document.activeElement !== $('QOutPasses')) $('QOutPasses').value = hStep.passes || 1;
       $('QOutFill').value = hStep.fill || 'pchip';
     }
-    $('QOutExtra').hidden = outMode === 'off' || outMode === 'out_whitaker';
+    $('QOutExtra').hidden = outMode === 'off';
     $('QDespikeVal').textContent = hStep ? D.ops[hStep.op].replace(/^去尖峰 · /, '') : '关闭';
     $('QDespikeVal').className = 'dw-badge ' + (hStep ? 'active' : '');
 
@@ -1555,7 +1559,7 @@
     plot();
   }
   let pendingSteps = null;
-  function change(next, mode = 'edit', fullRange = autoFullRange, fromRaman = false) {
+  function change(next, mode = 'edit', fullRange = autoFullRange, fromRaman = false, prepared = null) {
     $('ComputeStatus').hidden = true;
     const id = ++calculationId, started = performance.now(), rows = sheet().rows, m = mapping;
     const cancelled = () => id !== calculationId || dirty || sheet().rows !== rows || mapping !== m;
@@ -1580,15 +1584,15 @@
       autoFullRange = fullRange;
       steps = next;
       result = data;
-      if (steps.length || !autoFullRange) recipes.put('matrix', {
-        type: recipeType, version: 1, xUnit: m.xUnit, autoFullRange, steps: steps.map(recipeStep),
-      });
-      lastDuration = performance.now() - started;
+      lastDuration = prepared?.duration ?? performance.now() - started;
       calculating = false;
       $('ComputeStatus').hidden = true;
       root.removeAttribute('aria-busy');
       refresh();
       if (!fromRaman && cropLink && (multipleCrops() || !sameRange(previousCrop, cropRange(steps)))) pushCrop();
+      recipes.put('matrix', {
+        type: recipeType, version: 1, xUnit: m.xUnit, autoFullRange, steps: steps.map(recipeStep),
+      });
     };
     const cleanup = () => {
       clearTimeout(timer);
@@ -1601,7 +1605,7 @@
       }
     };
     try {
-      const data = compute(rows, m, next, false, { cancelled });
+      const data = prepared?.data ?? compute(rows, m, next, false, { cancelled });
       if (data?.then) {
         pendingSteps = next;
         calculating = true;
@@ -2358,7 +2362,7 @@
   }
   function summarizeSteps(stepList) {
     const active = (stepList || []).filter((s) => s.enabled);
-    if (!active.length) return '原始数据（未启用滤波或扣背景）';
+    if (!active.length) return book.origin ? '沿用 Raman / PL 输入，本工作区未追加处理' : '原始数据（未启用滤波或扣背景）';
     return active
       .map((s) => {
         const label = D.ops[s.op] || s.op;
@@ -2373,6 +2377,10 @@
     if (/^Group_3$/i.test(name)) return 3;
     if (/^Groups_Mean_Matrix$/i.test(name)) return 'mean';
     return 'filtered';
+  }
+  const filterHeader = ['步骤', '序列', '方法', '单位', '有效点', '处理前 σ', '处理后 σ', '本步改动 RMS', '显著负偏 (%)', '修复 (%)', '复核提示'];
+  function filterRow(q, m) {
+    return [q.step, m.names[q.j], D.ops[q.op], q.unit, q.n, q.before, q.after, q.rms, q.negativePct, q.repairedPct, q.note];
   }
   function outlierSummaryRows(r, m, sheetName = '') {
     const marks = spikeMarks(r, m);
@@ -2389,7 +2397,7 @@
     const sameGrid = r.x.length === r.original.x.length && r.x.every((v, i) => v === r.original.x[i]);
     return m.names.map((name, j) => {
       let rms = null;
-      if (sameGrid) {
+      if (sameGrid && r.unit === (m.unit || '')) {
         let sq = 0,
           cnt = 0;
         for (let i = 0; i < r.x.length; i++) {
@@ -2449,10 +2457,11 @@
       'Overview [灰蓝]: 处理摘要、算法参数与工作表导览',
       'Processed_Data [青绿/分组色]: 处理后数据矩阵（首列灰蓝 X 轴，' + coordNote + '可直接导入 OriginPro）',
       hasBaseline ? 'Baseline_Curves [琥珀]: 扣背景算法拟合的逐列基线曲线' : '',
-      'Outlier_Summary [玫红]: 各列异常点计数、占比与 RMS 残差',
+      'Outlier_Summary [玫红]: 各列异常点计数、占比与原始到最终的总改动 RMS',
+      r.diagnostics.length ? 'Filter_Diagnostics [灰]: 逐步高频波动 σ、改动 RMS、显著负偏与修复比例' : '',
       'Statistics [靛蓝]: 各序列均值、标准差与极值统计',
       groups.length ? 'Mean_Summary [紫]: 同组重复序列均值与标准误' : '',
-      'Raw_Data [灰]: 原始未修改输入表',
+      book.origin ? 'Raw_Data [灰]: 从 Raman / PL 接收的工作表，可能包含上游校准和预处理' : 'Raw_Data [灰]: 原始未修改输入表',
       'Quality_Report [灰/玫红]: 数据质量诊断记录',
       sparseChanges.length ? 'Modified_Points [琥珀]: 异常修复与插值补缺逐点明细' : '',
       'Processing_Log [灰蓝]: 完整处理步骤与时间戳溯源',
@@ -2464,7 +2473,7 @@
       'Overview',
       [
         ['Field', 'Value'],
-        ['Processing_Status', pipe.activeSteps.length ? '【已处理 / FILTERED】' : '【原始数据 / RAW】'],
+        ['Processing_Status', pipe.activeSteps.length ? '【已处理 / FILTERED】' : book.origin ? '【上游输入 / DERIVED】' : '【原始数据 / RAW】'],
         [
           'Processing_Summary',
           '【重要提示】源文件 ' + book.fileName + '（工作表：' + t.name + '）。处理流程：' + summaryText,
@@ -2486,7 +2495,7 @@
         ['Baseline_Method', pipe.baseline],
         ['Smooth_Method', pipe.smooth],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.6.1'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.7.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2556,6 +2565,7 @@
       columnRoles: Array.from({ length: rawCols }, (_, i) => (!m.transpose && i === m.x ? 'axis' : 'support')),
       headerRows: rawHeaderRows,
     });
+    if (r.diagnostics.length) add('Filter_Diagnostics', [filterHeader, ...r.diagnostics.map(q => filterRow(q, m))]);
     add(
       'Quality_Report',
       [['Row', 'Column', 'Issue'], ...r.issues],
@@ -2718,7 +2728,7 @@
         result.coords[j],
         x[0],
         x.at(-1),
-        D.integral(x, y).at(-1),
+        D.integral(x, y, true),
         (result.unit || 'Y') + '·' + (mapping.xUnit || 'X'),
       ]),
     ];
@@ -2762,7 +2772,7 @@
         ),
     );
     const isMetaSheet = (name) =>
-      /^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Mean_Summary|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
+      /^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Mean_Summary|Statistics|Quality_Report|Filter_Diagnostics|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
         String(name || '').trim(),
       );
     const hasData = (t) => t.rows.length >= 2 && t.rows.some((r) => r.length >= 2);
@@ -2916,7 +2926,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.6.1',
+      version: parent.POLARISVIEW_VERSION || '9.7.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -2954,7 +2964,7 @@
         [p.series, ...p.pins].every((i) => Number.isInteger(i) && i >= 0 && i < p.params.ys.length),
       '项目选择超出范围',
     );
-    const r = compute(p.sheets[index].rows, p.params, p.steps);
+    const prepared = precompute(p.sheets[index].rows, p.params, p.steps), r = prepared.data;
     D.check(
       ['curve', 'multi', 'heat', 'profile', 'resid'].includes(p.view) &&
         ['none', 'raman_cm', 'pl_ev', 'pl_nm'].includes(p.mode) &&
@@ -2988,7 +2998,7 @@
       );
     if (p.integration) {
       D.check(D.grid(r.x).mono, '分析区间无效');
-      r.Y.forEach((y) => D.integral(r.x, y));
+      r.Y.forEach((y) => D.integral(r.x, y, true));
     }
     D.check(
       !p.zoom ||
@@ -3005,12 +3015,12 @@
           )),
       '缩放范围无效',
     );
-    return () => restorePreparedProject(p, index);
+    return () => restorePreparedProject(p, index, prepared);
   }
   function restoreProject(payload) {
     prepareProject(payload)();
   }
-  function restorePreparedProject(p, index) {
+  function restorePreparedProject(p, index, prepared) {
     ++request;
     start(
       { fileName: p.fileName, hash: p.hash, sheets: p.sheets, demo: p.demo, origin: p.origin },
@@ -3018,6 +3028,7 @@
       p.steps,
       index,
       p.autoFullRange === true,
+      prepared,
     );
     pins = p.pins.slice();
     $('Series').selectedIndex = p.series;
@@ -3129,7 +3140,7 @@
     const algo = D.algorithms[op];
     let a = algo?.p1 ? $('QOutA').valueAsNumber : null;
     const b = algo?.p2 ? $('QOutB').valueAsNumber : null;
-    const passes = op === 'out_whitaker' ? 1 : $('QOutPasses').valueAsNumber;
+    const passes = $('QOutPasses').valueAsNumber;
     const passError = Number.isInteger(passes) && passes >= 1 && passes <= 4 ? '' : '允许范围：1–4，整数';
     $('QOutPasses').setAttribute('aria-invalid', String(!!passError));
     $('QOutPasses').title = passError;
@@ -3142,7 +3153,7 @@
   $('QOutMode').onchange = guard(() => {
     const op = $('QOutMode').value;
     $('QOutBody').hidden = op === 'off';
-    $('QOutExtra').hidden = op === 'off' || op === 'out_whitaker';
+    $('QOutExtra').hidden = op === 'off';
     updateQuickAlgoUI('QOut', op);
     applyQuickOut();
   });
@@ -3314,73 +3325,104 @@
     D.check(result && !dirty && !calculating && !invalidDraft() && !root.querySelector('[data-editing]'), '请先完成参数编辑');
     return { type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange, steps: steps.map(recipeStep) };
   }
-  click('ExportRecipe', () => recipes.save('matrix', book.fileName, MF.io.downloadBlob));
+  function withLinkedRange(recipe, range) {
+    const crops = recipe.steps.filter(t => t.enabled && t.op === 'crop');
+    D.check(crops.length <= 1, '存在多个裁剪步骤，请先关闭 X 范围联动');
+    const next = recipe.steps.slice();
+    const crop = range && {op:'crop', enabled:true, a:range[0], b:range[1]};
+    if (crops.length) next.splice(next.indexOf(crops[0]), 1, ...(crop ? [crop] : []));
+    else if (crop) next.unshift(crop);
+    return {...recipe, steps:next, autoFullRange:true};
+  }
+  function backupRecipe() {
+    const recipe = currentRecipe(), studio = linkedStudio();
+    // Raman zoom can change while this iframe is hidden. Do not alter either undo stack on export.
+    return studio && !sameRange(studio.linkedCropRange, cropLink.last)
+      ? withLinkedRange(recipe, studio.linkedCropRange || cropLink.base) : recipe;
+  }
+  click('ExportRecipe', () => recipes.save(MF.io.downloadBlob));
   click('ImportRecipe', () => $('RecipeFile').click());
-  click('Forget', () => recipes.put('matrix', null));
-  click('Reuse', () => previewRecipe(recipes.get('matrix')?.recipe, $('Reuse').textContent));
+  click('Forget', recipes.forget);
+  click('Reuse', recipes.reuse);
   let recipeRequest = 0;
   $('RecipeFile').onchange = guard(async () => {
     const file = $('RecipeFile').files[0];
     $('RecipeFile').value = '';
     const id = ++recipeRequest, generation = calculationId;
-    return recipes.load('matrix', file, () => id === recipeRequest && generation === calculationId);
+    return recipes.load(file, () => id === recipeRequest && generation === calculationId);
   });
-  async function previewRecipe(recipe, label) {
+  const topEntry = action => (action === 'undo' ? undo : redo).at(-1);
+  async function prepareRecipe(recipe, raman, action = 'edit') {
+    currentRecipe();
     const id = recipeRequest, source = book, active = mapping, generation = calculationId;
-    D.check(!dirty && !calculating && result, '请先完成数据映射和计算');
-    D.check(recipe?.type === recipeType && recipe.version === 1 &&
-      typeof recipe.xUnit === 'string' && typeof recipe.autoFullRange === 'boolean' &&
-      Array.isArray(recipe.steps) && recipe.steps.length <= 100, '参数文件格式或版本不受支持');
+    const linked = linkedStudio();
+    // The broker checks portable fields before staging. Resolve operation names here against the live engine.
+    recipe.steps.forEach((s, i) => D.check(Object.hasOwn(D.ops, s.op), '第 ' + (i + 1) + ' 步算法无效'));
     const time = new Date().toISOString();
-    const next = recipe.steps.map((s, i) => {
-      D.check(typeof s?.op === 'string' && Object.hasOwn(D.ops, s.op) && typeof s.enabled === 'boolean' &&
-        [s.a, s.b].every(v => v == null || Number.isFinite(v)) &&
-        (s.passes === undefined || (Number.isInteger(s.passes) && s.passes >= 1 && s.passes <= 4)) &&
-        (s.fill === undefined || ['pchip', 'linear'].includes(s.fill)), '第 ' + (i + 1) + ' 步参数无效');
-      return { ...recipeStep(s), time };
-    });
+    const align = linked && raman && !sameRange(cropRange(recipe.steps), raman.crop || cropLink.base);
+    if (linked && raman) {
+      D.check(recipe.steps.filter(t => t?.enabled && t.op === 'crop').length <= 1, '存在多个裁剪步骤，请先关闭 X 范围联动');
+      if (align) recipe = withLinkedRange(recipe, raman.crop || cropLink.base);
+    }
+    const next = recipe.steps.map(s => ({...recipeStep(s), time}));
     const physical = next.some(s => s.enabled && ['crop', 'resample'].includes(s.op));
     if (physical && recipe.xUnit && mapping.xUnit)
       D.check(normalUnit(recipe.xUnit) === normalUnit(mapping.xUnit), '参数文件的 X 单位与当前数据不一致');
     const stale = () => id !== recipeRequest || source !== book || active !== mapping || generation !== calculationId || dirty;
-    await compute(sheet().rows, mapping, next, false, {cancelled:stale});
-    if (stale()) return;
-    const dialog = $('RecipeDialog');
-    $('RecipeTarget').textContent = label + ' → ' + book.fileName + ' · ' + sheet().name;
-    $('RecipeSteps').replaceChildren(...next.map(s => {
-      const li = document.createElement('li');
+    const startTime = performance.now();
+    const prepared = await compute(sheet().rows, mapping, next, false, {cancelled:stale});
+    const duration = performance.now() - startTime;
+    D.check(!stale(), '数据已变化，请重新预览');
+    const lines = next.map(s => {
       const args = [s.a, s.b].filter(Number.isFinite);
       if (s.passes) args.push(s.passes + ' 轮');
       if (s.fill) args.push(s.fill === 'linear' ? '线性插值' : '保形插值');
-      li.textContent = (s.enabled ? '' : '已停用 · ') + D.ops[s.op] + (args.length ? '  (' + args.join(', ') + ')' : '');
-      return li;
-    }));
-    const notes = [next.length ? '将替换当前 ' + steps.length + ' 个步骤，可撤销。' : '空方案将移除全部处理步骤，可撤销。'];
+      return (s.enabled ? '' : '已停用 · ') + D.ops[s.op] + (args.length ? '  (' + args.join(', ') + ')' : '');
+    });
+    const notes = [next.length ? '替换处理步骤 ' + steps.length + ' → ' + next.length : '空方案将移除全部处理步骤，可撤销。'];
     if (book.origin && next.some(s => s.enabled && (isOutOp(s.op) || isBgOp(s.op)))) notes.push('上游可能已预处理，请核对是否重复去尖峰或扣背景。');
     if (physical) notes.push('X 单位（参数 / 数据）为 ' + (recipe.xUnit || '未标明') + ' / ' + (mapping.xUnit || '未标明') + '，请核对范围。');
     if (next.some(s => s.enabled && s.op.startsWith('ref'))) notes.push('参考列按当前所选序列的顺序编号，请核对。');
-    $('RecipeNotice').textContent = notes.join(' ');
-    dialog.returnValue = '';
-    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
-    dialog.showModal();
-    await closed;
-    if (dialog.returnValue !== 'apply') return;
-    D.check(id === recipeRequest && source === book && active === mapping && generation === calculationId &&
-      !dirty && !calculating, '数据或处理步骤已变化，请重新导入参数');
-    await change(next, 'edit', recipe.autoFullRange);
-    if (steps !== next) return false;
-    recipes.put('matrix', null);
-    recipes.put('matrix', currentRecipe());
-    note('参数已导入，启用 ' + next.filter(s => s.enabled).length + ' 步，可撤销');
-    return true;
+    if (align) notes.unshift('X 范围联动已开启，将采用 Raman / PL 的裁剪范围。');
+    const before = {steps, autoFullRange, result, undo:undo.slice(), redo:redo.slice(), lastDuration, last:cropLink?.last};
+    return {
+      summary: [book.fileName + ' · ' + sheet().name, ...notes, ...lines].join('\n'),
+      check() {
+        D.check(!stale() && !state.loading && linkedStudio() === linked, '数据或联动状态已变化，请重新预览');
+        currentRecipe();
+      },
+      commit(joint) {
+        change(next, action, recipe.autoFullRange, joint, {data:prepared, duration});
+        if (joint && linked) cropLink.last = linked.linkedCropRange;
+        if (!joint) note('参数已更新，启用 ' + next.filter(s => s.enabled).length + ' 步，可撤销');
+      },
+      restore() {
+        ({steps, autoFullRange, result, undo, redo, lastDuration} = before);
+        if (cropLink) cropLink.last = before.last;
+        refresh();
+      },
+    };
   }
-  recipes.register('matrix', {
-    read: currentRecipe, preview: previewRecipe, loaded: () => !!book,
-    update(item) {
-      $('LastRow').hidden = !item;
-      $('Reuse').textContent = item?.pending ? '预览暂存参数' : '沿用上次参数';
+  let canSaveRecipe = false;
+  const unregisterRecipes = recipes.register('matrix', {
+    read: backupRecipe, prepare: prepareRecipe, loaded: () => !!book, busy: () => !!state.loading,
+    source: () => book.fileName, top: topEntry,
+    prepareHistory(action) {
+      const entry = topEntry(action);
+      return prepareRecipe({...currentRecipe(), steps:entry.steps, autoFullRange:entry.autoFullRange}, null, action);
+    },
+    update({available, status, canSave, undoLabel, redoLabel}) {
+      $('Undo').textContent = undoLabel;
+      $('Redo').textContent = redoLabel;
+      canSaveRecipe = canSave;
+      const slot = book ? $('RecipeSlot') : $('WelcomeRecipes');
+      if ($('SharedRecipes').parentNode !== slot) slot.append($('SharedRecipes'));
+      if (!book) $('ExportRecipe').disabled = !canSave;
+      $('LastRow').hidden = !available;
+      $('RecipeScope').textContent = status;
     },
   });
+  window.addEventListener('pagehide', unregisterRecipes, {once:true});
   click('SaveTemplate', () => {
     localStorage.setItem('polaris.data.mapping', JSON.stringify(mapping));
     note('导入模板已保存在当前浏览器');
@@ -3420,17 +3462,24 @@
     validateStepInputs(s, ['A', 'B']);
     return change(next);
   });
-  click('Undo', () => change(undo.at(-1).steps, 'undo', undo.at(-1).autoFullRange));
-  click('Redo', () => change(redo.at(-1).steps, 'redo', redo.at(-1).autoFullRange));
+  for (const action of ['undo','redo']) {
+    click(action === 'undo' ? 'Undo' : 'Redo', () => recipes.history(action, () => {
+      const entry = topEntry(action);
+      return change(entry.steps, action, entry.autoFullRange);
+    }));
+  }
   click('Reset', () => change([]));
   click('Plot', plot);
   click('Raw', preview);
-  click('Quality', () =>
-    tab(
+  click('Quality', () => {
+    const rows = result.diagnostics.slice(0, 1000).map(q =>
+      filterRow(q, mapping).map(v => typeof v === 'number' ? num(v) : v ?? '—'));
+    const help = text => '<p style="padding:8px 10px;color:var(--muted);font-size:12px;">' + text + '</p>';
+    tab((rows.length ? help('逐步检验 · σ 表示局部去趋势后的高频波动，平滑后不能视作独立噪声。RMS 只比较本步前后。显著负偏指低于 −3σ 的点。破折号表示不适用或数据不足。') +
+      table([filterHeader, ...rows]) : '') +
       table([['源行', '源列', '质量提示'], ...result.issues.slice(0, 1000)]) +
-        '<p style="padding:8px 10px;color:var(--muted);font-size:12px;">最多预览 1000 条，Excel 包含全部记录。</p>',
-    ),
-  );
+      help('每表最多预览 1000 条，Excel 包含全部记录。复核提示不会修改数据。'));
+  });
   click('Stats', () => tab(table(statistics(result, mapping))));
   click('Area', integrate);
   for (const id of ['Excel', 'Csv', 'Png']) click(id, () => exportData(id));
@@ -3534,7 +3583,9 @@
             : /^Groups_Mean_Matrix$/i.test(name)
               ? ' [紫]'
               : ' [青绿]';
+    const reviews = computed.flatMap((r, i) => r.diagnostics.map(q => [selected[i].name, ...filterRow(q, m)]));
     const batchSheetGuide = [
+      reviews.length ? 'Filter_Diagnostics [灰]: 各工作表逐步检验与复核提示' : '',
       'Overview [灰蓝]: 批量处理参数与溯源',
       align ? 'Aligned [紫]: 公共区间线性对齐合并矩阵' : '',
       selected.map((t) => t.name + roleColorTag(t.name)).join(' / ') +
@@ -3553,7 +3604,7 @@
         freezeAxis: true,
         rows: [
           ['Field', 'Value'],
-          ['Processing_Status', pipe.activeSteps.length ? '【批量已处理 / BATCH FILTERED】' : '【原始数据 / BATCH RAW】'],
+          ['Processing_Status', pipe.activeSteps.length ? '【批量已处理 / BATCH FILTERED】' : book.origin ? '【上游输入 / BATCH DERIVED】' : '【原始数据 / BATCH RAW】'],
           [
             'Processing_Summary',
             '【重要提示】本工作簿包含全部批量工作表（' +
@@ -3569,13 +3620,14 @@
           ['SHA256', book.hash],
           ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '实测数据 (Experimental)'],
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
+          ['Source_Metadata', JSON.stringify(book.origin || {})],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
           ['Crop_Range', pipe.cropRange],
           ['Outlier_Method', pipe.outlier],
           ['Baseline_Method', pipe.baseline],
           ['Smooth_Method', pipe.smooth],
-          ['Version', parent.POLARISVIEW_VERSION || '9.6.1'],
+          ['Version', parent.POLARISVIEW_VERSION || '9.7.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -3604,6 +3656,7 @@
         columnRoles: ['axis', 'reference', 'support', 'support', 'metric', 'support', 'reference'],
       },
     ];
+    if (reviews.length) tabs.push({name: 'Filter_Diagnostics', rows: [['Sheet', ...filterHeader], ...reviews], freezeAxis: true, tabRole: 'support'});
     if (align) {
       D.check(computed.length >= 2, '请选择至少两张表');
       const merged = D.align(computed);
@@ -3927,6 +3980,7 @@
   }
   $('CropLink').onchange = guard(() => pullCrop(true));
 
+  const spectralUnits = {raman_cm:'cm⁻¹', pl_nm:'nm', pl_ev:'eV'};
   function acceptExternalMatrix(payload) {
     const sheets = payload.sheetNames?.length
       ? payload.sheetNames.map((name) => ({ name, rows: payload.sheets[name] }))
@@ -3951,15 +4005,15 @@
       row: optical ? 2 : 0,
       second: optical ? '光学角 (°)' : '采集列',
       title: rows[0][0],
-      xUnit: ({ raman_cm: 'cm⁻¹', pl_nm: 'nm', pl_ev: 'eV' })[payload.spectralMode] || '',
+      xUnit: spectralUnits[payload.spectralMode] || '',
       unit: '',
       value: '强度',
     };
     const key = payload.cropLinkKey;
-    D.check(!key || key === parent.ramanStudio?.cropLinkKey, 'Raman / PL 数据已改变，请重新传送');
+    D.check(payload.isCurrent?.() !== false && (!key || key === parent.ramanStudio?.cropLinkKey), 'Raman / PL 数据已改变，请重新传送');
     const range = key && parent.ramanStudio.linkedCropRange;
     const initial = range ? [{ op: 'crop', enabled: true, a: range[0], b: range[1], time: new Date().toISOString() }] : [];
-    compute(rows, m, initial);
+    const prepared = precompute(rows, m, initial);
     request++;
     note();
     start(
@@ -3977,11 +4031,15 @@
       m,
       initial,
       index,
+      true,
+      prepared,
     );
     bindCrop(key);
   }
   function send(target, integrated = false) {
-    D.check(!dirty && parent.workspaceRouter, '请先确认数据并在主工作台打开');
+    D.check(!state.loading && !dirty && result && !calculating && !invalidDraft() &&
+      !root.querySelector('[data-editing]') && parent.workspaceRouter, '请先完成数据载入、编辑与计算');
+    const generation = calculationId;
     const r = result,
       mode = $('Mode').value,
       angles = $('Angles').checked;
@@ -3996,6 +4054,7 @@
       dataKind = book.demo ? 'simulation' : 'derived';
     const processing = {
       sourceData: source,
+      outputUnit: r.unit,
       sheetName: sheet().name,
       parameters: mapping,
       steps,
@@ -4009,7 +4068,7 @@
       const i = r.x.reduce((k, t, j) => (Math.abs(t - v) < Math.abs(r.x[k] - v) ? j : k), 0);
       if (integrated) D.check(D.grid(r.x).mono, '积分需要严格单调坐标');
       else D.check(r.x.filter((t) => t === r.x[i]).length === 1, '该 X 有多个采样点，请先选择或合并重复点');
-      const rows = coords.map((angle, j) => [angle, integrated ? D.integral(r.x, r.Y[j]).at(-1) : r.Y[j][i]]);
+      const rows = coords.map((angle, j) => [angle, integrated ? D.integral(r.x, r.Y[j], true) : r.Y[j][i]]);
       D.check(
         rows.every((t) => Number.isFinite(t[1])),
         '截面含缺失值，无法发送',
@@ -4054,16 +4113,12 @@
     ];
     D.check(title, '请先明确光谱坐标，选择仅声明单位，不换算数值');
     D.check(!book.origin?.mode || book.origin.mode === mode, '光谱轴与来源不一致，请在 Raman / PL 中换算');
-    D.check(
-      r.x.length >= 3 && D.grid(r.x).mono && r.Y.every((y) => y.every(Number.isFinite)),
-      '光谱需要完整、单调且至少 3 点的数据',
-    );
-    const rows = [[title, ...mapping.names]];
-    if (angles) rows.push(['Angle_deg', ...coords]);
-    r.x.forEach((v, i) => rows.push([v, ...r.Y.map((y) => y[i])]));
     parent.workspaceRouter.transfer('raman', {
       type: 'filteredMatrix',
-      rows,
+      columns: {x:r.x, Y:r.Y, labels:mapping.names, angles:angles ? coords : null, title},
+      isCurrent: () => generation === calculationId && result === r && !dirty && !calculating &&
+        !state.loading && !invalidDraft() && !root.querySelector('[data-editing]') &&
+        $('Mode').value === mode && $('Angles').checked === angles,
       source,
       sourceFileName: fileName,
       dataKind,
@@ -4106,6 +4161,7 @@
       bindCrop(null);
       book = result = mapping = analysis = pendingSteps = null;
       steps = []; undo = []; redo = []; pins = [];
+      recipes.notify();
       state.rawRows = [];
       state.fileName = '';
       state.loading = null;
@@ -4113,6 +4169,7 @@
       dirty = true;
       calculating = previewRaw = false;
       chart?.clear();
+      baseCache = null;
       for (const k of Object.keys(stageCache)) delete stageCache[k];
       root.removeAttribute('aria-busy');
       root.removeAttribute('data-preview');
@@ -4142,6 +4199,8 @@
     },
     load,
     compute,
+    get revision() { return calculationId; },
+    get busy() { return !!state.loading || calculating; },
     get result() {
       return result;
     },

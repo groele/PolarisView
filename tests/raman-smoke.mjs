@@ -1,3 +1,4 @@
+import '../js/core/spectral-math.js';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 
@@ -207,6 +208,46 @@ const maskedWindow = RamanEngine.extractPeakWindow(demo,
   { center: 152, halfWidth: 5, method: 'area_raw' },
   { spectralMask: { enabled: true, min: 150, max: 156 } }, MalusFitter);
 assert.match(maskedWindow.window.reason, /屏蔽区间重叠/);
+// Excluded light must not become a background anchor just outside an otherwise valid window.
+for (const method of ['area_local_bg','area_min_bg','peak_local_bg']) {
+  for (const side of [0,4]) {
+    const signal = [1,1,6,1,1];
+    signal[side] = method === 'area_min_bg' ? -1e6 : 1e6;
+    const out = RamanEngine.extractPeakWindow({shiftAxis:[0,1,2,3,4],spectra:[signal]},
+      {center:2,halfWidth:1,method}, {spectralMask:{enabled:true,min:side-0.01,max:side+0.01}});
+    assert.equal(out.window.pointCount,3);
+    assert.equal(out.rawSeries[0].y,5);
+  }
+}
+const smallPeak = RamanEngine.extractPeakWindow({shiftAxis:[0,1,2,3,4,5,6],spectra:[[0,1e17,0,1,0,-1e17,0]]},
+  {center:3,halfWidth:3,method:'area_raw'});
+assert.equal(smallPeak.rawSeries[0].y,1);
+const handoff = {x:[3,2,1],Y:[[1.0000000000000002,0,-3],[5,2,-100]],labels:['left','right'],angles:[20,15],title:'Photon_Energy (eV)'};
+const direct = XlsxReader.fromProcessedColumns(handoff,'handoff');
+const table = XlsxReader.buildSpectralMatrix([[handoff.title,...handoff.labels],['Angle_deg',...handoff.angles],
+  ...handoff.x.map((v,i)=>[v,...handoff.Y.map(y=>y[i])])],'handoff');
+assert.deepEqual(direct,table);
+handoff.Y[0][0]=999;
+assert.equal(direct.spectra[0][2],1.0000000000000002);
+for (const bad of [{x:[3,3,2]},{x:[2,1,3]},{Y:[[3,2,1],[1,NaN,2]]},{Y:[[1],[1,2,3]]},{angles:[0]}])
+  assert.throws(()=>XlsxReader.fromProcessedColumns({...handoff,...bad},'invalid'));
+const tablePayload = {matrix:demo,spectralMode:'raman_cm',polarCfg:{startAngle:15,stepAngle:5,opticalFactor:2,rotationDir:-1,angleOffset:1.25}};
+const sheetsForFile = XlsxExporter.buildProcessedSpectrumMatrixSheets(tablePayload);
+const derivedMeta = Object.fromEntries(XlsxExporter.buildProcessedSpectrumMatrixSheets({
+  ...tablePayload, matrix:{...demo,sourceKind:'matrix_filter'}
+})[0].rows);
+assert.match(derivedMeta.Input_Origin,/DERIVED/);
+assert.match(derivedMeta.Calibration_Status,/CALIBRATED/);
+const noOffset = Object.fromEntries(XlsxExporter.buildProcessedSpectrumMatrixSheets({
+  ...tablePayload, polarCfg:{...tablePayload.polarCfg,angleOffset:0}, matrix:{...demo,sourceKind:'matrix_filter'}
+})[0].rows);
+assert.match(noOffset.Input_Origin,/DERIVED/);
+assert.doesNotMatch(noOffset.Calibration_Status,/RAW|CALIBRATED/);
+assert.doesNotMatch(noOffset.Calibration_Notice,/未修改的原始/);
+assert.doesNotMatch(derivedMeta.Calibration_Notice,/未修改的原始/);
+assert.equal(RamanEngine.computeSummarySpectra({shiftAxis:[1],spectra:[[1e17],[1],[-1e17]]}).mean[0],1/3);
+assert.deepEqual(XlsxExporter.buildSpectralTables(tablePayload),sheetsForFile.slice(1,-1));
+console.log('PASS masked shoulders, signed area, lossless column transfer and shared workbook grouping');
 const overlapMatrix = {
   shiftAxis: [100, 101, 102, 103, 104],
   shiftMin: 100, shiftMax: 104, rowCount: 5, spectrumCount: 9,
@@ -284,6 +325,29 @@ assert.ok(String(dualMeta.Calibration_Status || '').includes('已校对'));
 assert.ok(String(dualMeta.Calibration_Notice || '').includes('经过校对'));
 assert.ok(String(dualMeta.Processing_Operations_Log || '').includes('[1]'));
 
+{
+  const shiftAxis = Array.from({length:101}, (_,i) => i);
+  const peak = shiftAxis.map(i => 100 + 500*Math.exp(-((i-50)**2)/8));
+  peak[15] += 300;
+  const blank = shiftAxis.map(() => 0);
+  const specimen = {shiftAxis, spectra:[blank, peak, blank]};
+  const repaired = RamanEngine.removeCosmicRays(specimen, {rayleighEnabled:false});
+  assert.equal(repaired.repairedPixels, 1);
+  assert.equal(repaired.matrix.spectra[1][50], 600);
+  assert.equal(repaired.matrix.spectra[1][15], 100);
+  assert.equal(RamanEngine.removeCosmicRays(specimen, {rayleighMin:16, rayleighMax:20}).repairedPixels, 0);
+  for (const axis of [shiftAxis, shiftAxis.toReversed(), shiftAxis.slice(0, 80)]) {
+    const ramp = {shiftAxis:axis, spectra:[axis.map(i => 100+2*i)]};
+    const bg = RamanEngine.subtractMatrixBaseline(ramp, 'linear_ends');
+    assert.ok(bg.matrix.spectra[0].every(v => Math.abs(v)<1e-10));
+  }
+  const clamped = RamanEngine.subtractMatrixBaseline({shiftAxis, spectra:[shiftAxis]}, 'custom_const',
+    {customValue:25.001, clampZero:true, rayleighEnabled:true, rayleighMin:0, rayleighMax:10});
+  assert.equal(clamped.clippedActivePoints, 15);
+  assert.equal(clamped.negativePercent, 100*15/90);
+  assert.ok(Math.abs(clamped.meanSubtracted - 25.001) < 1e-12);
+  assert.throws(() => RamanEngine.subtractMatrixBaseline(specimen, 'bad'), /未知/);
+}
 // 3g-2. Test matrix background subtraction (custom_const & poly2_iter) & processed full spectral matrix XLSX export
 const customBaseRes = RamanEngine.subtractMatrixBaseline(calMatrix, 'custom_const', { customValue: 200, clampZero: false });
 assert.equal(customBaseRes.applied, true);

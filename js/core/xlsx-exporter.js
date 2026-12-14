@@ -256,17 +256,20 @@ class XlsxExporter {
     const hasBaselineSub = Boolean(baselineInfo?.applied && baselineInfo.method && baselineInfo.method !== 'none');
     const isCalibrated = hasShiftCalib || hasAngleCalib;
     const dataLabel = matrix.fileName || '光谱数据';
+    const derived = matrix.sourceKind === 'matrix_filter';
     const calibParts = [];
+    if (derived) calibParts.push('数据处理工作区回传的派生光谱');
+    if (despikeEnabled) calibParts.push('去宇宙射线');
     if (hasShiftCalib) calibParts.push(`横轴波数/波长校对 Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag}`);
     if (hasAngleCalib) calibParts.push(`偏振零位角矫正 Δθ = ${angleOffNum >= 0 ? '+' : ''}${angleOffNum}°`);
     if (hasBaselineSub) calibParts.push(`光谱矩阵扣背底 (${baselineInfo.method}${baselineInfo.clampZero ? ', 负值归零' : ''})`);
     const calibNotice = isCalibrated
       ? `【重要提示】数据 ${dataLabel} 经过校对（${calibParts.join('；')}）。Raw_Angle_Series 记录每个采集列的角度及预处理后提取值。`
-      : hasBaselineSub
-        ? `【已预处理】数据 ${dataLabel} 已执行光谱矩阵扣背底（${baselineInfo.method}），未施加波数偏移或偏振零位角矫正（Δω = 0, Δθ = 0°）。`
+      : calibParts.length
+        ? `【已预处理】数据 ${dataLabel}（${calibParts.join('；')}）。本次未追加波数偏移或偏振零位角矫正。`
         : `数据 ${dataLabel} 未施加波数偏移、扣背底或偏振零位角矫正（Δω = 0, Δθ = 0°）。`;
     const ramanOpLog = [
-      `[1] 原始导入 (${matrix.fileName || 'unknown'}, ${matrix.spectrumCount} 条光谱 × ${matrix.rowCount} 像素)`,
+      `[1] ${derived ? '数据处理回传' : '原始导入'} (${matrix.fileName || 'unknown'}, ${matrix.spectrumCount} 条光谱 × ${matrix.rowCount} 像素)`,
       despikeEnabled ? `[2] 跨角度去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
       hasShiftCalib ? `[3] 横轴波数/波长校准 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校准: 0 (未偏移)',
       hasBaselineSub ? `[4] 光谱矩阵扣背底 (${baselineInfo.method}, 均值扣除 ${baselineInfo.meanSubtracted ?? 0}, 负值归零=${baselineInfo.clampZero ? 'on' : 'off'})` : '[4] 光谱矩阵扣背底: 关闭',
@@ -276,8 +279,10 @@ class XlsxExporter {
     ];
     const metaRows = [
       ['Field', 'Value'],
-      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (hasBaselineSub ? '已预处理 (未校对角度/波数)' : '未校对 (RAW)')],
+      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (derived ? '上游派生数据 (DERIVED)' : calibParts.length ? '已预处理 (本次未校对角度/波数)' : '未校对 (RAW)')],
       ['Calibration_Notice', calibNotice],
+      ['Input_Origin', derived ? '数据处理回传 (DERIVED)' : matrix.isDemo ? '模拟示例 (SIMULATION)' : matrix.sourceKind || '未记录'],
+      ['Upstream_Processing', derived ? matrix.provenance?.matrixFilterSummary || '见上游处理记录' : ''],
       ['Source_File', matrix.fileName || ''],
       ['Spectral_Mode', modeId],
       ['X_Axis_Unit', unitTag],
@@ -296,7 +301,9 @@ class XlsxExporter {
       ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts in ${despikeInfo?.affectedSpectra || 0} spectra)` : 'off'],
       ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
       ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
-      ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
+      ['Active_Negative_Before_Clamp_Pct', hasBaselineSub ? baselineInfo.negativePercent ?? '' : ''],
+      ['Active_Clipped_Points', hasBaselineSub ? baselineInfo.clippedActivePoints ?? '' : ''],
+      [ 'Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
       ['Spectral_Crop_Range', cropRange ? `${cropRange.start} to ${cropRange.end} ${unitTag}` : 'full'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
@@ -347,21 +354,17 @@ class XlsxExporter {
 
     const modeId = spectralMode || 'raman_cm';
     const unitTag = modeId === 'pl_nm' ? 'nm' : (modeId === 'pl_ev' ? 'eV' : 'cm-1');
-    const axisLabel = modeId === 'pl_nm' ? 'Wavelength_nm' : (modeId === 'pl_ev' ? 'Photon_Energy_eV' : 'Raman_Shift_cm-1');
     const axisPrec = modeId === 'pl_ev' ? 4 : 2;
     const shiftOffNum = Number.isFinite(Number(shiftOffset)) ? Number(shiftOffset) : 0;
     const angleOffNum = Number.isFinite(Number(polarCfg?.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
-    const startAngle = Number.isFinite(Number(polarCfg?.startAngle)) ? Number(polarCfg.startAngle) : 0;
-    const stepAngle = Number.isFinite(Number(polarCfg?.stepAngle)) ? Number(polarCfg.stepAngle) : 5;
-    const optFactor = Number.isFinite(Number(polarCfg?.opticalFactor)) ? Number(polarCfg.opticalFactor) : 2;
-    const rotDir = Number(polarCfg?.rotationDir) === -1 ? -1 : 1;
-
     const hasShiftCalib = Math.abs(shiftOffNum) > 1e-6;
     const hasAngleCalib = Math.abs(angleOffNum) > 1e-6;
     const hasBaselineSub = Boolean(baselineInfo?.applied && baselineInfo.method && baselineInfo.method !== 'none');
     const isCalibrated = hasShiftCalib || hasAngleCalib;
     const dataLabel = matrix.fileName || '光谱矩阵';
+    const derived = matrix.sourceKind === 'matrix_filter';
     const opsSummary = [];
+    if (derived) opsSummary.push('数据处理工作区回传的派生光谱');
     const axisTransformed = matrix.convertedFrom && matrix.convertedTo && matrix.convertedFrom !== matrix.convertedTo;
     if (axisTransformed) opsSummary.push('PL 横轴已换算为 ' + unitTag);
     if (despikeEnabled) opsSummary.push(`去宇宙射线 (${despikeInfo?.repairedPixels || 0} 点)`);
@@ -373,11 +376,11 @@ class XlsxExporter {
     const notice = isCalibrated
       ? `【重要提示】数据 ${dataLabel} 经过校对（${opsSummary.join('；')}）。本工作簿 Processed_Spectrum_Matrix 为处理后光谱矩阵。`
       : opsSummary.length
-        ? `【已预处理】数据 ${dataLabel} 已执行预处理（${opsSummary.join('；')}），未施加波数/角度校对偏移。`
+        ? `【已预处理】数据 ${dataLabel}（${opsSummary.join('；')}），本次未追加波数/角度校对偏移。`
         : `数据 ${dataLabel} 为未修改的原始光谱矩阵导出（Δω = 0, Δθ = 0°, 未扣背底）。`;
 
     const opLog = [
-      `[1] 原始导入 (${dataLabel}, ${matrix.spectrumCount} 谱 × ${provenance?.main?.rowCount ?? matrix.rowCount} 像素)` +
+      `[1] ${derived ? '数据处理回传' : '原始导入'} (${dataLabel}, ${matrix.spectrumCount} 谱 × ${provenance?.main?.rowCount ?? matrix.rowCount} 像素)` +
         (axisTransformed ? '，PL 横轴已换算为 ' + unitTag : ''),
       despikeEnabled ? `[2] 去宇宙射线 (修复 ${despikeInfo?.repairedPixels || 0} 像素)` : '[2] 去宇宙射线: 关闭',
       hasShiftCalib ? `[3] 横轴校对 (Δω = ${shiftOffNum >= 0 ? '+' : ''}${shiftOffNum} ${unitTag})` : '[3] 横轴校对: 0',
@@ -388,8 +391,10 @@ class XlsxExporter {
 
     const metaRows = [
       ['Field', 'Value'],
-      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (opsSummary.length ? '已预处理 (未校对角度/波数)' : '未校对 (RAW)')],
+      ['Calibration_Status', isCalibrated ? '【已校对 / CALIBRATED】' : (derived ? '上游派生数据 (DERIVED)' : opsSummary.length ? '已预处理 (本次未校对角度/波数)' : '未校对 (RAW)')],
       ['Calibration_Notice', notice],
+      ['Input_Origin', derived ? '数据处理回传 (DERIVED)' : matrix.isDemo ? '模拟示例 (SIMULATION)' : matrix.sourceKind || '未记录'],
+      ['Upstream_Processing', derived ? matrix.provenance?.matrixFilterSummary || '见上游处理记录' : ''],
       ['Export_Type', exportScope === 'cropped' ? 'Processed_Cropped_Spectral_Matrix' : 'Processed_Full_Spectral_Matrix'],
       ['Masked_Rows_Removed', maskRemovedRows ?? 0],
       ['Source_File', matrix.fileName || ''],
@@ -407,7 +412,9 @@ class XlsxExporter {
       ['Cosmic_Ray_Removal', despikeEnabled ? `on (repaired ${despikeInfo?.repairedPixels || 0} pts)` : 'off'],
       ['Matrix_Baseline_Method', hasBaselineSub ? baselineInfo.method : 'none'],
       ['Matrix_Baseline_ClampZero', hasBaselineSub ? (baselineInfo.clampZero ? 'on' : 'off') : 'n/a'],
-      ['Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
+      ['Active_Negative_Before_Clamp_Pct', hasBaselineSub ? baselineInfo.negativePercent ?? '' : ''],
+      ['Active_Clipped_Points', hasBaselineSub ? baselineInfo.clippedActivePoints ?? '' : ''],
+      [ 'Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
       ['Spectral_Crop_Range', cropRange ? `${cropRange.start} to ${cropRange.end} ${unitTag}` : 'full'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
       ['Rayleigh_Mask', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
@@ -417,6 +424,18 @@ class XlsxExporter {
       ['WITec_Header_Meta_JSON', JSON.stringify(matrix.witecMeta || {})]
     ];
 
+    return [{ name:'Acquisition_Metadata', rows:metaRows, tabRole:'reference' }, ...this.buildSpectralTables(payload, true)];
+  }
+
+  // In-app transfers and XLSX files use the same angle assignment and cycle means.
+  // Skip workbook-only metadata and the mean-spectrum sheet on the interactive path.
+  static buildSpectralTables({matrix, polarCfg, spectralMode}, includeSummary = false) {
+    const axisLabel = spectralMode === 'pl_nm' ? 'Wavelength_nm' : (spectralMode === 'pl_ev' ? 'Photon_Energy_eV' : 'Raman_Shift_cm-1');
+    const angleOffNum = Number.isFinite(Number(polarCfg?.angleOffset)) ? Number(polarCfg.angleOffset) : 0;
+    const startAngle = Number.isFinite(Number(polarCfg?.startAngle)) ? Number(polarCfg.startAngle) : 0;
+    const stepAngle = Number.isFinite(Number(polarCfg?.stepAngle)) ? Number(polarCfg.stepAngle) : 5;
+    const optFactor = Number.isFinite(Number(polarCfg?.opticalFactor)) ? Number(polarCfg.opticalFactor) : 2;
+    const rotDir = Number(polarCfg?.rotationDir) === -1 ? -1 : 1;
     const nSpec = matrix.spectra.length;
     const nRows = matrix.shiftAxis.length;
     const matrixHeader = [axisLabel];
@@ -437,19 +456,22 @@ class XlsxExporter {
 
     for (let i = 0; i < nRows; i++) {
       const xVal = matrix.shiftAxis[i];
-      const row = [xVal];
-      let sum = 0;
+      const row = new Array(nSpec + 1);
+      row[0] = xVal;
+      const sum = includeSummary ? new PolarisNumerics.Accumulator() : null;
       let maxV = -Infinity;
       for (let s = 0; s < nSpec; s++) {
         const v = matrix.spectra[s][i];
-        row.push(v);
-        sum += v;
-        if (v > maxV) maxV = v;
+        row[s + 1] = v;
+        if (includeSummary) {
+          sum.add(v);
+          if (v > maxV) maxV = v;
+        }
       }
       matrixRows.push(row);
-      meanRows.push([
+      if (includeSummary) meanRows.push([
         xVal,
-        sum / nSpec,
+        sum.value / nSpec,
         maxV,
         baseMean ? baseMean[i] : 0
       ]);
@@ -488,7 +510,6 @@ class XlsxExporter {
     };
 
     const sheets = [
-      { name: 'Acquisition_Metadata', rows: metaRows, tabRole: 'reference' },
       {
         name: 'Processed_Spectrum_Matrix',
         rows: matrixRows,
@@ -525,15 +546,20 @@ class XlsxExporter {
       const meanMatHeader = [axisLabel, ...displayAngles.map(a => `Mean_${a}deg`)];
       const meanAngleRow = ['Angle_deg', ...displayAngles.map(a => Number(a))];
       const meanMatRows = [meanMatHeader, meanAngleRow];
+      const buckets = displayAngles.map(ang => [...angleBuckets.get(ang === 360 ? 0 : ang).values()]);
       for (let i = 0; i < nRows; i++) {
         const r = [matrix.shiftAxis[i]];
-        for (const ang of displayAngles) {
-          const byCycle = angleBuckets.get(ang === 360 ? 0 : ang);
-          let acc = 0;
-          for (const indices of byCycle.values()) {
-            acc += indices.reduce((sum, index) => sum + matrix.spectra[index][i], 0) / indices.length;
+        for (const cycles of buckets) {
+          const acc = new PolarisNumerics.Accumulator();
+          for (const indices of cycles) {
+            if (indices.length === 1) acc.add(matrix.spectra[indices[0]][i]);
+            else {
+              const group = new PolarisNumerics.Accumulator();
+              for (const index of indices) group.add(matrix.spectra[index][i]);
+              acc.add(group.value / indices.length);
+            }
           }
-          r.push(acc / byCycle.size);
+          r.push(acc.value / cycles.length);
         }
         meanMatRows.push(r);
       }
@@ -541,7 +567,7 @@ class XlsxExporter {
         columnRoles: meanMatHeader.map((_, column) => column === 0 ? 'axis' : 'mean') });
     }
 
-    sheets.push({ name: 'Mean_Spectrum', rows: meanRows, freezeAxis: true, tabRole: 'mean', columnRoles: ['axis', 'mean', 'support', 'baseline'] });
+    if (includeSummary) sheets.push({ name: 'Mean_Spectrum', rows: meanRows, freezeAxis: true, tabRole: 'mean', columnRoles: ['axis', 'mean', 'support', 'baseline'] });
     return sheets;
   }
 

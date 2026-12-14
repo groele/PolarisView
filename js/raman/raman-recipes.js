@@ -43,13 +43,18 @@ document.addEventListener('DOMContentLoaded', () => {
       r.crop[0] < r.crop[1]), '裁剪范围无效');
     ProjectArchive.validateWindows(r.windows);
   }
-  function update(item = recipes.get('raman')) {
-    el('LastRow').hidden = !item;
-    el('Reuse').textContent = item?.pending ? '预览暂存参数' : '沿用上次参数';
-    for (const key of ['ImportRecipe','ExportRecipe','Reuse','RecipeReset']) el(key).disabled = !s.matrix;
+  let shared = {available:false, status:''};
+  function update(state = shared) {
+    shared = state;
+    el('LastRow').hidden = !shared.available;
+    el('RecipeScope').textContent = shared.status;
+    el('ExportRecipe').disabled = (!s.matrix && !shared.canSave) || !!el('ExportRecipe').dataset.recipeBlocked;
+    el('RecipeReset').disabled = !s.matrix;
+    el('RecipeUndo').textContent = shared.undoLabel;
+    el('RecipeRedo').textContent = shared.redoLabel;
     el('RecipeUndo').disabled = !undo.length;
     el('RecipeRedo').disabled = !redo.length;
-    el('RecipeState').textContent = s.matrix ? s.windows.filter(w => w.enabled).length + ' 个峰窗口' : '待载入';
+    if (!el('ExportRecipe').dataset.recipeBlocked) el('RecipeState').textContent = s.matrix ? s.windows.filter(w => w.enabled).length + ' 个峰窗口' : '待载入';
   }
   function remember(item) {
     last = item;
@@ -64,6 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
       revision++;
       undo.length = redo.length = 0;
       last = null;
+      recipes.notify();
     }
     try {
       const item = read();
@@ -99,7 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
     el('InputCropMax').value = hi;
     s.applyCropRangeToZoom(lo, hi);
   }
-  function apply(r, action = 'edit') {
+  function apply(r, action = 'edit', paired = false) {
     const before = read();
     validate(r);
     applying = true;
@@ -114,18 +120,38 @@ document.addEventListener('DOMContentLoaded', () => {
         else redo.length = 0;
       }
       revision++;
-      recipes.put('raman', null);
       remember(next);
       update();
-      s.showToast('处理参数已更新 · 采集和校准信息保持不变');
+      if (!paired) s.showToast('处理参数已更新 · 采集和校准信息保持不变');
     } catch (e) {
       write(before);
       throw e;
     } finally { applying = false; }
   }
-  async function preview(r, label) {
+  const top = action => (action === 'undo' ? undo : redo).at(-1);
+  function planFor(r, action, summary) {
+    const before = read(), target = s.rawMatrix, generation = revision;
+    const previousUndo = undo.slice(), previousRedo = redo.slice();
+    return {
+      summary,
+      check: () => check(!s.io.loading && target === s.rawMatrix && generation === revision &&
+        JSON.stringify(before) === JSON.stringify(read()), 'Raman / PL 数据或参数已变化，请重新预览'),
+      commit: joint => apply(r, action, joint),
+      restore() {
+        applying = true;
+        try {
+          undo.splice(0, undo.length, ...previousUndo);
+          redo.splice(0, redo.length, ...previousRedo);
+          last = before;
+          write(before);
+          update();
+        } finally { applying = false; }
+      },
+    };
+  }
+  function prepare(r) {
     validate(r);
-    const target = s.rawMatrix, generation = revision, prior = JSON.stringify(read());
+    const target = s.rawMatrix;
     const cfg = r.settings, axis = s.matrix.shiftAxis;
     const mask = cfg.stokesOnly && s.spectralMode === 'raman_cm'
       ? [-1e9, Math.max(20, cfg.rayleighEnabled ? cfg.rayleighMax : 20)]
@@ -139,27 +165,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const invalid = new Set();
     const lines = r.windows.map((w,i) => {
       const a = w.center - w.halfWidth, b = w.center + w.halfWidth;
+      const [start, end] = PolarisNumerics.windowBounds(axis, a, b);
       const issue = a < axis[0] || b > axis.at(-1) ? '超出实测范围' :
         mask && b >= mask[0] && a <= mask[1] ? '与屏蔽区重叠' :
-        axis.filter(x => x >= a && x <= b).length < (w.method === 'area_raw' ? 2 : 3) ? '采样点不足' : '';
+        end - start < (w.method === 'area_raw' ? 2 : 3) ? '采样点不足' : '';
       if (issue && w.enabled !== false) invalid.add(i);
       return (w.enabled === false ? '停用 · ' : '') + (w.name || '峰 ' + (i+1)) + '  ' +
         w.center + ' ± ' + w.halfWidth + ' · ' + w.method + (issue ? ' · ' + issue : '');
     });
     const baseline = [...el('SelectBaseline').options].find(o => o.value === cfg.baselineMethod).textContent;
-    const summary = [label + ' → ' + target.fileName, '去尖峰 ' + (cfg.despike ? '开启' : '关闭') +
+    const summary = [target.fileName, '去尖峰 ' + (cfg.despike ? '开启' : '关闭') +
       ' · 背景 ' + baseline + (cfg.baselineMethod === 'custom_const' ? ' ' + cfg.baselineCustom : '') +
       (cfg.baselineClamp ? ' · 负值归零' : ''), '显示与导出范围 ' + (r.crop ? r.crop.join(' – ') : '全范围') +
       ' ' + s.getAxisSpec().unit, '屏蔽 ' + (mask ? mask.join(' – ') : '关闭') + (cfg.stokesOnly ? ' · Stokes' : ''),
       '替换峰窗口 ' + s.windows.length + ' → ' + (lines.length - invalid.size), ...lines,
-      '保留当前采集信息、激发波长和校准值。'];
+    ];
     if (target.sourceKind === 'matrix_filter') summary.push('已接收处理后的数据，请核对是否重复去尖峰或扣背景。');
-    if (invalid.size) summary.push('将排除上述 ' + invalid.size + ' 个不适用的启用窗口。');
-    if (!await recipes.ask('预览 Raman / PL 参数', summary.join('\n'),
-      [['apply',invalid.size ? '排除无效窗口并应用' : '应用并重算']])) return false;
-    check(target === s.rawMatrix && generation === revision && prior === JSON.stringify(read()), '数据或参数已变化，请重新预览');
-    apply({...r, windows:r.windows.filter((_,i) => !invalid.has(i)).map(portableWindow)});
-    return true;
+    if (invalid.size) summary.splice(1, 0, '将排除 ' + invalid.size + ' 个不适用的启用窗口，请核对下方明细。');
+    return planFor({...r, windows:r.windows.filter((_,i) => !invalid.has(i)).map(portableWindow)}, 'edit', summary.join('\n'));
   }
   // An invalid field must not be interpreted as zero or silently export the previous fit.
   const numericFields = ['InputCropMin','InputCropMax','InputBaselineCustom','InputRayleighMin','InputRayleighMax'];
@@ -210,19 +233,21 @@ document.addEventListener('DOMContentLoaded', () => {
   bind('RecipeFile', () => {
     const input = el('RecipeFile'), file = input.files[0], generation = revision, id = ++request;
     input.value = '';
-    return recipes.load('raman', file, () => generation === revision && id === request);
+    return recipes.load(file, () => generation === revision && id === request);
   }, 'onchange');
-  bind('ExportRecipe', () => recipes.save('raman', s.rawMatrix.fileName, (blob, filename) => {
+  bind('ExportRecipe', () => recipes.save((blob, filename) => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }));
-  bind('Reuse', () => preview(recipes.get('raman')?.recipe, el('Reuse').textContent));
-  bind('Forget', () => recipes.put('raman', null));
-  bind('RecipeUndo', () => apply(undo.at(-1), 'undo'));
-  bind('RecipeRedo', () => apply(redo.at(-1), 'redo'));
+  bind('Reuse', recipes.reuse);
+  bind('Forget', recipes.forget);
+  for (const action of ['undo','redo']) {
+    bind(action === 'undo' ? 'RecipeUndo' : 'RecipeRedo',
+      () => recipes.history(action, () => apply(top(action), action)));
+  }
   bind('RecipeReset', () => {
     const spec = s.getAxisSpec();
     apply({...read(), crop:null, settings:{despike:false, baselineMethod:'none', baselineCustom:500,
@@ -233,9 +258,12 @@ document.addEventListener('DOMContentLoaded', () => {
     raw = last = null;
     revision++;
     undo.length = redo.length = 0;
-    update();
+    recipes.notify();
   };
   s.validateProjectDraft = read;
-  recipes.register('raman', {read, preview, loaded:()=>!!s.matrix, update});
+  recipes.register('raman', {
+    read, prepare, top, prepareHistory: action => planFor(top(action), action),
+    loaded: () => !!s.matrix, busy: () => !!s.io.loading, source: () => s.rawMatrix.fileName, update,
+  });
   update();
 });
