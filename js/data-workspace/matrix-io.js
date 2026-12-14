@@ -152,10 +152,32 @@
     return parts.join('');
   }
 
-  function buildXlsxBlob(sheetsList) {
+  function sanitizeSheetNames(rawSheets) {
+    const used = new Set();
+    return rawSheets.map((sheet, i) => {
+      let base = String(sheet?.name ?? '')
+        .replace(/[:\\/?*[\]\x00-\x1f]/g, '_')
+        .trim()
+        .replace(/^'+|'+$/g, '')
+        .trim();
+      if (!base) base = 'Sheet_' + (i + 1);
+      let name = base.slice(0, 31).replace(/'+$/g, '') || 'Sheet_' + (i + 1);
+      let n = 2;
+      while (used.has(name.toLowerCase())) {
+        const suffix = '_' + n++;
+        const prefix = base.slice(0, Math.max(1, 31 - suffix.length)).replace(/'+$/g, '');
+        name = (prefix || 'S') + suffix;
+      }
+      used.add(name.toLowerCase());
+      return name === sheet.name ? sheet : { ...sheet, name };
+    });
+  }
+
+  function buildXlsxBlob(rawSheetsList) {
     if (globalThis.XlsxExporter?.createWorkbook) {
-      return globalThis.XlsxExporter.createWorkbook(sheetsList);
+      return globalThis.XlsxExporter.createWorkbook(rawSheetsList);
     }
+    const sheetsList = sanitizeSheetNames(rawSheetsList);
     const files = {
       '[Content_Types].xml':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

@@ -503,4 +503,61 @@ const minBgRes = RamanEngine.extractPeakWindow(
 assert.ok(minBgRes.stats.yMin >= 0, `area_min_bg must stay non-negative, got ${minBgRes.stats.yMin}`);
 assert.ok((minBgRes.stats.rSquaredPercent || 0) > 95, `Expected high R² in area_min_bg, got ${minBgRes.stats.rSquaredPercent}`);
 
-console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 5-sheet XLSX round-trip, group styles and Mean_Summary, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard${localTested ? ', and local Raman LP.xlsx' : ''}`);
+// 9. Verify XLSX sheet name sanitization, case-insensitive deduplication, key-value autoFilter omission, and 0-header pane validity
+const messyWorkbookBlob = XlsxExporter.createWorkbook([
+  { name: 'Overview', rows: [['Field', 'Value'], ['Source', 'test'], ['Index', 'Source column', 'Name', 'Coord', 'Group']], tabRole: 'reference' },
+  { name: 'overview', rows: [['X', 'Y'], [1, 2]], columnRoles: ['axis', 'filtered'] },
+  { name: "'bad:name/with?chars*[12345678901234567890]'", rows: [[1, 2], [3, 4]], headerRows: 0, freezeAxis: true, columnRoles: ['axis', 'support'] }
+]);
+const messyEntries = await XlsxReader.unzipEntries(new Uint8Array(await messyWorkbookBlob.arrayBuffer()));
+const messyBook = await XlsxReader.parseXlsxBuffer(await messyWorkbookBlob.arrayBuffer());
+assert.equal(messyBook.sheetNames.length, 3);
+assert.equal(messyBook.sheetNames[0], 'Overview');
+assert.equal(messyBook.sheetNames[1], 'overview_2');
+assert.ok(messyBook.sheetNames[2].length <= 31 && !/[:\\/?*[\]]/.test(messyBook.sheetNames[2]) && !messyBook.sheetNames[2].startsWith("'") && !messyBook.sheetNames[2].endsWith("'"));
+const kvSheetXml = new TextDecoder('utf-8').decode(messyEntries.get('xl/worksheets/sheet1.xml'));
+assert.ok(!kvSheetXml.includes('<autoFilter'), 'Key-value sheet must not emit autoFilter across empty columns');
+assert.ok(kvSheetXml.includes('min="3" max="3" width="20"'), 'Auxiliary Overview sub-table columns should use compact width');
+const rawZeroHeaderXml = new TextDecoder('utf-8').decode(messyEntries.get('xl/worksheets/sheet3.xml'));
+assert.ok(!rawZeroHeaderXml.includes('ySplit="0"') && rawZeroHeaderXml.includes('activePane="topRight"'), '0-header frozen sheet must use topRight pane without ySplit="0"');
+
+// 10. Verify Raman/PL academic report renders cycleCoherence, cropRange, 3-decimal eV precision, dual thetaMax, and escaped fields
+const ReportEngine = await loadBrowserClass('../js/ui/report-engine.js', 'ReportEngine');
+let capturedHtml = '';
+const prevWindow = globalThis.window;
+globalThis.window = {
+  POLARISVIEW_VERSION: '9.6.1',
+  open: () => ({
+    document: {
+      open() {},
+      write(html) { capturedHtml = html; },
+      close() {},
+      getElementById() { return null; }
+    }
+  })
+};
+try {
+  ReportEngine.generateRamanReport({
+    matrix: { ...demo, fileName: 'Sample_<A&B>.txt', provenance: { sources: [{ sha256: 'abc123def456' }] } },
+    extractedList: [{
+      win: { name: 'Exciton <X>', center: 1.845, halfWidth: 0.005, enabled: true },
+      result: demoExtracted[0].result,
+      depolRatio: 0.425
+    }],
+    polarCfg: { angleOffset: 12.5, polarConfig: '||', normalize: true },
+    spectralMode: 'pl_ev',
+    shiftOffset: 0.003,
+    cropRange: { start: 1.5, end: 2.1, unit: 'eV' },
+    version: '9.6.1'
+  });
+} finally {
+  globalThis.window = prevWindow;
+}
+assert.ok(capturedHtml.includes(demoExtracted[0].result.stats.cycleCoherence.toFixed(4)), 'Report must render result.stats.cycleCoherence');
+assert.ok(capturedHtml.includes('1.845 ± 0.005 eV'), 'Report must preserve 3-decimal precision in pl_ev mode');
+assert.ok(capturedHtml.includes('1.5 ~ 2.1 eV'), 'Report must render active cropRange');
+assert.ok(capturedHtml.includes('0.425'), 'Report must render depolarization ratio when present');
+assert.ok(capturedHtml.includes('abc123def456'), 'Report must include source SHA-256');
+assert.ok(capturedHtml.includes('Sample_&lt;A&amp;B&gt;.txt') && capturedHtml.includes('Exciton &lt;X&gt;'), 'Report must escape HTML in filenames and peak names');
+
+console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 5-sheet XLSX round-trip, group styles and Mean_Summary, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard, XLSX sheet sanitization, and Raman report checks${localTested ? ', and local Raman LP.xlsx' : ''}`);

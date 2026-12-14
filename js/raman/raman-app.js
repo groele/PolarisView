@@ -482,6 +482,42 @@ class RamanStudioApp {
     return bounds?.isCropped ? [bounds.start, bounds.end] : null;
   }
 
+  getCropRange() {
+    const spec = this.getAxisSpec();
+    if (this.currentZoomBounds?.isCropped) {
+      return {
+        start: Number(this.formatAxisNum(this.currentZoomBounds.start)),
+        end: Number(this.formatAxisNum(this.currentZoomBounds.end)),
+        unit: spec.unit
+      };
+    }
+    const minV = document.getElementById('ramanInputCropMin')?.valueAsNumber;
+    const maxV = document.getElementById('ramanInputCropMax')?.valueAsNumber;
+    if (this.matrix && Number.isFinite(minV) && Number.isFinite(maxV) && maxV > minV &&
+        (minV > this.matrix.shiftMin + 1e-6 || maxV < this.matrix.shiftMax - 1e-6)) {
+      return {
+        start: Number(this.formatAxisNum(minV)),
+        end: Number(this.formatAxisNum(maxV)),
+        unit: spec.unit
+      };
+    }
+    return null;
+  }
+
+  formatSingleSpecLabel(idx, polarCfg = this.getPolarConfig()) {
+    const safeIdx = Math.max(0, Number(idx) || 0);
+    const ang = polarCfg.rotationDir * (polarCfg.startAngle + safeIdx * polarCfg.stepAngle) * polarCfg.opticalFactor + polarCfg.angleOffset;
+    const rounded = Number(ang.toFixed(2));
+    const angStr = Number.isInteger(rounded) ? rounded.toFixed(0) : String(rounded);
+    return `#${safeIdx + 1} (${angStr}°)`;
+  }
+
+  syncSingleSpecLabel() {
+    const lbl = document.getElementById('ramanLblSingleAngle');
+    const rangeEl = document.getElementById('ramanRangeSingleSpec');
+    if (lbl && rangeEl) lbl.textContent = this.formatSingleSpecLabel(rangeEl.value);
+  }
+
   buildFilterTransferPayload() {
     if (!this.matrix) return null;
     const payload = this.io?.buildCommonExportPayload?.() || {};
@@ -912,10 +948,7 @@ class RamanStudioApp {
       : () => { this.renderSpectrumChart(); this.renderPolarCharts(); };
 
     document.getElementById('ramanRangeSingleSpec').addEventListener('input', (e) => {
-      const idx = Number(e.target.value);
-      const polarCfg = this.getPolarConfig();
-      const angle = (polarCfg.startAngle + idx * polarCfg.stepAngle) * polarCfg.opticalFactor;
-      document.getElementById('ramanLblSingleAngle').textContent = `#${idx + 1} (${angle.toFixed(0)}°)`;
+      document.getElementById('ramanLblSingleAngle').textContent = this.formatSingleSpecLabel(e.target.value);
       scheduleSingleSync();
     });
 
@@ -1411,6 +1444,7 @@ class RamanStudioApp {
     const rangeEl = document.getElementById('ramanRangeSingleSpec');
     rangeEl.max = Math.max(0, matrix.spectrumCount - 1);
     rangeEl.value = 0;
+    this.syncSingleSpecLabel();
 
     const formulaCount = matrix.provenance?.workbook?.formulaCells || 0;
     const importNotes = [
@@ -1508,6 +1542,7 @@ class RamanStudioApp {
     const shiftOffset = Number(document.getElementById('ramanInputShiftOffset')?.value) || 0;
     const baseMethod = document.getElementById('ramanSelectBaseline')?.value || 'none';
     const baseClamp = Boolean(document.getElementById('ramanChkBaselineClamp')?.checked);
+    const stokesOnly = this.getAxisSpec().kind === 'raman' && Boolean(document.getElementById('ramanChkStokesOnly')?.checked);
     const customVal = baseMethod === 'custom_const'
       ? (document.getElementById('ramanInputBaselineCustom')?.value ?? '')
       : '';
@@ -1522,7 +1557,7 @@ class RamanStudioApp {
       rayleighCfg.enabled ? 1 : 0,
       rayleighCfg.min,
       rayleighCfg.max,
-      rayleighCfg.stokesOnly ? 1 : 0
+      stokesOnly ? 1 : 0
     ].join('|');
   }
 
@@ -1565,6 +1600,7 @@ class RamanStudioApp {
       return { win, result, refResult, depolRatio };
     });
 
+    this.syncSingleSpecLabel();
     this.refreshGroupSelectorOptions();
     this.updateQuickBar();
     this.updateSharedKpiRibbon();
@@ -1645,8 +1681,20 @@ class RamanStudioApp {
       this.showToast('暂无可生成报告的多峰偏振拟合结果', true);
       return;
     }
+    let spectrumImage = '';
+    const polarImages = [];
+    try {
+      if (this.spectrumChart) {
+        spectrumImage = this.spectrumChart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' });
+      }
+      for (const chart of this.previewCharts || []) {
+        const url = chart?.getDataURL?.({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' });
+        if (url) polarImages.push(url);
+      }
+    } catch (_) {}
     window.ReportEngine.generateRamanReport({
       matrix: this.matrix,
+      refMatrix: this.refMatrix,
       extractedList: this.extractedList,
       polarCfg: this.getPolarConfig(),
       spectralMode: this.spectralMode,
@@ -1655,8 +1703,11 @@ class RamanStudioApp {
       baselineInfo: this.lastBaselineInfo || null,
       despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
       despikeInfo: this.lastDespikeInfo || null,
-      cropRange: this.getCropRange?.() || null,
-      version: window.POLARISVIEW_VERSION || '9.0.0'
+      cropRange: this.getCropRange(),
+      provenance: this.io?.buildExportProvenance?.() || null,
+      spectrumImage,
+      polarImages,
+      version: window.POLARISVIEW_VERSION || '9.6.1'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

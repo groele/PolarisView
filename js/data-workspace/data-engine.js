@@ -440,6 +440,11 @@
         if (stepBase.length === Y.length) {
           if (!baseline) baseline = stepBase;
           else baseline = baseline.map((prev, j) => prev.map((v, i) => v + stepBase[j][i]));
+        } else if (baseline) {
+          if (op === 'mul') baseline = baseline.map((bRow) => bRow.map((v) => v * a));
+          else if (op === 'div') baseline = a ? baseline.map((bRow) => bRow.map((v) => v / a)) : null;
+          else if (['add', 'sub', 'refAdd', 'refSub', 'refMul', 'refDiv', 'max', 'abs', 'range', 'z', 'area', 'd1', 'd2', 'sum'].includes(op))
+            baseline = null;
         }
         const xu = m.xUnit || 'X',
           yu = unit || 'Y';

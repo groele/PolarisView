@@ -565,7 +565,7 @@ class ReportEngine {
 
   <div class="report-header">
     <h1 class="report-title">1/2波片旋转测量偏振特性学术分析报告</h1>
-    <div class="report-subtitle">Half-Wave Plate Polarization Diagnostic Report • ${provenance?.analysisId || 'Analysis ID pending'} • ${dateStr}</div>
+    <div class="report-subtitle">Half-Wave Plate Polarization Diagnostic Report • ${esc(provenance?.analysisId || 'Analysis ID pending')} • ${esc(dateStr)}</div>
   </div>
 
   <div class="section-title">1. 处理依赖指标与报告状态</div>
@@ -663,7 +663,7 @@ class ReportEngine {
     <b>数据类别：</b>${esc(({ simulation: '模拟数据', derived: '光谱峰提取', measured: '实测数据' })[provenance?.source?.dataKind] || provenance?.source?.sourceType || '-')}。<br>
     <b>数据来源记录：</b>${esc(JSON.stringify(provenance?.source || {}))}。<br>
     <b>实验元数据：</b>${esc(JSON.stringify(provenance?.experiment || {}))}。<br>
-    <b>参与分析的数据组：</b>${(qualityAudit?.analysisGroups || []).join('、') || '无'}；<b>已排除的数据组：</b>${(qualityAudit?.excludedGroups || []).join('、') || '无'}。均值、误差、平滑和拟合仅使用参与分析的数据组。<br>
+    <b>参与分析的数据组：</b>${esc((qualityAudit?.analysisGroups || []).join('、') || '无')}；<b>已排除的数据组：</b>${esc((qualityAudit?.excludedGroups || []).join('、') || '无')}。均值、误差、平滑和拟合仅使用参与分析的数据组。<br>
     <b>解释限制：</b>DoLP、消光比和拟合参数均是此处理配置下的派生结果。自动相位对齐只用于展示；若启用负值截断，相关指标可能偏高。仅凭该强度扫描与经验谐波模型，不能将二/四阶谐波比作为独立的波片延迟标定；需结合已知输入偏振、检偏器零位、暗场/空白和独立校准测量。
   </p>
 
@@ -726,42 +726,70 @@ class ReportEngine {
   }
 
   static generateRamanReport(payload) {
-    const { matrix, extractedList, polarCfg, spectralMode, shiftOffset, siCalibInfo, baselineInfo, despikeEnabled, despikeInfo, cropRange, version } = payload || {};
+    const { matrix, refMatrix, extractedList, polarCfg, spectralMode, shiftOffset, siCalibInfo, baselineInfo, despikeEnabled, despikeInfo, cropRange, provenance, spectrumImage, polarImages, version } = payload || {};
     const enabled = (extractedList || []).filter(e => e.win?.enabled && e.result?.window?.valid !== false);
     if (!matrix || !enabled.length) return;
     const esc = this.escapeHtml;
     const unit = spectralMode === 'pl_ev' ? 'eV' : (spectralMode === 'pl_nm' ? 'nm' : 'cm⁻¹');
+    const axisPrec = spectralMode === 'pl_ev' ? 3 : 2;
     const shiftNum = Number(shiftOffset) || 0;
     const angleOff = Number(polarCfg?.angleOffset) || 0;
-    const rowsHtml = enabled.map(({ win, result }) => {
+    const hasShiftCalib = Math.abs(shiftNum) > 1e-6;
+    const hasAngleCalib = Math.abs(angleOff) > 1e-6;
+    const isCalibrated = hasShiftCalib || hasAngleCalib;
+    const hasRef = enabled.some(e => Number.isFinite(e.depolRatio));
+    const sourceHash = provenance?.main?.source?.sources?.[0]?.sha256 || matrix.provenance?.sources?.[0]?.sha256 || '';
+    const rowsHtml = enabled.map(({ win, result, depolRatio }) => {
       const p = result.fit?.params || {};
       const st = result.stats || {};
+      const dolp = Number.isFinite(st.dolpPercent) ? st.dolpPercent : p.dolpPercent;
+      const tMax = Number.isFinite(st.thetaMax) ? st.thetaMax : p.thetaMax;
+      const tMin = Number.isFinite(st.thetaMin) ? st.thetaMin : p.thetaMin;
+      const rSq = Number.isFinite(st.rSquaredPercent) ? st.rSquaredPercent : p.rSquaredPercent;
+      const coh = Number.isFinite(st.cycleCoherence) ? st.cycleCoherence : result.cycleCoherence;
+      const measMax = Number.isFinite(st.measuredThetaMax) ? `${st.measuredThetaMax.toFixed(1)}°` : '—';
       return `<tr>
         <td><strong>${esc(win.name)}</strong></td>
-        <td>${Number(win.center).toFixed(2)} ± ${Number(win.halfWidth).toFixed(2)} ${esc(unit)}</td>
-        <td>${Number.isFinite(p.dolpPercent) ? p.dolpPercent.toFixed(2) + '%' : '—'}</td>
+        <td>${Number(win.center).toFixed(axisPrec)} ± ${Number(win.halfWidth).toFixed(axisPrec)} ${esc(unit)}</td>
+        <td>${Number.isFinite(dolp) ? dolp.toFixed(2) + '%' : '—'}</td>
         <td>${Number.isFinite(st.extinctionRatio) ? st.extinctionRatio.toFixed(2) : '—'}</td>
-        <td>${Number.isFinite(p.thetaMax) ? p.thetaMax.toFixed(1) + '°' : '—'}</td>
-        <td>${Number.isFinite(p.thetaMin) ? p.thetaMin.toFixed(1) + '°' : '—'}</td>
-        <td>${Number.isFinite(p.rSquaredPercent) ? p.rSquaredPercent.toFixed(2) + '%' : '—'}</td>
-        <td>${Number.isFinite(result.cycleCoherence) ? result.cycleCoherence.toFixed(4) : '—'}</td>
+        <td>${Number.isFinite(tMax) ? `<strong>${tMax.toFixed(1)}°</strong> <span style="color:#64748b;font-size:11.5px;">(实测 ${measMax})</span>` : '—'}</td>
+        <td>${Number.isFinite(tMin) ? tMin.toFixed(1) + '°' : '—'}</td>
+        <td>${Number.isFinite(rSq) ? rSq.toFixed(2) + '%' : '—'}</td>
+        <td>${Number.isFinite(coh) ? coh.toFixed(4) : '—'}</td>
+        ${hasRef ? `<td>${Number.isFinite(depolRatio) ? depolRatio.toFixed(3) : '—'}</td>` : ''}
       </tr>`;
     }).join('');
     const calibNote = siCalibInfo?.detectedShift
       ? `Si 亚像素校准：${siCalibInfo.detectedShift} → ${siCalibInfo.targetSi} cm⁻¹（Δω = ${shiftNum >= 0 ? '+' : ''}${shiftNum} cm⁻¹，温度模型 ${siCalibInfo.tempPreset || ''}）`
       : `横轴偏移 Δω = ${shiftNum >= 0 ? '+' : ''}${shiftNum} ${unit}`;
+    const calibBannerParts = [];
+    if (hasShiftCalib) calibBannerParts.push(`横轴校对 Δω = ${shiftNum >= 0 ? '+' : ''}${shiftNum} ${unit}`);
+    if (hasAngleCalib) calibBannerParts.push(`偏振零位角矫正 Δθ = ${angleOff >= 0 ? '+' : ''}${angleOff}°`);
+    const figuresHtml = (spectrumImage || (Array.isArray(polarImages) && polarImages.length))
+      ? `<div class="figures">
+          ${spectrumImage ? `<div class="fig-card"><img src="${spectrumImage}" alt="光谱总览与峰位窗口"><div class="fig-cap">图 1：光谱总览与提取峰位窗口选区</div></div>` : ''}
+          ${Array.isArray(polarImages) && polarImages.length ? `<div class="polar-grid">${polarImages.map((src, i) => `<div class="fig-card"><img src="${src}" alt="极坐标拟合图 ${i + 1}"><div class="fig-cap">偏振响应与谐波拟合 #${i + 1}${enabled[i] ? ' · ' + esc(enabled[i].win.name) : ''}</div></div>`).join('')}</div>` : ''}
+        </div>`
+      : '';
     const reportHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
       <title>PolarisView 多峰偏振实验报告 · ${esc(matrix.fileName || '')}</title>
       <style>
         body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#0f172a;background:#f8fafc;margin:0;padding:24px;}
-        .sheet{max-width:960px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px 32px;box-shadow:0 4px 16px rgba(15,23,42,.06);}
-        h1{margin:0 0 6px;font-size:20px;} .meta{color:#475569;font-size:12.5px;margin:0 0 18px;line-height:1.6;}
+        .sheet{max-width:980px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px 32px;box-shadow:0 4px 16px rgba(15,23,42,.06);}
+        h1{margin:0 0 6px;font-size:20px;} .meta{color:#475569;font-size:12.5px;margin:0 0 18px;line-height:1.65;}
         .badge{display:inline-block;padding:3px 9px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-weight:600;font-size:12px;margin-right:6px;}
+        .calib-banner{margin:0 0 16px;padding:10px 14px;border:2px solid #d97706;border-radius:6px;color:#78350f;background:#fffbeb;font-weight:700;font-size:13px;line-height:1.55;}
         table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:14px;}
         th,td{border:1px solid #e2e8f0;padding:7px 9px;text-align:right;}
         th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left;}
         th{background:#1f4e78;color:#fff;font-weight:600;}
         tr:nth-child(even) td{background:#f8fafc;}
+        .figures{margin-top:18px;display:flex;flex-direction:column;gap:14px;}
+        .polar-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;}
+        .fig-card{border:1px solid #e2e8f0;border-radius:8px;padding:10px;background:#fff;text-align:center;}
+        .fig-card img{max-width:100%;height:auto;display:block;margin:0 auto;}
+        .fig-cap{font-size:12px;color:#475569;margin-top:6px;font-weight:500;}
         .actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:14px;}
         .actions button{padding:6px 14px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-weight:600;font-size:12.5px;}
         .actions .primary{background:#2563eb;border-color:#2563eb;color:#fff;}
@@ -771,19 +799,22 @@ class ReportEngine {
         <button id="btnPrintPdf" class="primary" type="button">打印 / 导出为 PDF</button>
         <button id="btnExportHtml" type="button">导出 HTML</button>
       </div>
+      ${isCalibrated ? `<div class="calib-banner">【重要提示 · 数据已校对】源文件 ${esc(matrix.fileName || '光谱矩阵')} 已施加校对（${esc(calibBannerParts.join('；'))}）。表中极大值角 θmax 以谐波拟合主值为准，括号内为离散实测极值角参考。</div>` : ''}
       <h1>PolarisView 多峰偏振光谱实验报告</h1>
       <p class="meta">
-        <span class="badge">PolarisView v${esc(version || '7.7.0')}</span>
+        <span class="badge">PolarisView v${esc(version || window.POLARISVIEW_VERSION || '9.6.1')}</span>
         <span class="badge">${esc(matrix.fileName || '光谱矩阵')}</span>
-        <span class="badge">${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱</span><br>
-        生成时间 (UTC)：${esc(new Date().toISOString())}<br>
+        <span class="badge">${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱</span>
+        ${refMatrix ? `<span class="badge">对照谱：${esc(refMatrix.fileName || 'Reference')}</span>` : ''}<br>
+        生成时间 (UTC)：${esc(new Date().toISOString())}${sourceHash ? ` · 源 SHA-256：<code>${esc(sourceHash)}</code>` : ''}<br>
         校准信息：${esc(calibNote)} · 偏振零位角矫正 Δθ = ${angleOff >= 0 ? '+' : ''}${angleOff}° · 构型 ${esc(polarCfg?.polarConfig || '未标注')}<br>
-        预处理：去尖峰=${despikeEnabled ? `开启 (${despikeInfo?.repairedPixels || 0} 点)` : '关闭'} · 扣背底=${esc(baselineInfo?.method || 'none')} · 裁剪=${cropRange ? `${cropRange.start} ~ ${cropRange.end} ${unit}` : '全范围'} · 归一化=${polarCfg?.normalize ? '最大值比例归一化 (I/Imax)' : '原始强度'}
+        预处理：去尖峰=${despikeEnabled ? `开启 (${despikeInfo?.repairedPixels || 0} 点)` : '关闭'} · 扣背底=${esc(baselineInfo?.method || 'none')} · 裁剪=${cropRange ? `${esc(cropRange.start)} ~ ${esc(cropRange.end)} ${esc(cropRange.unit || unit)}` : '全范围'} · 归一化=${polarCfg?.normalize ? '最大值比例归一化 (I/Imax)' : '原始强度'}
       </p>
       <table>
-        <thead><tr><th>峰位名称</th><th>窗口中心 ± 半宽</th><th>调制度 DoLP</th><th>消光比 ER</th><th>极大值角 θmax</th><th>极小值角 θmin</th><th>拟合优度 R²</th><th>周期一致性 r</th></tr></thead>
+        <thead><tr><th>峰位名称</th><th>窗口中心 ± 半宽</th><th>调制度 DoLP</th><th>消光比 ER</th><th>极大值角 θmax (拟合 / 实测)</th><th>极小值角 θmin</th><th>拟合优度 R²</th><th>周期一致性 r</th>${hasRef ? '<th>退偏比 ρ</th>' : ''}</tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
+      ${figuresHtml}
       </div></body></html>`;
     const win = window.open('', '_blank', 'width=1040,height=780');
     if (!win) { window.workspaceRouter?.announce?.('浏览器阻止了报告弹窗，请允许弹窗后重试。', true); return; }

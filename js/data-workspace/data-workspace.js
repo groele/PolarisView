@@ -865,7 +865,7 @@
     }
     const groupIndices = book.sheets
       .map((t, i) => ({ t, i }))
-      .filter(({ t }) => !/^(Overview|Processing_Params|Raw_Data|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes)$/i.test(t.name.trim()));
+      .filter(({ t }) => !/^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Raw_Data|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(t.name.trim()));
     if (groupIndices.length < 2) {
       bar.hidden = true;
       tabsEl.innerHTML = '';
@@ -2406,7 +2406,29 @@
       return sheetName ? [sheetName, ...row] : row;
     });
   }
-  function workbook(r, m, t) {
+  function formatPipelineOverview(stepList) {
+    const activeSteps = stepList.filter((s) => s.enabled);
+    const cropSteps = activeSteps.filter((s) => s.op === 'crop');
+    const cropLo = cropSteps.length ? Math.max(...cropSteps.map((s) => Math.min(s.a, s.b))) : null;
+    const cropHi = cropSteps.length ? Math.min(...cropSteps.map((s) => Math.max(s.a, s.b))) : null;
+    const fmtStep = (s) => {
+      const ps = [s.a, s.b].filter(Number.isFinite);
+      const extra = s.passes > 1 ? ', ' + s.passes + ' passes' : '';
+      return (D.ops[s.op] || s.op) + (ps.length ? ' (' + ps.join(', ') + extra + ')' : '');
+    };
+    const fmtCategory = (pred) => {
+      const matched = activeSteps.filter((s) => pred(s.op));
+      return matched.length ? matched.map(fmtStep).join(' → ') : '关闭 (off)';
+    };
+    return {
+      activeSteps,
+      cropRange: cropSteps.length ? cropLo + ' ~ ' + cropHi : '全范围 (full)',
+      outlier: fmtCategory(isOutOp),
+      baseline: fmtCategory(isBgOp),
+      smooth: fmtCategory(isSmoothOp),
+    };
+  }
+  function workbook(r, m, t, hasIntegration = false) {
     const groups = [...new Set(m.groups.filter(Boolean))],
       roles = ['axis', ...m.groups.map((g) => (g ? groups.indexOf(g) + 1 : 'filtered'))];
     const rows = processed(r, m);
@@ -2414,20 +2436,27 @@
     function add(name, data, tabRole = 'support', columnRoles, headerRows = 1) {
       tabs.push({ name, rows: data, freezeAxis: true, tabRole, columnRoles, headerRows });
     }
+    const pipe = formatPipelineOverview(steps);
     const summaryText = summarizeSteps(steps);
     const hasBaseline = Array.isArray(r.baseline) && r.baseline.length === r.Y.length;
     const sparseChanges = r.changes.filter(
       (c) => c[1] === 'hampel' || String(c[1]).startsWith('out_') || c[1] === 'linear' || c[1] === 'pchip',
     );
+    const coordNote = m.row
+      ? ($('Angles').checked ? '第 2 行纯数值 Angle_deg，' : '第 2 行序列坐标 ' + m.second + '，')
+      : '';
     const sheetGuide = [
-      'Overview: 数据来源、算法参数与工作表导览',
-      'Processed_Data: 处理后光谱矩阵（可直接导入 OriginPro 绘二维图）',
-      hasBaseline ? 'Baseline_Curves: 扣背景算法拟合的逐列基线曲线' : '',
-      'Outlier_Summary: 各列异常点剔除计数、占比与 RMS 残差',
-      'Statistics: 各序列基本统计量',
-      groups.length ? 'Mean_Summary: 同组重复序列均值与标准误' : '',
-      'Raw_Data: 未经修改的原始输入表',
-      'Processing_Log: 完整处理步骤与时间戳溯源',
+      'Overview [灰蓝]: 处理摘要、算法参数与工作表导览',
+      'Processed_Data [青绿/分组色]: 处理后数据矩阵（首列灰蓝 X 轴，' + coordNote + '可直接导入 OriginPro）',
+      hasBaseline ? 'Baseline_Curves [琥珀]: 扣背景算法拟合的逐列基线曲线' : '',
+      'Outlier_Summary [玫红]: 各列异常点计数、占比与 RMS 残差',
+      'Statistics [靛蓝]: 各序列均值、标准差与极值统计',
+      groups.length ? 'Mean_Summary [紫]: 同组重复序列均值与标准误' : '',
+      'Raw_Data [灰]: 原始未修改输入表',
+      'Quality_Report [灰/玫红]: 数据质量诊断记录',
+      sparseChanges.length ? 'Modified_Points [琥珀]: 异常修复与插值补缺逐点明细' : '',
+      'Processing_Log [灰蓝]: 完整处理步骤与时间戳溯源',
+      hasIntegration ? 'Integration [靛蓝]: 有向梯形积分结果' : '',
     ]
       .filter(Boolean)
       .join('；');
@@ -2435,19 +2464,29 @@
       'Overview',
       [
         ['Field', 'Value'],
-        ['Processing_Status', steps.some((s) => s.enabled) ? 'FILTERED / 已处理' : 'RAW / 原始数据'],
-        ['Processing_Summary', summaryText],
+        ['Processing_Status', pipe.activeSteps.length ? '【已处理 / FILTERED】' : '【原始数据 / RAW】'],
+        [
+          'Processing_Summary',
+          '【重要提示】源文件 ' + book.fileName + '（工作表：' + t.name + '）。处理流程：' + summaryText,
+        ],
         ['Workbook_Sheet_Guide', sheetGuide],
+        ['=== 数据源与坐标 ===', ''],
         ['File', book.fileName],
         ['SHA256', book.hash],
         ['Sheet', t.name],
+        ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '实测数据 (Experimental)'],
         ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
         ['Source_Metadata', JSON.stringify(book.origin || {})],
         ['Spectral_Mode', $('Mode').value],
         ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
         ['Dimensions', r.x.length + ' points x ' + r.Y.length + ' series'],
+        ['=== 处理算法与参数 ===', ''],
+        ['Crop_Range', pipe.cropRange],
+        ['Outlier_Method', pipe.outlier],
+        ['Baseline_Method', pipe.baseline],
+        ['Smooth_Method', pipe.smooth],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.6.0'],
+        ['Version', parent.POLARISVIEW_VERSION || '9.6.1'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2461,7 +2500,7 @@
     add('Processed_Data', rows, sheetTabRole(t.name), roles, m.row ? 2 : 1);
     if (hasBaseline) {
       const baseRows = [
-        [axisLabel(m.title, m.xUnit), ...m.names.map((n) => axisLabel(n + ' Baseline', m.unit))],
+        [axisLabel(m.title, m.xUnit), ...m.names.map((n) => axisLabel(n + ' Baseline', r.unit || m.unit))],
         ...(m.row
           ? [
               [
@@ -2474,11 +2513,21 @@
       ];
       add('Baseline_Curves', baseRows, 'baseline', ['axis', ...m.names.map(() => 'baseline')], m.row ? 2 : 1);
     }
-    add('Outlier_Summary', [
-      ['Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events'],
-      ...outlierSummaryRows(r, m),
-    ]);
-    add('Statistics', statistics(r, m));
+    add(
+      'Outlier_Summary',
+      [
+        ['Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events'],
+        ...outlierSummaryRows(r, m),
+      ],
+      'warning',
+      ['axis', 'axis', 'support', 'warning', 'warning', 'metric', 'metric'],
+    );
+    add(
+      'Statistics',
+      statistics(r, m),
+      'metric',
+      ['axis', 'support', 'metric', 'metric', 'metric', 'support', 'support', 'support'],
+    );
     if (groups.length) {
       const members = groups.map((g) => m.groups.flatMap((v, i) => (v === g ? [i] : [])));
       add(
@@ -2497,14 +2546,38 @@
         ['axis', ...groups.flatMap((_, i) => Array(4).fill(i + 1))],
       );
     }
-    add('Raw_Data', t.rows);
-    add('Quality_Report', [['Row', 'Column', 'Issue'], ...r.issues]);
+    const rawCols = t.rows.reduce((w, row) => Math.max(w, row.length), 1);
+    const rawHeaderRows = m.transpose ? 0 : Math.max(0, Math.min(m.headerRows || 0, t.rows.length));
+    tabs.push({
+      name: 'Raw_Data',
+      rows: t.rows,
+      freezeAxis: !m.transpose,
+      tabRole: 'support',
+      columnRoles: Array.from({ length: rawCols }, (_, i) => (!m.transpose && i === m.x ? 'axis' : 'support')),
+      headerRows: rawHeaderRows,
+    });
+    add(
+      'Quality_Report',
+      [['Row', 'Column', 'Issue'], ...r.issues],
+      r.issues.length ? 'warning' : 'support',
+      ['axis', 'axis', r.issues.length ? 'warning' : 'support'],
+    );
     if (sparseChanges.length)
-      add('Modified_Points', [
-        ['Step', 'Operation', 'Input row', 'Input column', 'X', 'Before', 'After'],
-        ...sparseChanges.slice(0, 50000),
-      ]);
-    add('Processing_Log', [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...r.log]);
+      add(
+        'Modified_Points',
+        [
+          ['Step', 'Operation', 'Input row', 'Input column', 'X', 'Before', 'After'],
+          ...sparseChanges.slice(0, 50000),
+        ],
+        'baseline',
+        ['axis', 'reference', 'support', 'support', 'axis', 'support', 'filtered'],
+      );
+    add(
+      'Processing_Log',
+      [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...r.log],
+      'reference',
+      ['axis', 'reference', 'support', 'support', 'metric', 'support'],
+    );
     return tabs;
   }
   function exportData(kind) {
@@ -2521,13 +2594,104 @@
       MF.io.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv' }), name('processed', 'csv'));
     } else if (kind === 'Png') {
       if ($('Visual').hidden) plot();
-      const a = document.createElement('a');
-      a.href = chart.getDataURL({ pixelRatio: 3 });
-      a.download = name('plot', 'png');
-      a.click();
+      const dataUrl = chart.getDataURL({ pixelRatio: 3 });
+      const fileName = name('plot', 'png');
+      const triggerDownload = (href) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = fileName;
+        a.click();
+      };
+      const img = new Image();
+      img.onerror = () => triggerDownload(dataUrl);
+      img.onload = () => {
+        const scale = Math.max(0.65, Math.min(1.25, img.width / 2400));
+        const padX = Math.round(28 * scale);
+        const titleSize = Math.round(28 * scale);
+        const subSize = Math.round(20 * scale);
+        const maxTextW = Math.max(200, img.width - padX * 2);
+        const measure = document.createElement('canvas').getContext('2d');
+        const wrapLine = (text, font, maxLines) => {
+          measure.font = font;
+          if (measure.measureText(text).width <= maxTextW) return [text];
+          const lines = [];
+          let cur = '';
+          for (const ch of text) {
+            if (measure.measureText(cur + ch).width > maxTextW && cur) {
+              if (lines.length === maxLines - 1) {
+                while (cur.length > 1 && measure.measureText(cur + '…').width > maxTextW) cur = cur.slice(0, -1);
+                lines.push(cur + '…');
+                return lines;
+              }
+              lines.push(cur);
+              cur = ch;
+            } else {
+              cur += ch;
+            }
+          }
+          if (cur) lines.push(cur);
+          return lines;
+        };
+        const titleFont = `bold ${titleSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+        const subFont = `${subSize}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+        const titleLine =
+          book.fileName +
+          (book.sheets.length > 1 ? ' · ' + sheet().name : '') +
+          '  (' +
+          result.x.length +
+          ' × ' +
+          result.Y.length +
+          ')';
+        const weakTag =
+          weakPeak && $('View').value !== 'resid'
+            ? ' · 弱峰视图(' + ({ log: 'Log10', sqrt: 'Sqrt', clip: '2–95%', cap: weakCap + '%' }[weakMode]) + ')'
+            : '';
+        const titleLines = wrapLine(titleLine, titleFont, 1);
+        const subLines = wrapLine('处理流程：' + summarizeSteps(steps) + weakTag, subFont, 2);
+        const lineGap = Math.round(8 * scale);
+        const padY = Math.round(18 * scale);
+        const bannerH =
+          padY * 2 +
+          titleLines.length * titleSize +
+          subLines.length * subSize +
+          (titleLines.length + subLines.length - 1) * lineGap;
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height + bannerH;
+        const ctx = c.getContext('2d');
+        const dark = document.documentElement.dataset.theme === 'dark';
+        ctx.fillStyle = dark ? '#0f172a' : '#f8fafc';
+        ctx.fillRect(0, 0, c.width, bannerH);
+        ctx.fillStyle = dark ? '#3b82f6' : '#2563eb';
+        ctx.fillRect(0, 0, Math.max(6, Math.round(10 * scale)), bannerH);
+        ctx.textBaseline = 'top';
+        let cursorY = padY;
+        ctx.fillStyle = dark ? '#f8fafc' : '#0f172a';
+        ctx.font = titleFont;
+        for (const ln of titleLines) {
+          ctx.fillText(ln, padX, cursorY);
+          cursorY += titleSize + lineGap;
+        }
+        ctx.fillStyle = dark ? '#94a3b8' : '#475569';
+        ctx.font = subFont;
+        for (const ln of subLines) {
+          ctx.fillText(ln, padX, cursorY);
+          cursorY += subSize + lineGap;
+        }
+        ctx.drawImage(img, 0, bannerH);
+        triggerDownload(c.toDataURL('image/png'));
+      };
+      img.src = dataUrl;
     } else {
-      const tabs = workbook(result, mapping, sheet());
-      if (analysis) tabs.push({ name: 'Integration', rows: analysis.rows });
+      const tabs = workbook(result, mapping, sheet(), Boolean(analysis));
+      if (analysis)
+        tabs.push({
+          name: 'Integration',
+          rows: analysis.rows,
+          freezeAxis: true,
+          tabRole: 'metric',
+          columnRoles: ['axis', 'support', 'support', 'support', 'metric', 'support'],
+        });
       download(tabs, name('processed', 'xlsx'));
     }
   }
@@ -2590,15 +2754,28 @@
     D.check(index >= 0, '没有可处理的二维数据');
     const demo = sheets.some(
       (t) =>
-        ['Overview', 'Processing_Params'].includes(t.name) &&
-        t.rows.some((r) => ['Source', 'Data_Type'].includes(r[0]) && /simulation|模拟|示例/i.test(r[1])),
+        ['Overview', 'Processing_Params', 'Acquisition_Metadata', 'Processing_Notes'].includes(t.name) &&
+        t.rows.some(
+          (r) =>
+            (['Source', 'Data_Type', 'Source_data_kind'].includes(r[0]) && /simulation|模拟|仿真|示例/i.test(r[1])) ||
+            (String(r[0] || '').startsWith('Provenance_JSON') && /"isDemo"\s*:\s*true|"dataKind"\s*:\s*"simulation"/.test(String(r[1] || ''))),
+        ),
     );
     const isMetaSheet = (name) =>
-      /^(Overview|Processing_Params|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
+      /^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Mean_Summary|Statistics|Quality_Report|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
         String(name || '').trim(),
       );
     const hasData = (t) => t.rows.length >= 2 && t.rows.some((r) => r.length >= 2);
-    const preferredOrder = ['Group_1', 'Groups_Mean_Matrix', 'Processed_Spectrum_Matrix', 'Filtered_Data', 'Raw_Data'];
+    const preferredOrder = [
+      'Group_1',
+      'Groups_Mean_Matrix',
+      'Processed_Data',
+      'Aligned',
+      'Processed_Spectrum_Matrix',
+      'Filtered_Data',
+      'OriginPro_Data',
+      'Raw_Data',
+    ];
     let preferred = -1;
     for (const targetName of preferredOrder) {
       const idx = sheets.findIndex((t) => t.name === targetName && hasData(t));
@@ -2739,7 +2916,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: 1,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.6.0',
+      version: parent.POLARISVIEW_VERSION || '9.6.1',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -3261,15 +3438,17 @@
     const rows = processed(result, mapping);
     D.check(mapping.ys.length <= 200, '拆分导出限 200 条序列');
     const tabs = workbook(result, mapping, sheet());
-    mapping.names.forEach((n, i) =>
+    mapping.names.forEach((n, i) => {
+      const role = (i % 6) + 1;
       tabs.push({
         name: 'Series_' + (i + 1),
         rows: rows.map((r) => [r[0], r[i + 1]]),
         freezeAxis: true,
         headerRows: mapping.row ? 2 : 1,
-        tabRole: i + 1,
-      }),
-    );
+        tabRole: role,
+        columnRoles: ['axis', role],
+      });
+    });
     download(tabs, ExportNames.file(book.fileName, 'series', 'xlsx', { simulated: book.demo }));
   });
   async function batch(align, groupsOnly = false) {
@@ -3343,7 +3522,30 @@
       outSummary.push(...outlierSummaryRows(r, m, t.name));
       r.stats.forEach((s, j) => statSummary.push([t.name, m.names[j], ...Object.values(s)]));
     });
+    const pipe = formatPipelineOverview(steps);
     const summaryText = summarizeSteps(steps);
+    const roleColorTag = (name) =>
+      /^Group_1$/i.test(name)
+        ? ' [蓝]'
+        : /^Group_2$/i.test(name)
+          ? ' [棕]'
+          : /^Group_3$/i.test(name)
+            ? ' [青]'
+            : /^Groups_Mean_Matrix$/i.test(name)
+              ? ' [紫]'
+              : ' [青绿]';
+    const batchSheetGuide = [
+      'Overview [灰蓝]: 批量处理参数与溯源',
+      align ? 'Aligned [紫]: 公共区间线性对齐合并矩阵' : '',
+      selected.map((t) => t.name + roleColorTag(t.name)).join(' / ') +
+        ': 各表处理后数据矩阵（首列灰蓝 X 轴，可直接导入 OriginPro）',
+      'Outlier_Summary [玫红]: 各表异常点与残差统计',
+      'Statistics [靛蓝]: 各表统计量',
+      'Processing_Log [灰蓝]: 处理步骤记录',
+      align ? 'Alignment [灰]: 公共区间对齐参考网格参数' : '',
+    ]
+      .filter(Boolean)
+      .join('；');
     const tabs = [
       {
         name: 'Overview',
@@ -3351,34 +3553,55 @@
         freezeAxis: true,
         rows: [
           ['Field', 'Value'],
-          ['Processing_Status', steps.some((s) => s.enabled) ? 'BATCH FILTERED / 批量已处理' : 'BATCH RAW / 批量原始数据'],
-          ['Processing_Summary', summaryText],
-          ['Processed_Group_Sheets', selected.map((t) => t.name).join(', ')],
+          ['Processing_Status', pipe.activeSteps.length ? '【批量已处理 / BATCH FILTERED】' : '【原始数据 / BATCH RAW】'],
           [
-            'Workbook_Sheet_Guide',
-            'Overview: 批量处理参数与溯源；' +
-              selected.map((t) => t.name).join(' / ') +
-              ': 各分组处理后光谱矩阵（可直接导入 OriginPro）；Outlier_Summary: 各组异常点与残差统计；Statistics: 各组统计量；Processing_Log: 处理步骤记录。',
+            'Processing_Summary',
+            '【重要提示】本工作簿包含全部批量工作表（' +
+              selected.map((t) => t.name).join(', ') +
+              '）的处理结果（源文件：' +
+              book.fileName +
+              '）。处理流程：' +
+              summaryText,
           ],
+          ['Processed_Group_Sheets', selected.map((t) => t.name).join(', ')],
+          ['Workbook_Sheet_Guide', batchSheetGuide],
           ['File', book.fileName],
           ['SHA256', book.hash],
+          ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '实测数据 (Experimental)'],
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Spectral_Mode', $('Mode').value],
           ['Optical_Angles', $('Angles').checked ? 'yes' : 'no'],
-          ['Version', parent.POLARISVIEW_VERSION || '9.6.0'],
+          ['Crop_Range', pipe.cropRange],
+          ['Outlier_Method', pipe.outlier],
+          ['Baseline_Method', pipe.baseline],
+          ['Smooth_Method', pipe.smooth],
+          ['Version', parent.POLARISVIEW_VERSION || '9.6.1'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
         ],
       },
       ...groupTabs,
-      { name: 'Outlier_Summary', rows: outSummary, freezeAxis: true, tabRole: 'support' },
-      { name: 'Statistics', rows: statSummary, freezeAxis: true, tabRole: 'support' },
+      {
+        name: 'Outlier_Summary',
+        rows: outSummary,
+        freezeAxis: true,
+        tabRole: 'warning',
+        columnRoles: ['reference', 'axis', 'axis', 'support', 'warning', 'warning', 'metric', 'metric'],
+      },
+      {
+        name: 'Statistics',
+        rows: statSummary,
+        freezeAxis: true,
+        tabRole: 'metric',
+        columnRoles: ['reference', 'axis', 'support', 'metric', 'metric', 'metric', 'support', 'support', 'support'],
+      },
       {
         name: 'Processing_Log',
         rows: [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC', 'Sheet'], ...computed.flatMap((r,i) => r.log.map(row => [...row,selected[i].name]))],
         freezeAxis: true,
-        tabRole: 'support',
+        tabRole: 'reference',
+        columnRoles: ['axis', 'reference', 'support', 'support', 'metric', 'support', 'reference'],
       },
     ];
     if (align) {
@@ -3400,10 +3623,12 @@
       tabs.push({
         name: 'Alignment',
         rows: [
+          ['Field', 'Value'],
           ['Method', 'Linear, common domain, first table grid'],
           ['Reference', selected[0].name],
           ['Start', merged.x[0]],
           ['End', merged.x.at(-1)],
+          ['Aligned_Points', merged.x.length],
         ],
         freezeAxis: true,
         tabRole: 'support',

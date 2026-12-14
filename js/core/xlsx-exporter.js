@@ -554,8 +554,32 @@ class XlsxExporter {
     return true;
   }
 
-  static createWorkbook(sheets) {
-    const roles = new Set(sheets.flatMap(sheet => sheet.columnRoles || []));
+  static sanitizeSheets(sheets) {
+    const used = new Set();
+    return sheets.map((sheet, i) => {
+      let base = String(sheet?.name ?? '')
+        .replace(/[:\\/?*[\]\x00-\x1f]/g, '_')
+        .trim()
+        .replace(/^'+|'+$/g, '')
+        .trim();
+      if (!base) base = 'Sheet_' + (i + 1);
+      let name = base.slice(0, 31).replace(/'+$/g, '') || 'Sheet_' + (i + 1);
+      let n = 2;
+      while (used.has(name.toLowerCase())) {
+        const suffix = '_' + n++;
+        const prefix = base.slice(0, Math.max(1, 31 - suffix.length)).replace(/'+$/g, '');
+        name = (prefix || 'S') + suffix;
+      }
+      used.add(name.toLowerCase());
+      return name === sheet.name ? sheet : { ...sheet, name };
+    });
+  }
+
+  static createWorkbook(rawSheets) {
+    const sheets = this.sanitizeSheets(rawSheets);
+    const roles = new Set(
+      sheets.flatMap(sheet => [sheet.tabRole, ...(sheet.columnRoles || [])].filter(r => r !== undefined && r !== null))
+    );
     const styles = this.buildStyles(roles);
     const files = [
       ['[Content_Types].xml', this.contentTypes(sheets.length)],
@@ -589,20 +613,23 @@ class XlsxExporter {
     const header = rows[0] || [];
     const isKeyValSheet = header[0] === 'Field' && header[1] === 'Value';
     const coreIdentityFields = new Set([
-      'Exported_Group_Sheet', 'ProcessedGroupSheets', 'SourceSheet', 'SourceFile', 'Source_File', 'InputFile',
-      'Export_Type', 'Spectral_Mode', 'X_Axis_Unit',
+      'Exported_Group_Sheet', 'ProcessedGroupSheets', 'Processed_Group_Sheets', 'SourceSheet', 'Sheet',
+      'SourceFile', 'Source_File', 'InputFile', 'File', 'Source',
+      'Export_Type', 'Spectral_Mode', 'Optical_Angles', 'X_Axis_Unit', 'Dimensions',
       'Data_Type', 'Analysis_mode', 'Fit_R_squared_percent', 'Modulation_proxy_percent',
       'Extinction_ratio', 'Fit_Peak_thetaMax_deg_Primary', 'Axis_theta0_deg'
     ]);
     const coreProcessFields = new Set([
       'OutlierMethod_Label', 'BackgroundMode_Label', 'SmoothType_Label', 'CropX',
+      'Crop_Range', 'Outlier_Method', 'Baseline_Method', 'Smooth_Method',
+      'Outlier_And_Gap_Edits', 'Workbook_Sheet_Guide',
       'XUnitConversion', 'Baseline_algorithm', 'Polarization_angle_offset_DeltaTheta_deg',
       'Processing_Operations_Log', 'Si_Calibration_Target_cm-1', 'Si_Calibration_Detected_SubPixel_cm-1',
       'Cosmic_Ray_Removal', 'Matrix_Baseline_Method', 'Spectral_Crop_Range', 'Angle_Zero_Offset_deg'
     ]);
     const dividers = new Set(peakStarts);
     const widths = Array.from({ length: count }, (_, i) => {
-      if (isKeyValSheet) return i === 0 ? 36 : 84;
+      if (isKeyValSheet) return i === 0 ? 36 : i === 1 ? 84 : 20;
       const defaultWidth = i === 0 ? 15 : 18;
       return columnRoles ? Math.max(defaultWidth, Math.min(38, String(header[i] ?? '').length + 6)) : defaultWidth;
     });
@@ -619,34 +646,47 @@ class XlsxExporter {
       let kvRole = null;
       if (isKeyValSheet && r >= headerRows) {
         const key = String(row[0] ?? '');
-        if (coreIdentityFields.has(key)) kvRole = 'identity';
-        else if (coreProcessFields.has(key)) kvRole = 'process';
+        if ((key === 'Index' && String(row[1] ?? '') === 'Source column') || /^===\s.*\s===$/.test(key)) {
+          kvRole = 'section';
+        } else if (coreIdentityFields.has(key)) {
+          kvRole = 'identity';
+        } else if (coreProcessFields.has(key)) {
+          kvRole = 'process';
+        }
       }
       const cells = row.map((value, c) => this.cellXml(value, c + 1, r + 1, headerRows, columnFormats?.[c], kvRole));
       return `<row r="${r + 1}"${height}>${cells.join('')}</row>`;
     }).join('');
     const cols = widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('');
+    const hasY = headerRows > 0;
     const firstScrollableCell = (freezeAxis ? 'B' : 'A') + (headerRows + 1);
-    const activePane = freezeAxis ? 'bottomRight' : 'bottomLeft';
-    const pane = `<pane ${freezeAxis ? 'xSplit="1" ' : ''}ySplit="${headerRows}" topLeftCell="${firstScrollableCell}" activePane="${activePane}" state="frozen"/>`;
-    const filter = rows.length > 1 ? `<autoFilter ref="A1:${this.columnName(count)}${rows.length}"/>` : '';
+    const activePane = hasY ? (freezeAxis ? 'bottomRight' : 'bottomLeft') : 'topRight';
+    const pane = (freezeAxis || hasY)
+      ? `<pane ${freezeAxis ? 'xSplit="1" ' : ''}${hasY ? `ySplit="${headerRows}" ` : ''}topLeftCell="${firstScrollableCell}" activePane="${activePane}" state="frozen"/>`
+      : '';
+    const sheetView = pane ? `<sheetView workbookViewId="0">${pane}</sheetView>` : '<sheetView workbookViewId="0"/>';
+    const filter = !isKeyValSheet && headerRows >= 1 && rows.length > headerRows
+      ? `<autoFilter ref="A1:${this.columnName(count)}${rows.length}"/>`
+      : '';
     const tabColor = stylesByRole.get(tabRole)?.headerColor;
     const sheetProperties = tabColor ? `<sheetPr><tabColor rgb="FF${tabColor}"/></sheetPr>` : '';
     return '<?xml version="1.0" encoding="UTF-8"?>' +
       `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetProperties}` +
-      `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews>` +
+      `<sheetViews>${sheetView}</sheetViews>` +
       `<cols>${cols}</cols><sheetData>${rowXml}</sheetData>${filter}</worksheet>`;
   }
 
   static cellXml(value, col, row, headerRows = 1, columnFormat, kvRole = null) {
     const ref = `${this.columnName(col)}${row}`;
     const isHeaderRow = row <= headerRows;
-    const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【已处理') || value.startsWith('【已预处理') || value.startsWith('【重要提示】'));
+    const isSubHeader = headerRows >= 2 && row === 2;
+    const isHighlight = !isHeaderRow && typeof value === 'string' && (value.startsWith('【已校对') || value.startsWith('【已处理') || value.startsWith('【已预处理') || value.startsWith('【批量已处理') || value.startsWith('【原始数据') || value.startsWith('【重要提示】'));
     const numeric = typeof value === 'number' && Number.isFinite(value);
     let styleId = isHeaderRow ? 1 : isHighlight ? 3 : numeric ? 2 : 0;
-    if (!isHeaderRow && !isHighlight && kvRole === 'identity') styleId = col === 1 ? 4 : 5;
+    if (!isHeaderRow && !isHighlight && kvRole === 'section') styleId = 1;
+    else if (!isHeaderRow && !isHighlight && kvRole === 'identity') styleId = col === 1 ? 4 : 5;
     else if (!isHeaderRow && !isHighlight && kvRole === 'process') styleId = col === 1 ? 6 : 7;
-    if (columnFormat) styleId = isHeaderRow ? columnFormat.header : columnFormat.body;
+    if (columnFormat) styleId = isSubHeader ? columnFormat.subHeader : isHeaderRow ? columnFormat.header : columnFormat.body;
     const style = styleId ? ' s="' + styleId + '"' : '';
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
     if (value === null || value === undefined || value === '') return `<c r="${ref}"${style} t="inlineStr"><is><t></t></is></c>`;
@@ -695,7 +735,9 @@ class XlsxExporter {
       baseline: ['B45309', 'FFFBEB'],
       mean: ['533476', 'F0E8F9'],
       reference: ['365868', 'EAF2F6'],
-      support: ['56616E', 'F4F6F8']
+      support: ['56616E', 'F4F6F8'],
+      warning: ['B91C1C', 'FEF2F2'],
+      metric: ['4338CA', 'EEF2FF']
     };
     const colorHex = channels => channels.map(value => value.toString(16).padStart(2, '0')).join('').toUpperCase();
     const byRole = new Map();
@@ -713,9 +755,10 @@ class XlsxExporter {
         const numericFont = role === 'axis' || role === 'mean' || role === 'reference' ? 3 : 0;
         formats.push(
           `<xf numFmtId="0" fontId="1" fillId="${headerFill}" borderId="${borderId}" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>`,
+          `<xf numFmtId="0" fontId="3" fillId="${headerFill + 1}" borderId="3" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>`,
           `<xf numFmtId="0" fontId="${numericFont}" fillId="${headerFill + 1}" borderId="${borderId}" applyFont="1" applyFill="1" applyBorder="1"/>`
         );
-        return { header, body: header + 1 };
+        return { header, subHeader: header + 1, body: header + 2 };
       };
       byRole.set(role, { headerColor, regular: addFormats(1), divider: addFormats(2) });
     }
@@ -729,11 +772,13 @@ class XlsxExporter {
       '<font><b/><color rgb="FF1E3A8A"/><sz val="10"/><name val="Aptos"/></font>' +
       '<font><b/><color rgb="FF065F46"/><sz val="10"/><name val="Aptos"/></font></fonts>' +
       `<fills count="${fills.length}">${fills.join('')}</fills>` +
-      '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+      '<borders count="4"><border><left/><right/><top/><bottom/><diagonal/></border>' +
       '<border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +
       '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border>' +
       '<border><left style="medium"><color rgb="FF8091A4"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +
-      '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border></borders>' +
+      '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="thin"><color rgb="FFD9E2F3"/></bottom><diagonal/></border>' +
+      '<border><left style="thin"><color rgb="FFD9E2F3"/></left><right style="thin"><color rgb="FFD9E2F3"/></right>' +
+      '<top style="thin"><color rgb="FFD9E2F3"/></top><bottom style="medium"><color rgb="FF64748B"/></bottom><diagonal/></border></borders>' +
       '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
       `<cellXfs count="${formats.length}">${formats.join('')}</cellXfs>` +
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';

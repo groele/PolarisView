@@ -125,7 +125,7 @@ PolarisView 面向旋转半波片—检偏器强度扫描等偏振光学实验�
 ```text
 index.html                              主工作台界面（MV3 多工作区路由）
 spectralab.html                         四轴光谱标尺与红蓝移计算台独立工作区
-manual.html                             35 章低温量子光学知识库（离线静态公式）
+manual.html                             36 节低温量子光学知识库（离线静态公式）
 experiment-tools.html                   实验设计与快速分析工具（含双向 Raman/Si 快算）
 data-workspace.html                     通用数据处理与偏振联动
 background.js                           MV3 Service Worker（休眠唤醒标签页复用）
@@ -142,4 +142,4 @@ Pol.txt                                 可选实测示例
 
 ## 版本
 
-当前扩展版本为 **v9.6.0**。历次更新见 [变更日志](CHANGELOG.md)。
+当前扩展版本为 **v9.6.1**。历次更新见 [变更日志](CHANGELOG.md)。

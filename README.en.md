@@ -6,7 +6,7 @@ PolarisView is a Chrome extension for previewing, transparently preprocessing, a
 
 ## Workspaces
 
-All top-level workspaces pair streamlined controls with an interactive scientific canvas or reference workbench: Experiment Tools (eight calculators, including bidirectional Stokes/Anti-Stokes Raman shift with Si temperature chips, grating dispersion/pixel-resolution, and non-linear FWHM converters), Polarization Optics (HWP Simulation, Waveplate State with a docked stage slider bar, and Optics Lab), Single-Channel Polarization (with multi-batch pinned curve comparison), Raman / PL Matrix Studio (with 2D polarization heatmap, offline `.polaris.json` project snapshots, and 1-click peak jump to SpectraLab), the 36-section Knowledge Base (including instrument dispersion & IRF calibration), and the dedicated Spectral Ruler & Redshift/Blueshift Workbench (`spectralab.html`, labeled **光谱标尺**, with multi-marker spectral reference overlay).
+All top-level workspaces pair streamlined controls with an interactive scientific canvas or reference workbench: Experiment Tools (eight calculators, including bidirectional Stokes/Anti-Stokes Raman shift with Si temperature chips, grating dispersion/pixel-resolution, and non-linear FWHM converters), Polarization Optics (HWP Simulation, Waveplate State with a docked stage slider bar, and Optics Lab), Single-Channel Polarization (with multi-batch pinned curve comparison), Raman / PL Matrix Studio (with 2D polarization heatmap, offline `.polaris.json` project snapshots, and 1-click peak jump to SpectraLab), Data Processing (generic XY and spectral matrix mapping, undoable despiking/baseline/smoothing pipelines, angular profile slicing, common-domain alignment, and batch workbook exports), the 36-section Knowledge Base (including instrument dispersion & IRF calibration), and the dedicated Spectral Ruler & Redshift/Blueshift Workbench (`spectralab.html`, labeled **光谱标尺**, with multi-marker spectral reference overlay).
 
 Send ideal HWP sampling settings from Waveplate State to HWP Simulation. Send HWP intensity series or a Raman/PL peak window to Single Channel, with a direct micrograph-overlay action available for Raman/PL. Existing target data requires confirmation. Series arrive at 1× in optical degrees. Transferred simulation and spectral extraction sources retain their provenance in the analysis and export.
 
@@ -88,8 +88,9 @@ This tool provides transparent processing and model-consistency evidence; it doe
 ```text
 index.html                              Main multi-workspace UI
 spectralab.html                         Dedicated 4-axis spectral ruler & redshift/blueshift workbench
-manual.html                             35-chapter offline quantum optics Knowledge Base
+manual.html                             36-section offline quantum optics Knowledge Base
 experiment-tools.html                   Experiment designer & bidirectional Raman/Si calculators
+data-workspace.html                     Generic XY / matrix processing & polarization linkage workspace
 background.js                           MV3 service worker with wake-safe dashboard tab reuse
 js/app.js                               Single-channel orchestrator
 js/ui/single-calibration.js             Single-channel polarization zero-angle calibration controller
@@ -104,6 +105,6 @@ Pol.txt                                 Optional measured example
 
 ## Version
 
-Current extension version **v9.6.0**.
+Current extension version **v9.6.1**.
 
 Raman / PL and Data Processing each support independent processing presets and a shared JSON bundle. Import a dataset first, preview the settings, then apply each workspace separately. The bundle excludes raw spectra, calibration and acquisition settings. The last applied recipe survives a workspace clear within the same tab session. Export a file to reuse it in another session. Raman crop bounds affect the display and cropped exports, while Data Processing crops affect calculations too.

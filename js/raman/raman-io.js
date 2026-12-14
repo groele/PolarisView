@@ -114,13 +114,33 @@ class RamanIoController {
   }
 
   readWorkbookMatrix(book, fileName, selectedSheet) {
-    if (!selectedSheet && book.sheetNames.includes('Processed_Spectrum_Matrix')) selectedSheet = 'Processed_Spectrum_Matrix';
-    if (!selectedSheet && book.sheetNames.includes('Filtered_Data')) selectedSheet = 'Filtered_Data';
-    const type = book.sheets.Processing_Params?.find(row => row[0] === 'Data_Type')?.[1];
-    for (const sheetName of selectedSheet ? [selectedSheet] : book.sheetNames) {
+    if (!selectedSheet) {
+      for (const preferred of ['Processed_Spectrum_Matrix', 'Processed_Data', 'Aligned', 'Group_1', 'Groups_Mean_Matrix', 'Filtered_Data']) {
+        if (book.sheetNames.includes(preferred)) {
+          selectedSheet = preferred;
+          break;
+        }
+      }
+    }
+    const metaSheets = ['Overview', 'Acquisition_Metadata', 'Processing_Notes', 'Processing_Params'];
+    const isSimulated = metaSheets.some(name =>
+      book.sheets[name]?.some(row =>
+        (['Data_Type', 'Source', 'Source_data_kind'].includes(row[0]) && /仿真|模拟|示例|simulation/i.test(String(row[1] || ''))) ||
+        (String(row[0] || '').startsWith('Provenance_JSON') && /"isDemo"\s*:\s*true|"dataKind"\s*:\s*"simulation"/.test(String(row[1] || '')))
+      )
+    );
+    const skipSheets = new Set([
+      ...metaSheets, 'Analysis_Recipe', 'Fit_Summary', 'Polar_Mean_And_Fit', 'Raw_Angle_Series',
+      'Mean_Summary', 'Mean_Spectrum', 'Baseline_Curves', 'Outlier_Summary', 'Statistics',
+      'Quality_Report', 'Modified_Points', 'Processing_Log', 'Integration', 'Alignment'
+    ]);
+    const candidates = selectedSheet
+      ? [selectedSheet]
+      : [...book.sheetNames.filter(n => !skipSheets.has(n)), ...book.sheetNames.filter(n => skipSheets.has(n))];
+    for (const sheetName of candidates) {
       try {
         const matrix = XlsxReader.buildSpectralMatrix(book.sheets[sheetName], `${fileName} [${sheetName}]`);
-        if (/仿真|simulation/i.test(type || '')) matrix.isDemo = true;
+        if (isSimulated) matrix.isDemo = true;
         return { matrix, sheetName };
       } catch (err) {
         if (selectedSheet) throw err;
@@ -275,7 +295,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '9.0.0',
+      version: window.POLARISVIEW_VERSION || '9.6.1',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -440,11 +460,8 @@ class RamanIoController {
       const singleCtrl = document.getElementById('ramanSingleAngleCtrl');
       if (singleCtrl) singleCtrl.style.display = cfg.displayMode === 'single' ? 'inline-flex' : 'none';
       if (cfg.displayMode === 'single') {
-        const idx = Number(cfg.singleSpecIndex) || 0;
-        const pCfg = s.getPolarConfig();
-        const ang = (pCfg.startAngle + idx * pCfg.stepAngle) * pCfg.opticalFactor;
         const lbl = document.getElementById('ramanLblSingleAngle');
-        if (lbl) lbl.textContent = `#${idx + 1} (${ang.toFixed(0)}°)`;
+        if (lbl) lbl.textContent = s.formatSingleSpecLabel(cfg.singleSpecIndex);
       }
       if (cfg.viewMode) {
         s.viewMode = cfg.viewMode;

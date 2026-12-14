@@ -1,10 +1,11 @@
 /**
  * extension-bridge.js - 浏览器扩展环境适配桥接器
+ * 仅向 MV3 Service Worker 注册已激活工作台标签页；早期 Popup 暂存通道已退役，保留空方法以兼容旧调用点。
  */
 
 class ExtensionBridge {
   static isExtensionEnv() {
-    return typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id;
+    return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
   }
 
   static registerDashboard() {
@@ -12,37 +13,9 @@ class ExtensionBridge {
     chrome.runtime.sendMessage({ action: 'dashboard_ready' }).catch(() => {});
   }
 
-  /**
-   * 检查是否有通过 Popup 暂存的剪贴板数据
-   */
-  static checkPendingClipboard(callback) {
-    if (this.isExtensionEnv() && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(['pendingClipboardData'], (result) => {
-        if (result.pendingClipboardData) {
-          callback(result.pendingClipboardData);
-          chrome.storage.local.remove('pendingClipboardData');
-        }
-      });
-    } else if (typeof localStorage !== 'undefined') {
-      const pending = localStorage.getItem('pendingClipboardData');
-      if (pending) {
-        callback(pending);
-        localStorage.removeItem('pendingClipboardData');
-      }
-    }
-  }
+  static checkPendingClipboard() {}
 
-  /**
-   * 通知后台 Service Worker 或 Popup 更新
-   */
-  static notifyStateUpdate(summary, fitResult) {
-    if (this.isExtensionEnv()) {
-      chrome.storage.local.set({
-        lastAnalysisSummary: summary,
-        lastFitResult: fitResult
-      }).catch(() => {});
-    }
-  }
+  static notifyStateUpdate() {}
 }
 
 if (typeof window !== 'undefined') {

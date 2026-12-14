@@ -131,4 +131,13 @@ chain[0].a = 20;
 assert.deepEqual(D.process(profile, g, chain, opts), D.process(profile, g, chain, { trackChanges: false }));
 for (const invalid of [{ passes: 0 }, { passes: 1.5 }, { passes: 5 }, { fill: 'bad' }, { fill: null }])
   assert.throws(() => D.process(profile, g, [{ ...step('out_movmedian', 7, 3), ...invalid }]));
-console.log('PASS SG, rolling ball, median/MAD, cached pipeline and parameter validation');
+const bgOnly = D.process(profile, g, [step('bg_rollingball', 6)]);
+const bgScaled = D.process(profile, g, [step('bg_rollingball', 6), step('mul', 2)]);
+seq(bgScaled.baseline[0], bgOnly.baseline[0].map(v => v * 2));
+const bgDiv = D.process(profile, g, [step('bg_rollingball', 6), step('div', 4)]);
+seq(bgDiv.baseline[0], bgOnly.baseline[0].map(v => v / 4));
+assert.equal(D.process(profile, g, [step('bg_rollingball', 6), step('max')]).baseline, null);
+assert.equal(D.process(profile, g, [step('bg_rollingball', 6), step('d1')]).baseline, null);
+const bgAfterNorm = D.process(profile, g, [step('bg_rollingball', 6), step('max'), step('bg_const', 0.1)]);
+assert.ok(bgAfterNorm.baseline && bgAfterNorm.baseline[0].every(v => Math.abs(v - 0.1) < 1e-12));
+console.log('PASS SG, rolling ball, median/MAD, cached pipeline, baseline scaling and parameter validation');

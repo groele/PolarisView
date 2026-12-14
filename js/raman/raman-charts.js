@@ -1465,9 +1465,10 @@ class RamanChartRenderer {
     if (singleCtrl) singleCtrl.style.display = 'inline-flex';
     if (rangeEl) rangeEl.value = String(bestIdx);
     const chosen = result.rawSeries[bestIdx];
-    if (lbl && chosen) lbl.textContent = `#${chosen.index} (${chosen.opticalAngle.toFixed(0)}°)`;
+    const labelText = s.formatSingleSpecLabel ? s.formatSingleSpecLabel(bestIdx) : `#${chosen?.index} (${chosen?.opticalAngle.toFixed(0)}°)`;
+    if (lbl && chosen) lbl.textContent = labelText;
     this.renderSpectrumChart();
-    if (chosen) s.showToast(`已切换至 #${chosen.index} (${chosen.opticalAngle.toFixed(0)}°) 单角度光谱，可检查异常点`);
+    if (chosen) s.showToast(`已切换至 ${labelText} 单角度光谱，可检查异常点`);
   }
 }
 
