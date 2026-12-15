@@ -940,6 +940,7 @@ class RamanStudioApp {
       document.getElementById('ramanInputCropMax').value = this.spectrumZoomRange.max;
       this.applyCropRangeToZoom(this.spectrumZoomRange.min, this.spectrumZoomRange.max);
       this.recipeChanged?.();
+    window.dispatchEvent(new Event('pv:dataset'));
     });
 
     document.getElementById('ramanChkSymPeakLock')?.addEventListener('change', (e) => {
@@ -1134,6 +1135,7 @@ class RamanStudioApp {
   clearProjectData() {
     this.primaryImportId++;
     this.clearReference();
+    this.peakAnalysis = null;
     this.rawMatrix = this.matrix = this.workbook = this.summary = null;
     this._lastRawMatrixRef = this._lastRefRawMatrixRef = this._lastPreprocessSig = null;
     this.preBaselineMatrix = this.preBaselineSummary = null;
@@ -1156,6 +1158,7 @@ class RamanStudioApp {
     el('SpectrumHint').textContent = '请导入、粘贴或载入演示光谱';
     el('SiCalibStatus').textContent = '';
     el('PreviewContainer').replaceChildren(...this.emptyPreview);
+    window.dispatchEvent(new Event('pv:dataset'));
     el('IntensityControls').hidden = true;
     el('InputShiftOffset').value = '0';
     el('SummaryBody').replaceChildren();
@@ -1593,6 +1596,7 @@ class RamanStudioApp {
       this._lastRefRawMatrixRef !== this.refRawMatrix;
 
     if (needPreprocess) {
+      this.peakAnalysis = null;
       this.matrix = this.prepareWorkingMatrix(this.rawMatrix, true);
       this.refMatrix = this.prepareWorkingMatrix(this.refRawMatrix, false);
       this.summary = RamanEngine.computeSummarySpectra(this.matrix, rayleighCfg);
@@ -1612,21 +1616,9 @@ class RamanStudioApp {
     if (!this.dragState) this.winMgr?.sortWindowsByAxis();
     const polarCfg = this.getPolarConfig();
     const extractionConfig = { ...polarCfg, spectralMask: rayleighCfg };
-    this.extractedList = this.windows.map(win => {
-      const result = RamanEngine.extractPeakWindow(this.matrix, win, extractionConfig, MalusFitter);
-      let refResult = null;
-      let depolRatio = null;
-      if (this.refMatrix && !this.refMatrix.isSingleSpectrum) {
-        refResult = RamanEngine.extractPeakWindow(this.refMatrix, win, extractionConfig, MalusFitter);
-        if (result.window.valid && refResult.window.valid && result.fit && refResult.fit) {
-          const mainMaxRaw = result.stats.fitMax * result.stats.normFactor;
-          const refMaxRaw = refResult.stats.fitMax * refResult.stats.normFactor;
-          const ratio = refMaxRaw / mainMaxRaw;
-          if (mainMaxRaw > 0 && refMaxRaw >= 0 && Number.isFinite(ratio)) depolRatio = ratio;
-        }
-      }
-      return { win, result, refResult, depolRatio };
-    });
+    this.peakAnalysis ??= new PeakAnalysis();
+    this.extractedList = this.peakAnalysis.compute(
+      this.matrix, this.refMatrix, this.windows, extractionConfig, MalusFitter);
 
     this.syncSingleSpecLabel();
     this.refreshGroupSelectorOptions();
@@ -1635,6 +1627,7 @@ class RamanStudioApp {
     this.renderWindowList();
     this.renderAll();
     this.recipeChanged?.();
+    window.dispatchEvent(new Event('pv:dataset'));
   }
 
   updateSharedKpiRibbon() {
@@ -1735,7 +1728,7 @@ class RamanStudioApp {
       provenance: this.io?.buildExportProvenance?.() || null,
       spectrumImage,
       polarImages,
-      version: window.POLARISVIEW_VERSION || '9.7.0'
+      version: window.POLARISVIEW_VERSION || '10.0.0'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

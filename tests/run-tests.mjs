@@ -60,20 +60,16 @@ const audit = DataQualityTest.auditProcessing(
 assert.equal(audit.reusedSourcePoints, 0);
 assert.equal(audit.claimLevel, 'supported');
 
-const legacy = DataParserTest.extractGroups(sourcePoints, [
-  { id: 'group1', name: 'Group 1', start: 0, end: 36 },
-  { id: 'group2', name: 'Group 2', start: 18, end: 54 },
-  { id: 'group3', name: 'Group 3', start: 36, end: 72 }
-], 10, false);
-const legacyAudit = DataQualityTest.auditProcessing(
+const overlapping = [repeats[0], repeats[0]];
+const overlappingAudit = DataQualityTest.auditProcessing(
   { ...DataQualityTest.auditInput(sourcePoints, 10), parserDiagnostics: parsed.diagnostics },
   baselineNone,
-  legacy,
+  overlapping,
   fit,
-  { analysisMode: 'legacy_sliding', autoPhaseLock: false, fitFailureReason: '' }
+  { analysisMode: 'independent_cycles', autoPhaseLock: false, fitFailureReason: '' }
 );
-assert.ok(legacyAudit.reusedSourcePoints > 0);
-assert.equal(legacyAudit.claimLevel, 'blocked');
+assert.ok(overlappingAudit.reusedSourcePoints > 0);
+assert.equal(overlappingAudit.claimLevel, 'blocked');
 
 const html = await readFile('index.html', 'utf8');
 assert.match(html, /<option value="none" selected>/);
@@ -104,7 +100,7 @@ assert.equal(XlsxExporterTest.exportPolarization({
   stats: { stepStats: [{ relAngle: 0, values: [10], mean: 9876.5, sd: 0, se: null, rsd: 0, n: 1 }], summary: {} },
   fitResult: null,
   qualityAudit: { claimLevel: 'blocked', issues: [] },
-  provenance: { analysisMode: 'legacy_sliding', source: { fileName: '样片.A.csv' } }
+  provenance: { analysisMode: 'independent_cycles', source: { fileName: '样片.A.csv' } }
 }), true);
 assert.equal(workbookName, '样片.A_polarization_originpro.xlsx');
 const blockedText = new TextDecoder().decode(new Uint8Array(await blockedWorkbook.arrayBuffer()));
@@ -273,7 +269,7 @@ globalThis.chrome = {
 };
 const store = new StateStoreTest();
 store.saveLatestMetrics(stats.summary, fit);
-assert.equal(savedPayload.latestMetrics.extinctionDB, stats.summary.extinctionRatioDB, 'StateStore must read summary.extinctionRatioDB');
+assert.equal(savedPayload['pv10.metrics'].extinctionDB, stats.summary.extinctionRatioDB, 'StateStore must read summary.extinctionRatioDB');
 
 // 验证导出 4K 叠加图时 render() 保持 _exportScale (3x) 缩放矩阵，不被重置为 1x
 const realRenderOverlay = Object.create(PolarOverlayManagerTest.prototype);

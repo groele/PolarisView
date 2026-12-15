@@ -30,7 +30,7 @@ const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 const runner = String.raw`<!doctype html><meta charset="utf-8"><title>RUNNING</title>
 <style>iframe{width:1360px;height:900px;border:0}</style>
-<iframe id="app" src="/index.html"></iframe>
+<iframe id="app" src="/index.html?mode=raman"></iframe>
 <iframe id="deep" src="/index.html?mode=opticslab"></iframe>
 <iframe id="manual" src="/manual.html"></iframe>
 <pre id="result">RUNNING</pre>
@@ -64,7 +64,7 @@ function waitLoad(fr, expectedPath) {
   await new Promise(r => setTimeout(r, 300));
 
   // 1. HWP Sim
-  const navigationGeometry = () => [...d.querySelectorAll('.workspace-nav, .workspace-link, #opticsSubviewNav')]
+  const navigationGeometry = () => [...d.querySelectorAll('.workspace-nav, .workspace-link')]
     .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
   const navBefore = navigationGeometry();
   const opticsNav = d.getElementById('opticsSubviewNav');
@@ -461,7 +461,7 @@ function waitLoad(fr, expectedPath) {
   try { studio.applyRefMatrix(refWrongUnit); } catch { incompatibleRef = !studio.refRawMatrix; }
   const malformed = structuredClone(savedPl.payload);
   malformed.workspaces.raman.rawMatrix.spectra[0][0] = null;
-  const invalidUnchanged = !await archive.openRecord({ ...savedPl, payloadSha256: undefined, payload: malformed }) && studio.rawMatrix === main;
+  const invalidUnchanged = !await archive.openRecord({ ...savedPl, payloadSha256: await archive.sha256(JSON.stringify(malformed)), payload: malformed }) && studio.rawMatrix === main;
   const revision = await archive.saveCurrentProject('PL rev2', '', false, safeId);
   const revisionRows = await archive.store.list();
   const keepsOldRevision = revision.id !== safeId && revision.parentId === safeId && revisionRows.some(row => row.id === safeId);
@@ -470,8 +470,9 @@ function waitLoad(fr, expectedPath) {
   try { await archive.store.addAll([duplicate, revision]); }
   catch { transactionAbort = !(await archive.store.list()).some(row => row.id === duplicate.id); }
 
-  const backup = { app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1, count: 2, records: [savedPl, revision] };
-  const restoredCount = await archive.importArchiveFile(new w.File([JSON.stringify(backup)], 'legacy.polaris-bundle.json'));
+  const backup = { app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 10, count: 2, records: [savedPl, revision] };
+  backup.integrity = await archive.sha256(JSON.stringify(backup));
+  const restoredCount = await archive.importArchiveFile(new w.File([JSON.stringify(backup)], 'current.polaris-bundle.json'));
   const allCopies = await archive.store.list();
   const importedA = allCopies.find(row => row.originId === safeId);
   const importedB = allCopies.find(row => row.originId === revision.id);
@@ -523,9 +524,9 @@ function waitLoad(fr, expectedPath) {
 
   const savedRows = await archive.store.list();
   const plText = JSON.stringify(portable);
-  // Keep the legacy single-channel file path under test independently of the new project format.
+  // Keep the single-channel file path under test independently of the new project format.
   const singleText = JSON.stringify(await archive.buildPortableRecord({
-    ...singleRecord, payload: singleRecord.payload.workspaces.single, payloadSha256: undefined
+    ...singleRecord, payload: singleRecord.payload.workspaces.single, payloadSha256: await archive.sha256(JSON.stringify(singleRecord.payload.workspaces.single))
   }));
   const bundles = new w.File([JSON.stringify(backup)], 'library.polaris-bundle.json');
   const makeHandle = (name, initial) => ({
@@ -691,7 +692,7 @@ function waitLoad(fr, expectedPath) {
   const importCorrect = axisOpened && studio.nativeSpectralMode === 'pl_shift_cm' && studio.spectralMode === 'pl_ev' &&
     studio.rawMatrix.shiftAxis[0] === -2008.26 && studio.rawMatrix.spectra[0][0] === 486 &&
     studio.matrix.spectra[0][0] === 491 && Math.abs(studio.matrix.shiftAxis.at(-1) - 2.579314) < 1e-6 &&
-    stored.schemaVersion === 4 && stored.rawMatrix.plShiftConversion.excitationNm === 532.047607421875 &&
+    stored.schemaVersion === 10 && stored.rawMatrix.plShiftConversion.excitationNm === 532.047607421875 &&
     studio.io.buildExportProvenance().main.plShiftConversion.sourceUnit === 'cm-1';
   const refOpened = await studio.loadFiles([shiftFile], true);
   const refRoundTrip = refOpened && studio.refMatrix.spectra[0][0] === 491 &&
@@ -877,4 +878,4 @@ assert.equal(res.spectraLabMarkersOk, true);
 assert.equal(res.deepOpticsVisible, true);
 assert.equal(res.deepOpticsCanvasOk, true);
 
-console.log(`PASS modules-smoke: 8 workspaces, 2D heatmap, SpectraLab markers, multi-batch compare, dispersion/FWHM, 36-section KB, real IndexedDB transactions, SHA-256, scoped recovery, CSV precision, Raman/PL and single-channel round-trips, offline open/save/copy and external-edit guards`);
+console.log(`PASS modules-smoke: 7 workspaces, 2D heatmap, SpectraLab markers, multi-batch compare, dispersion/FWHM, 36-section KB, real IndexedDB transactions, SHA-256, scoped recovery, CSV precision, Raman/PL and single-channel round-trips, offline open/save/copy and external-edit guards`);

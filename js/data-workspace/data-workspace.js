@@ -1,5 +1,6 @@
 (function (MF) {
   'use strict';
+  const matrixHost = window.matrixHost;
   const D = MF.data,
     $ = (id) => document.getElementById('dw' + id),
     root = $('Root');
@@ -241,7 +242,7 @@
         <small>空格对比原始数据 · ← → 切列<br>Ctrl+Enter 应用映射 · Ctrl+Z 撤销<br>Ctrl+Shift+Z 重做</small>
       </div>
     </details>
-    <span class="dw-badge" id="dwResultState" role="status" hidden></span>
+    <button type="button" class="dw-badge" id="dwResultState" aria-live="polite" hidden></button>
     <span id="dwComputeStatus" role="status" aria-live="polite" hidden></span>
   </div>
       <div id="dwGroupBar" class="dw-group-inline" hidden>
@@ -268,7 +269,9 @@
       ${button('Excel', 'Excel', 'btn-export btn-sm', '导出含原始、处理结果、统计与溯源的 Excel 工作簿')}
       ${button('Csv', 'CSV', 'btn-sm', '导出处理后的纯数值 CSV')}
       ${button('Png', 'PNG', 'btn-sm', '导出当前高清图表 PNG')}
-        ${button('ExportAllGroups', '批量导出同结构分组', 'btn-sm')}
+        ${button('Separate', '按序列拆分导出')}
+        ${button('ExportAllGroups', '批量导出工作表…')}
+        ${button('Align', '对齐合并工作表…')}
       </div>
     </details>
   </div>
@@ -280,6 +283,8 @@
   <form method="dialog">
     <h2 id="dwBatchTitle">批量导出预检</h2>
     <p id="dwBatchScope"></p>
+    <p class="dw-hint" id="dwBatchHelp"></p>
+    <div class="tools"><button type="button" id="dwBatchAll">全选兼容数据表</button><button type="button" id="dwBatchNone">取消全选</button></div>
     <div id="dwBatchRows"></div>
     <div class="tools">
       <button value="cancel" autofocus>取消</button>
@@ -507,19 +512,6 @@
       </div>
     </details>
 
-    <details class="dw-card">
-      <summary><span>批量工作表与拆分导出</span></summary>
-      <div class="dw-card-body">
-        <div id="dwBatch"></div>
-        <p class="dw-hint">使用当前映射和处理流程，仅处理表头及单位一致的工作表。</p>
-        <div class="tools" style="margin-top:8px;">
-          ${button('BatchExport', '导出选中工作表', 'btn-sm')}
-          ${button('Align', '对齐合并', 'btn-sm')}
-          ${button('Separate', '按序列拆分导出', 'btn-sm')}
-        </div>
-        <p class="dw-hint">对齐采用首张选中表在公共区间内的 X，其余表线性插值且不外推。</p>
-      </div>
-    </details>
   </aside>
 
   <div id="dwResize" role="separator" aria-label="调节侧栏宽度"></div>
@@ -627,6 +619,8 @@
   const state = { rawRows: [], fileName: '' };
   let calculating = false, calculationId = 0, lastDuration = null, previewRaw = false;
   const stageCache = {};
+  const queue = new MatrixComputeQueue();
+  window.addEventListener('pagehide',()=>queue.stop());
   const sheet = () => book.sheets[$('Sheet').selectedIndex];
   const oriented = () => D.orient(sheet().rows, $('Transpose').checked);
   const actions = [
@@ -641,7 +635,7 @@
     'Raman',
     'Plot',
     'Quality',
-    'BatchExport',
+    'ExportAllGroups',
     'SaveTemplate',
     'ImportRecipe',
     'ExportRecipe',
@@ -685,7 +679,7 @@
   function syncViewPills() {
     const v = $('View').value;
     for (const btn of $('ViewTabs').querySelectorAll('.dw-view-pill')) {
-      const mode = v === 'profile' ? 'heat' : v === 'curve' ? 'multi' : v;
+      const mode = v === 'profile' ? 'heat' : v === 'curve' && mapping?.ys.length === 1 ? 'multi' : v;
       btn.setAttribute('aria-pressed', String(btn.dataset.view === mode));
       if (btn.dataset.view === 'multi') btn.textContent = mapping?.ys.length === 1 ? '曲线' : '多曲线';
     }
@@ -847,9 +841,10 @@
       });
     }
   }
+  const isMetaSheet = name => /^(Fit_Summary|Polar_Mean_And_Fit|Raw_Angle_Series|Mean_Spectrum|Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Mean_Summary|Raw_Data|Statistics|Quality_Report|Filter_Diagnostics|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(name.trim());
+  let batchSelection = null;
   function renderGroupBar() {
     const bar = $('GroupBar');
-    $('ExportAllGroups').hidden = true;
     const tabsEl = $('GroupTabs');
     if (!book || book.sheets.length < 2) {
       bar.hidden = true;
@@ -858,7 +853,7 @@
     }
     const groupIndices = book.sheets
       .map((t, i) => ({ t, i }))
-      .filter(({ t }) => !/^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Raw_Data|Statistics|Quality_Report|Filter_Diagnostics|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(t.name.trim()));
+      .filter(({ t }) => !isMetaSheet(t.name));
     if (groupIndices.length < 2) {
       bar.hidden = true;
       tabsEl.innerHTML = '';
@@ -879,7 +874,6 @@
               ? 'mean'
               : 'other';
     bar.hidden = false;
-    $('ExportAllGroups').hidden = false;
     tabsEl.innerHTML = groupIndices
       .map(
         ({ t, i }) =>
@@ -901,7 +895,6 @@
     const active = tabsEl.querySelector('[aria-selected="true"]');
     if (active) tabsEl.scrollLeft = active.offsetLeft - (tabsEl.clientWidth - active.offsetWidth) / 2;
     if (focused) tabsEl.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
-    $('ExportAllGroups').disabled = dirty || calculating;
   }
 
   let activeSheetIndex = -1;
@@ -911,6 +904,7 @@
     const previous = book.sheets[activeSheetIndex];
     releasePreview();
     const prevSteps = steps.slice();
+    queue.stop();
     ++calculationId;
     calculating = false;
     pendingSteps = null;
@@ -974,13 +968,17 @@
   function invalidDraft() {
     return root.querySelector('[aria-invalid="true"]');
   }
-  const outputs = ['Excel','Csv','Png','BatchExport','Align','Separate','ExportRecipe','Single','IntegralSingle','Raman'];
+  const outputs = ['Excel','Csv','Png','ExportAllGroups','Align','Separate','ExportRecipe','Single','IntegralSingle','Raman'];
   function sync() {
     const blocked = dirty || calculating || !!invalidDraft() || !!root.querySelector('[data-editing]');
-    $('ResultState').hidden = !book || calculating;
+    const stateButton = $('ResultState');
+    stateButton.hidden = !book || calculating;
+    stateButton.disabled = blocked || !result;
+    stateButton.title = stateButton.disabled ? '请先完成当前编辑' : '查看数据质量与逐步检验';
+    stateButton.classList.toggle('warn', !blocked && !!result?.issues.length);
     if (!calculating) {
       $('ResultState').textContent = dirty ? '待确认映射' : invalidDraft() ? '参数无效 · 图表为上次结果' :
-        blocked ? '参数编辑中' : result?.issues.length ? '已更新 · 有提示' : '已更新';
+        blocked ? '参数编辑中' : result?.issues.length ? result.issues.length + ' 项提示' : '已更新';
     }
     actions.forEach((id) => ($(id).disabled = dirty || calculating));
     for (const id of outputs) $(id).disabled = blocked;
@@ -1004,15 +1002,16 @@
     $('PrevSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('NextSeries').disabled = dirty || !mapping || mapping.ys.length <= 1;
     $('Pin').disabled = dirty || !mapping;
-    if ($('ExportAllGroups')) $('ExportAllGroups').disabled = blocked;
+    $('ExportAllGroups').hidden = $('Align').hidden = !book || book.sheets.length < 2;
+    $('Separate').hidden = !mapping || mapping.ys.length < 2;
     const badge = $('MapBadge');
     if (badge) {
       badge.textContent = dirty ? '待应用' : '已应用';
       badge.className = 'dw-badge ' + (dirty ? 'warn' : 'active');
     }
-    const status = { dwBatchExport: { disabled: blocked, hidden: !book || book.sheets.length < 2 } };
+    const status = { dwExportAllGroups: { disabled: blocked, hidden: !book || book.sheets.length < 2 } };
     for (const id of ['dwExcel', 'dwCsv', 'dwPng']) status[id] = { disabled: blocked };
-    window.parent.workspaceRouter?.syncMatrixExports(status);
+    matrixHost?.syncMatrixExports(status);
   }
   function tab(html) {
     mobile();
@@ -1055,6 +1054,7 @@
   }
   function invalidate() {
     dirty = true;
+    queue.stop();
     ++calculationId;
     calculating = false;
     pendingSteps = null;
@@ -1190,6 +1190,9 @@
       base = D.parseBase(rows, m);
       baseCache = { rows, mapKey, base, coords };
     }
+    if (cooperative && !trackChanges && base.x.length * base.Y.length >= 100000) {
+      return queue.run(base,m,s).then(r=>({...r,coords}));
+    }
     const options = { base, trackChanges, cache: stageCache, ...cooperative };
     const data = cooperative ? D.processCooperative(rows, m, s, options) : D.process(rows, m, s, options);
     return data?.then ? data.then(r => ({ ...r, coords })) : { ...data, coords };
@@ -1236,18 +1239,7 @@
     $('Sheet').innerHTML = b.sheets.map((t, i) => opt(i, t.name)).join('');
     activeSheetIndex = index;
     $('Sheet').selectedIndex = index;
-    $('Batch').innerHTML = b.sheets
-      .map(
-        (t, i) =>
-          '<label><input type="checkbox" value="' +
-          i +
-          '" ' +
-          (i === index ? 'checked' : '') +
-          '>' +
-          esc(t.name) +
-          '</label>',
-      )
-      .join('');
+    batchSelection = null;
     state.rawRows = sheet().rows;
     mapping = null;
     result = null;
@@ -1276,6 +1268,7 @@
     const {data:next, duration} = prepared ?? precompute(sheet().rows, m, s);
     lastDuration = duration;
     $('ComputeStatus').hidden = true;
+    queue.stop();
     ++calculationId;
     pendingSteps = null;
     calculating = false;
@@ -1298,7 +1291,7 @@
     $('Lock').textContent = '锁定缩放';
     $('View').value = m.ys.length > 1 ? (m.row || m.ys.length > 6 ? 'heat' : 'multi') : 'curve';
     try {
-      const pref = localStorage.getItem('polaris.data.view');
+      const pref = localStorage.getItem('pv10.data.view');
       if (['multi', 'heat', 'resid'].includes(pref))
         $('View').value = pref;
     } catch {}
@@ -1551,7 +1544,7 @@
       .join('');
     $('Quality').classList.toggle('warn', r.issues.length > 0);
     $('ResultsMenu').classList.toggle('warn', r.issues.length > 0);
-    $('Quality').textContent = '数据质量' + (r.issues.length ? ' · ' + r.issues.length + ' 项提示' : '');
+    $('Quality').textContent = '数据质量';
     $('ResultsMenu').querySelector('summary').title = r.issues.length ? '数据质量有 ' + r.issues.length + ' 项提示' : '查看原始表、质量、统计与积分';
     renderSteps();
     syncQuickControls();
@@ -1561,12 +1554,27 @@
   let pendingSteps = null;
   function change(next, mode = 'edit', fullRange = autoFullRange, fromRaman = false, prepared = null) {
     $('ComputeStatus').hidden = true;
+    queue.invalidate();
     const id = ++calculationId, started = performance.now(), rows = sheet().rows, m = mapping;
     const cancelled = () => id !== calculationId || dirty || sheet().rows !== rows || mapping !== m;
     const timer = setTimeout(() => {
       if (!cancelled() && calculating) {
         $('ComputeStatus').hidden = false;
-        $('ComputeStatus').textContent = '处理中…';
+        const abort=document.createElement('button');
+        abort.textContent='取消计算';
+        abort.onclick=()=>{
+          if(cancelled())return;
+          queue.stop();
+          ++calculationId;
+          calculating=false;
+          pendingSteps=null;
+          $('ComputeStatus').hidden=true;
+          root.removeAttribute('aria-busy');
+          syncQuickControls();
+          sync();
+          note('已取消计算，保留上次结果');
+        };
+        $('ComputeStatus').replaceChildren('处理中… ',abort);
       }
     }, 80);
     const finish = data => {
@@ -1591,7 +1599,7 @@
       refresh();
       if (!fromRaman && cropLink && (multipleCrops() || !sameRange(previousCrop, cropRange(steps)))) pushCrop();
       recipes.put('matrix', {
-        type: recipeType, version: 1, xUnit: m.xUnit, autoFullRange, steps: steps.map(recipeStep),
+        type: recipeType, version: PolarisFormats.recipeVersion, xUnit: m.xUnit, autoFullRange, steps: steps.map(recipeStep),
       });
     };
     const cleanup = () => {
@@ -1720,6 +1728,7 @@
     if (dirty) return;
     $('Visual').hidden = false;
     $('Table').hidden = true;
+    $('Table').replaceChildren();
     mark('Plot');
     syncViewPills();
     syncWeakUI();
@@ -1935,7 +1944,7 @@
       });
     }
     const coordinate = mapping.row ? ' · ' + r.coords[j] + ($('Angles').checked ? '°' : '') : '';
-    $('Selection').textContent = (book.sheets.length > 1 ? sheet().name + ' · ' : '') +
+    $('Selection').textContent = (view === 'curve' && r.Y.length > 1 ? '当前列 · ' : '') + (book.sheets.length > 1 ? sheet().name + ' · ' : '') +
       '第 ' + (j + 1) + '/' + r.Y.length + ' 列' + coordinate;
     $('Series').title = $('Selection').textContent + ' · ' + mapping.names[j];
     $('Pin').textContent = pins.includes(j) ? '取消固定' : '固定对比';
@@ -2495,7 +2504,7 @@
         ['Baseline_Method', pipe.baseline],
         ['Smooth_Method', pipe.smooth],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', parent.POLARISVIEW_VERSION || '9.7.0'],
+        ['Version', '10.0.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2771,10 +2780,6 @@
             (String(r[0] || '').startsWith('Provenance_JSON') && /"isDemo"\s*:\s*true|"dataKind"\s*:\s*"simulation"/.test(String(r[1] || ''))),
         ),
     );
-    const isMetaSheet = (name) =>
-      /^(Overview|Acquisition_Metadata|Processing_Notes|Analysis_Recipe|Processing_Params|Baseline_Curves|Mean_Summary|Statistics|Quality_Report|Filter_Diagnostics|Row_Map|Modified_Points|Processing_Log|Outlier_Summary|Metadata|Notes|Integration|Alignment)$/i.test(
-        String(name || '').trim(),
-      );
     const hasData = (t) => t.rows.length >= 2 && t.rows.some((r) => r.length >= 2);
     const preferredOrder = [
       'Group_1',
@@ -2924,9 +2929,9 @@
     return structuredClone({
       app: 'PolarisView',
       type: 'polarisview_data_snapshot',
-      schemaVersion: 1,
+      schemaVersion: PolarisFormats.revisions.polarisview_data_snapshot,
       savedAt: new Date().toISOString(),
-      version: parent.POLARISVIEW_VERSION || '9.7.0',
+      version: '10.0.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -2957,7 +2962,7 @@
     const index = p.sheets.findIndex((t) => t.name === p.activeSheetName);
     D.check(
       index >= 0 &&
-        p.schemaVersion === 1 &&
+        p.schemaVersion === PolarisFormats.revisions.polarisview_data_snapshot &&
         Array.isArray(p.steps) &&
         Array.isArray(p.pins) &&
         p.pins.length <= 4 &&
@@ -3304,7 +3309,7 @@
     return JSON.stringify([rows.reduce((width,row) => Math.max(width,row.length),0),
       ...[m.header,m.units,m.row].filter(Boolean).map(i => [m.x,...m.ys].map(j => rows[i-1]?.[j]))]);
   }
-  click('ExportAllGroups', () => batch(false, true));
+  click('ExportAllGroups', () => batch(false));
   $('Fields').oninput = guard(() => {
     if (!dirty) invalidate();
   });
@@ -3323,7 +3328,7 @@
   const normalUnit = value => value.trim().toLowerCase().replace(/cm(?:\^-1|⁻¹|-1)/g,'cm⁻¹');
   function currentRecipe() {
     D.check(result && !dirty && !calculating && !invalidDraft() && !root.querySelector('[data-editing]'), '请先完成参数编辑');
-    return { type: recipeType, version: 1, xUnit: mapping.xUnit, autoFullRange, steps: steps.map(recipeStep) };
+    return { type: recipeType, version: PolarisFormats.recipeVersion, xUnit: mapping.xUnit, autoFullRange, steps: steps.map(recipeStep) };
   }
   function withLinkedRange(recipe, range) {
     const crops = recipe.steps.filter(t => t.enabled && t.op === 'crop');
@@ -3424,11 +3429,11 @@
   });
   window.addEventListener('pagehide', unregisterRecipes, {once:true});
   click('SaveTemplate', () => {
-    localStorage.setItem('polaris.data.mapping', JSON.stringify(mapping));
+    localStorage.setItem('pv10.data.mapping', JSON.stringify(mapping));
     note('导入模板已保存在当前浏览器');
   });
   click('Template', () => {
-    const m = JSON.parse(localStorage.getItem('polaris.data.mapping'));
+    const m = JSON.parse(localStorage.getItem('pv10.data.mapping'));
     D.check(m, '尚未保存模板');
     invalidate();
     loadMap(m);
@@ -3471,14 +3476,95 @@
   click('Reset', () => change([]));
   click('Plot', plot);
   click('Raw', preview);
+  click('ResultState', () => $('Quality').click());
   click('Quality', () => {
-    const rows = result.diagnostics.slice(0, 1000).map(q =>
-      filterRow(q, mapping).map(v => typeof v === 'number' ? num(v) : v ?? '—'));
-    const help = text => '<p style="padding:8px 10px;color:var(--muted);font-size:12px;">' + text + '</p>';
-    tab((rows.length ? help('逐步检验 · σ 表示局部去趋势后的高频波动，平滑后不能视作独立噪声。RMS 只比较本步前后。显著负偏指低于 −3σ 的点。破折号表示不适用或数据不足。') +
-      table([filterHeader, ...rows]) : '') +
-      table([['源行', '源列', '质量提示'], ...result.issues.slice(0, 1000)]) +
-      help('每表最多预览 1000 条，Excel 包含全部记录。复核提示不会修改数据。'));
+    const r = result, m = mapping, marks = spikeMarks(r,m);
+    const columns = new Map(m.ys.map((c,j) => [c+1,j]));
+    const current = $('Series').selectedIndex;
+    const count = marks.total;
+    const groups = [
+      ['提示', r.issues.length], ['逐步检验', r.diagnostics.length], ['修复点', count],
+    ];
+    let section = r.issues.length ? 0 : 1, page = 0;
+    const size = 100;
+    tab(`<section class="dw-review">
+      <div class="dw-review-bar" role="group" aria-label="质量记录">
+        ${groups.map(([name,n],i) => '<button type="button" data-section="'+i+'">'+name+' · '+n+'</button>').join('')}
+        <label><input type="checkbox" id="dwCurrentOnly"> 仅当前列</label>
+      </div>
+      <div id="dwReviewRows" tabindex="0"></div>
+      <div class="dw-review-bar"><span id="dwReviewPage" role="status"></span>
+        <button type="button" id="dwReviewPrev">上一页</button><button type="button" id="dwReviewNext">下一页</button>
+      </div>
+      <p class="dw-hint" id="dwReviewHelp"></p>
+    </section>`);
+    const panel = $('Table').querySelector('.dw-review');
+    const headers = [['源行','源列','质量提示'], filterHeader, ['序列','X','原始强度','修复前','修复后','方法']];
+    const help = [
+      '提示供复核，原始数据保持不变。点击列号返回图表。',
+      'σ 表示局部去趋势后的高频波动。RMS 仅比较本步前后。显著负偏指低于 −3σ 的点。破折号表示不适用或数据不足。',
+      '仅列出可定位到原始行的修复点。同一点多次修复时显示最后一次，完整步骤请查阅 Excel。'
+    ];
+    const issueColumn = row => columns.get(row[m.transpose ? 0 : 1]);
+    let records;
+    function render(reset = false) {
+      if (reset) {
+        page = 0;
+        const only = $('CurrentOnly').checked;
+        if (section === 0) records = only ? r.issues.filter(row => issueColumn(row) === current) : r.issues;
+        if (section === 1) records = only ? r.diagnostics.filter(q => q.j === current) : r.diagnostics;
+        if (section === 2) {
+          records = [];
+          marks.byColumn.forEach((col,j) => {
+            if (!only || j === current) for (const point of col.values()) records.push({j,point});
+          });
+        }
+      }
+      const start = page*size, end = Math.min(start+size, records.length);
+      panel.querySelectorAll('[data-section]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.section === section)));
+      const rows = records.slice(start,end).map((item,k) => {
+        const j = section === 0 ? issueColumn(item) : item.j;
+        const p = item.point;
+        const values = section === 0 ? item : section === 1 ? filterRow(item,m) :
+          [m.names[j], p.x, p.y, p.before, p.after, D.ops[p.op]];
+        const action = j == null ? '—' : '<button type="button" data-jump="'+(start+k)+'" title="'+esc(m.names[j])+'">查看第 '+(j+1)+' 列</button>';
+        return '<tr><td>'+action+'</td>'+values.map(v => '<td>'+esc(typeof v === 'number' ? num(v) : v ?? '—')+'</td>').join('')+'</tr>';
+      });
+      $('ReviewRows').innerHTML = rows.length ? '<table><tr><th>图表</th>'+headers[section].map(h => '<th>'+esc(h)+'</th>').join('')+'</tr>'+rows.join('')+'</table>' :
+        '<p class="dw-review-empty">'+['没有需要复核的提示','去尖峰、扣背景或平滑后可查看逐步检验','没有可定位的修复点'][section]+'</p>';
+      $('ReviewRows').scrollTop = 0;
+      $('ReviewHelp').textContent = help[section];
+      $('ReviewPage').textContent = records.length ? (start+1)+'–'+end+' / '+records.length : '0 条记录';
+      $('ReviewPrev').disabled = !page;
+      $('ReviewNext').disabled = end === records.length;
+    }
+    $('CurrentOnly').onchange = () => render(true);
+    panel.onclick = guard(e => {
+      const b = e.target.closest('button');
+      if (!b || dirty || calculating || r !== result) return;
+      if (b.dataset.section != null) { section = +b.dataset.section; render(true); }
+      else if (b.dataset.jump != null) {
+        const item = records[+b.dataset.jump];
+        $('Series').selectedIndex = section === 0 ? issueColumn(item) : item.j;
+        $('View').value = 'curve';
+        if (item.point) {
+          $('ShowOutliers').checked = true;
+          $('Position').value = item.point.x;
+        }
+        lastPlotXKey = '';
+        plot();
+        $('Series').focus();
+        if (item.point) {
+          const series = chart.getOption().series;
+          const seriesIndex = series.findIndex(v => v.name === '异常点 · 原始');
+          const dataIndex = series[seriesIndex]?.data.findIndex(v => v[0] === item.point.x && v[1] === item.point.y);
+          if (dataIndex >= 0) chart.dispatchAction({type:'showTip',seriesIndex,dataIndex});
+          note('X '+num(item.point.x)+' · 修复前 '+num(item.point.before)+' → '+num(item.point.after) +
+            (dataIndex >= 0 ? '' : ' · 当前坐标或单位已变化，请核对原始表'));
+        }
+      } else { page += b.id === 'dwReviewNext' ? 1 : -1; render(); }
+    });
+    render(true);
   });
   click('Stats', () => tab(table(statistics(result, mapping))));
   click('Area', integrate);
@@ -3500,24 +3586,35 @@
     });
     download(tabs, ExportNames.file(book.fileName, 'series', 'xlsx', { simulated: book.demo }));
   });
-  async function batch(align, groupsOnly = false) {
+  async function batch(align) {
     const m = mapping, token = calculationId, layout = sheetLayout(sheet());
-    const boxes = [...$('Batch').querySelectorAll('input[type=checkbox]')];
-    const groupIds = new Set([...$('GroupTabs').children].map(el => +el.dataset.sheetIdx));
     const dialog = $('BatchDialog'), rows = $('BatchRows'), confirm = $('BatchConfirm');
     const entries = [], prepared = new Map();
     const began = performance.now();
     const update = () => {
-      const n = entries.filter(e => e.box.checked).length;
+      const n = entries.filter(e => e.box.checked && !e.box.disabled).length;
       $('BatchScope').textContent = '已选 ' + n + ' / ' + entries.length + ' 张 · ' +
         steps.filter(s => s.enabled).length + ' 个处理步骤' + (align ? ' · 按首表网格对齐' : '');
       confirm.disabled = n < (align ? 2 : 1);
     };
+    rows.onchange = null;
     rows.replaceChildren();
+    $('BatchHelp').textContent = '沿用当前参数，辅助表默认不选。' + (align ? '按首张选中表的公共区间对齐，其他表线性插值，不外推。' : '');
+    for (const id of ['BatchAll','BatchNone']) {
+      $(id).disabled = true;
+      $(id).onclick = () => {
+        for (const {box,t} of entries) box.checked = id === 'BatchAll' && !box.disabled && (!isMetaSheet(t.name) || t === sheet());
+        update();
+      };
+    }
     $('BatchTitle').textContent = align ? '对齐与导出预检' : '批量导出预检';
     confirm.textContent = align ? '对齐并导出' : '导出选中表';
     dialog.returnValue = '';
-    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+    const closed = new Promise(resolve => dialog.addEventListener('close', () => {
+      rows.onchange = null;
+      $('BatchAll').onclick = $('BatchNone').onclick = null;
+      resolve();
+    }, {once:true}));
     dialog.showModal();
     confirm.disabled = true;
     $('BatchScope').textContent = '正在检查各表的坐标、单位和参数…';
@@ -3525,8 +3622,7 @@
     for (const [i,t] of book.sheets.entries()) {
       if (!dialog.open || token !== calculationId || dirty) { dialog.close(); return; }
       let reason = '';
-      if (groupsOnly && !groupIds.has(i)) reason = '非分组表';
-      else if (sheetLayout(t) !== layout) reason = '表头、列数、单位或坐标行不同';
+      if (sheetLayout(t) !== layout) reason = '表头、列数、单位或坐标行不同';
       else {
         try {
           const result = await compute(t.rows,m,steps,false,{cancelled:() => !dialog.open || token !== calculationId});
@@ -3537,13 +3633,14 @@
       const label = document.createElement('label'), box = document.createElement('input');
       box.type = 'checkbox';
       box.disabled = !!reason;
-      box.checked = !reason && (groupsOnly || boxes[i].checked);
+      box.checked = !reason && (batchSelection ? batchSelection.has(t) : !isMetaSheet(t.name) || t === sheet());
       const dim = D.orient(t.rows,m.transpose);
       label.append(box, t.name + ' · ' + Math.max(0,dim.length-m.headerRows) + ' × ' +
         Math.max(0,dim.reduce((n,row) => Math.max(n,row.length),0)-1) + ' · ' + (reason || '兼容'));
       rows.append(label);
-      entries.push({box,t,i});
+      entries.push({box,t});
     }
+    $('BatchAll').disabled = $('BatchNone').disabled = false;
     rows.onchange = update;
     update();
     await closed;
@@ -3551,7 +3648,7 @@
     D.check(token === calculationId && !dirty && m === mapping, '数据已变化，请重新预检');
     const selected = entries.filter(e => e.box.checked && !e.box.disabled).map(e => e.t);
     D.check(selected.length >= (align ? 2 : 1), '请勾选兼容工作表');
-    entries.forEach(({box,i}) => { boxes[i].checked = box.checked; });
+    batchSelection = new Set(selected);
     const computed = [];
     const groupTabs = [];
     const outSummary = [['Sheet', 'Index', 'Series', m.second, 'Outlier_Count', 'Outlier_Percent', 'RMS_Residual', 'Repair_Events']];
@@ -3627,7 +3724,7 @@
           ['Outlier_Method', pipe.outlier],
           ['Baseline_Method', pipe.baseline],
           ['Smooth_Method', pipe.smooth],
-          ['Version', parent.POLARISVIEW_VERSION || '9.7.0'],
+          ['Version', '10.0.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -3695,7 +3792,6 @@
     note('已生成 ' + selected.length + ' 张表 · ' + steps.filter(s=>s.enabled).length + ' 步 · 修复 ' + repairs +
       ' 点 · ' + (performance.now()-began).toFixed(0) + ' ms');
   }
-  click('BatchExport', () => batch(false));
   click('Align', () => batch(true));
 
   $('WeakSelect').onchange = guard(() => {
@@ -3745,20 +3841,20 @@
     plot();
   });
   function rememberView() {
-    try { localStorage.setItem('polaris.data.view', $('View').value); } catch {}
+    try { localStorage.setItem('pv10.data.view', $('View').value); } catch {}
   }
   $('View').onchange = guard(() => { plot(); rememberView(); });
   for (const id of ['Font', 'Width', 'Ticks', 'Legend']) $(id).onchange = guard(plot);
   $('Palette').onchange = guard(() => {
     try {
-      localStorage.setItem('polaris.data.palette', $('Palette').value);
+      localStorage.setItem('pv10.data.palette', $('Palette').value);
     } catch {}
     plot();
   });
   try {
-    const savedSplit = Number(localStorage.getItem('polaris.data.split'));
+    const savedSplit = Number(localStorage.getItem('pv10.data.split'));
     if (savedSplit >= 30 && savedSplit <= 68) split = savedSplit;
-    const savedPal = localStorage.getItem('polaris.data.palette');
+    const savedPal = localStorage.getItem('pv10.data.palette');
     if (savedPal && COLORMAPS[savedPal]) $('Palette').value = savedPal;
   } catch {}
   click('Pin', () => {
@@ -3810,7 +3906,7 @@
     };
     e.onlostpointercapture = () => {
       e.onpointermove = null;
-      if (id === 'Split') try { localStorage.setItem('polaris.data.split', String(split)); } catch {}
+      if (id === 'Split') try { localStorage.setItem('pv10.data.split', String(split)); } catch {}
     };
   }
   drag('Resize', (e) =>
@@ -3872,7 +3968,14 @@
         $(e.key === 'ArrowLeft' ? 'PrevSeries' : 'NextSeries').click();
       }
     }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented && !root.querySelector('dialog[open]')) {
+      if (!root.querySelector('details.dw-popover[open]') && !$('Table').hidden && !dirty &&
+          !calculating && !e.target.closest?.('input,textarea,select,[contenteditable=true]')) {
+        e.preventDefault();
+        $('Plot').click();
+        $('ResultsMenu').querySelector('summary').focus();
+        return;
+      }
       for (const pop of root.querySelectorAll('details.dw-popover[open]')) {
         pop.open = false;
         pop.querySelector('summary').focus();
@@ -3882,19 +3985,12 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (parent !== window && ['o', 's'].includes(e.key.toLowerCase())) {
+      if (!(e.ctrlKey || e.metaKey) || root.querySelector('dialog[open]')) return;
+      if (matrixHost && ['o', 's'].includes(e.key.toLowerCase())) {
         e.preventDefault();
         if (!e.repeat)
-          parent.document
-            .getElementById(
-              e.key.toLowerCase() === 'o'
-                ? 'btnOpenProjectFile'
-                : e.shiftKey
-                  ? 'btnSaveProjectAs'
-                  : 'btnSaveProjectArchive',
-            )
-            ?.click();
+          matrixHost.runFileAction(e.key.toLowerCase()==='o' ? 'btnOpenProjectFile' :
+            e.shiftKey ? 'btnSaveProjectAs' : 'btnSaveProjectArchive');
         return;
       }
       if (e.key.toLowerCase() === 'z' && !e.target.matches('input,textarea')) {
@@ -3921,14 +4017,14 @@
       Math.abs(v - b[i]) <= 64 * Number.EPSILON * Math.max(1, Math.abs(v), Math.abs(b[i]))));
   }
   function bindCrop(key, base = null) {
-    cropLink = key ? { key, base, last: parent.ramanStudio.linkedCropRange,
+    cropLink = key ? { key, base, last: matrixHost?.spectral.linkedCropRange,
       x: mapping.x, unit: mapping.xUnit, transpose: mapping.transpose } : null;
     $('CropLinkRow').hidden = !cropLink;
     $('CropLink').checked = !!cropLink;
   }
   function linkedStudio() {
     if (!cropLink) return null;
-    const studio = parent.ramanStudio;
+    const studio = matrixHost?.spectral;
     if (studio?.cropLinkKey !== cropLink.key || mapping?.x !== cropLink.x ||
         mapping.transpose !== cropLink.transpose || mapping.xUnit !== cropLink.unit) {
       bindCrop(null);
@@ -4010,8 +4106,8 @@
       value: '强度',
     };
     const key = payload.cropLinkKey;
-    D.check(payload.isCurrent?.() !== false && (!key || key === parent.ramanStudio?.cropLinkKey), 'Raman / PL 数据已改变，请重新传送');
-    const range = key && parent.ramanStudio.linkedCropRange;
+    D.check(payload.isCurrent?.() !== false && (!key || key === matrixHost?.spectral?.cropLinkKey), 'Raman / PL 数据已改变，请重新传送');
+    const range = key && matrixHost?.spectral.linkedCropRange;
     const initial = range ? [{ op: 'crop', enabled: true, a: range[0], b: range[1], time: new Date().toISOString() }] : [];
     const prepared = precompute(rows, m, initial);
     request++;
@@ -4038,7 +4134,7 @@
   }
   function send(target, integrated = false) {
     D.check(!state.loading && !dirty && result && !calculating && !invalidDraft() &&
-      !root.querySelector('[data-editing]') && parent.workspaceRouter, '请先完成数据载入、编辑与计算');
+      !root.querySelector('[data-editing]') && matrixHost, '请先完成数据载入、编辑与计算');
     const generation = calculationId;
     const r = result,
       mode = $('Mode').value,
@@ -4075,7 +4171,7 @@
       );
       if (integrated) processing.interval = [r.x[0], r.x.at(-1)];
       else processing.xPosition = r.x[i];
-      parent.workspaceRouter.transfer('single', {
+      matrixHost.transfer('single', {
         type: 'series',
         rows,
         label:
@@ -4113,7 +4209,7 @@
     ];
     D.check(title, '请先明确光谱坐标，选择仅声明单位，不换算数值');
     D.check(!book.origin?.mode || book.origin.mode === mode, '光谱轴与来源不一致，请在 Raman / PL 中换算');
-    parent.workspaceRouter.transfer('raman', {
+    matrixHost.transfer('raman', {
       type: 'filteredMatrix',
       columns: {x:r.x, Y:r.Y, labels:mapping.names, angles:angles ? coords : null, title},
       isCurrent: () => generation === calculationId && result === r && !dirty && !calculating &&
@@ -4132,7 +4228,7 @@
           .join(' → ') || '原始数据',
     }, () => {
       if (result !== r) return;
-      bindCrop(parent.ramanStudio?.cropLinkKey, cropRange(steps));
+      bindCrop(matrixHost?.spectral?.cropLinkKey, cropRange(steps));
       if (multipleCrops()) pauseCrop('存在多个裁剪步骤');
     });
   }
@@ -4140,23 +4236,28 @@
   click('IntegralSingle', () => send('single', true));
   click('Raman', () => send('raman'));
   click('Pull', () => {
-    const payload = parent.ramanStudio?.buildFilterTransferPayload();
+    const payload = matrixHost?.spectral?.buildFilterTransferPayload();
     D.check(payload, '请先在 Raman / PL 中载入数据');
-    parent.workspaceRouter.transfer('matrix', payload);
+    matrixHost.transfer('matrix', payload);
   });
   $('Collapse').hidden = true;
   updateSwatch();
   syncViewPills();
   syncWeakUI();
   root.hidden = false;
+  // The frame can accept input before the parent receives its load event.
+  const navigate = matrixHost?.navigateByKey;
+  if (navigate) document.addEventListener('keydown', navigate);
   MF.app = {
     state,
     ready: true,
+    history(action) { $(action === 'undo' ? 'Undo' : 'Redo').click(); },
     buildProject,
     prepareProject,
     restoreProject,
     clearProjectData() {
       ++request;
+      queue.stop();
       ++calculationId;
       bindCrop(null);
       book = result = mapping = analysis = pendingSteps = null;
@@ -4186,8 +4287,8 @@
       return cropLink && { enabled: $('CropLink').checked, base: cropLink.base };
     },
     restoreCropLink(link) {
-      if (!link || !parent.ramanStudio?.cropLinkKey) return;
-      bindCrop(parent.ramanStudio.cropLinkKey, link.base);
+      if (!link || !matrixHost?.spectral?.cropLinkKey) return;
+      bindCrop(matrixHost?.spectral.cropLinkKey, link.base);
       $('CropLink').checked = link.enabled;
     },
     async syncForSave() {
@@ -4210,5 +4311,6 @@
       pullCrop();
     },
   };
+  matrixHost?.register(MF.app);
   sync();
 })(globalThis.PolarisData);

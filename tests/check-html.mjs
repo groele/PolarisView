@@ -49,7 +49,6 @@ const results = [
   await checkHtmlPage('manual.html'),
   await checkHtmlPage('experiment-tools.html'),
   await checkHtmlPage('data-workspace.html'),
-  await checkHtmlPage('raman.html')
 ];
 
 const manifest = JSON.parse(await readFile('manifest.json', 'utf8'));

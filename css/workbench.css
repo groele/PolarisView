@@ -1,0 +1,87 @@
+/* Workbench geometry and instrument controls */
+body {--pv-panel:#fff;--pv-bg:#f2f5f9;--pv-line:#dce3ec;--pv-text:#24364c;--pv-muted:#54687e;--pv-blue:#145bbd;--pv-select:#e6effc}
+body[data-theme=dark]{--pv-panel:#192330;--pv-bg:#111923;--pv-line:#344457;--pv-text:#e2eaf3;--pv-muted:#b4c3d6;--pv-blue:#8cbcff;--pv-select:#203c5a}
+body .app-container{display:grid;height:100dvh;grid-template-columns:minmax(0,1fr);grid-template-rows:48px auto auto minmax(0,1fr) auto 32px;color:var(--pv-text);background:var(--pv-bg);font-variant-numeric:tabular-nums}
+.app-container [hidden]{display:none!important}
+.app-container .app-header{grid-area:1/1/2/2;padding:0 14px;background:var(--pv-panel);border-bottom:1px solid var(--pv-line);backdrop-filter:none;box-shadow:none;gap:12px}
+.app-header .brand-section{order:-1;flex-direction:row-reverse;flex-shrink:0}
+.app-header .brand-title{font-size:16px;letter-spacing:-.4px}
+.app-header .brand-title span{color:var(--pv-blue);font-size:12px}
+.app-header .logo-icon{background:var(--pv-blue);border-radius:6px}
+.app-header .header-actions{flex:1;justify-content:flex-end;flex-wrap:nowrap;gap:5px}
+.app-header .btn,.app-container :is(.pv-strip,#pvFooter,#pvDrawer,#pvPalette) button,.header-actions>button[id^=pv]{display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;background:transparent;color:var(--pv-text);border-radius:5px;padding:0 9px;height:28px;cursor:pointer;font:500 12px/1.3 "Microsoft YaHei UI",sans-serif;white-space:nowrap;gap:6px}
+.app-header .btn:hover,.header-actions>button[id^=pv]:hover,.app-container :is(.pv-strip,#pvFooter,#pvDrawer,#pvPalette) button:is(:hover,[aria-pressed=true]){color:var(--pv-blue);background:var(--pv-select)}
+.app-header #pvSearch{margin-right:auto;margin-left:10px;width:clamp(142px,18vw,295px);justify-content:space-between;color:var(--pv-muted);background:var(--pv-bg);border-color:var(--pv-line)}
+#pvSearch kbd{font:11px Consolas,monospace;border:1px solid var(--pv-line);padding:2px 5px;border-radius:4px}
+#workspaceExports>summary{background:#155dbf;color:white;padding:0 14px}
+.app-container .workspace-nav{grid-area:2/1/3/2;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;background:var(--pv-panel);border-right:0;border-bottom:1px solid var(--pv-line);height:44px;min-height:44px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding:0 14px;gap:8px}
+.workspace-nav .workspace-nav-group{display:flex;flex-direction:row;align-items:center;width:auto;gap:4px;min-height:0;overflow:visible;flex-shrink:0}
+.workspace-nav .workspace-link{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;width:auto;height:32px;padding:0 12px;gap:6px;font:500 12.5px/1.2 "Microsoft YaHei UI",sans-serif;letter-spacing:-.1px;border:0;border-radius:6px;color:var(--pv-muted);white-space:nowrap;flex-shrink:0}
+.workspace-nav .workspace-link .ui-icon{height:16px;width:16px;flex-shrink:0}
+.workspace-nav .workspace-link:is(.active,:hover){color:var(--pv-blue);background:var(--pv-select);box-shadow:inset 0 -2px var(--pv-blue)}
+#opticsSubviewNav{flex-direction:row;align-items:center;width:auto;height:32px;margin-left:auto;padding:2px;gap:4px;flex-shrink:0;box-sizing:border-box}
+#opticsSubviewNav .segmented-btn{font-size:12px;line-height:1.2;white-space:nowrap;height:26px;padding:0 10px;display:inline-flex;align-items:center}
+#pvStrip,#pvFooter,#pvSamples,#pvTabs{display:flex;align-items:center;gap:4px;min-width:0}
+#pvStrip,#pvFooter{background:var(--pv-panel);border-bottom:1px solid var(--pv-line);padding:0 12px}
+#pvStrip{grid-area:3/1;height:39px}
+#pvSamples{overflow:auto;scrollbar-width:thin}
+#pvSamples button{max-width:260px;overflow:hidden;text-overflow:ellipsis;display:block}
+.pv-spacer{flex:1}
+.app-container #appBody{grid-area:4/1;height:auto;min-height:0;min-width:0;flex-direction:row;overflow:hidden;position:relative}
+#appBody #appSidebar{width:var(--pv-side,320px);min-width:0;max-width:46vw;flex:none;border:0;border-right:1px solid var(--pv-line);background:var(--pv-panel);order:0}
+#appBody .main-stage{order:2;min-height:0;height:100%;width:auto;min-width:0;flex:1;background:var(--pv-bg)}
+#pvSplitter{order:1;flex:none;width:5px;cursor:col-resize;touch-action:none}
+#pvSplitter:is(:hover,:focus){background:var(--pv-blue)}
+:is(.pv-closed,.pv-focus) #appBody #appSidebar,:is(.pv-closed,.pv-focus) #pvSplitter,.full-stage-mode #pvSplitter,.pv-focus :is(.workspace-nav,#pvDrawer,#pvFooter,#pvDock,#sharedKpiRibbon){display:none!important}
+.pv-focus .app-container{grid-template-columns:minmax(0,1fr);grid-template-rows:48px 0 auto 1fr 0 0}
+#appBody :is(.chart-card,.panel-section,.kpi-ribbon,.kpi-item){border-radius:6px;box-shadow:none;border-color:var(--pv-line)}
+#appSidebar .sidebar-content{padding:9px}
+#appSidebar .panel-section{padding:10px}
+#appSidebar .tab-btn{font-size:12px;white-space:normal;padding:8px 3px}
+#appSidebar :is(.input-text,.select-input,.btn){border-radius:4px;max-width:100%}
+#appSidebar .btn{white-space:normal}
+#sharedKpiRibbon{padding:5px;gap:5px}
+#sharedKpiRibbon .kpi-item{border-left:0;background:transparent;min-width:0}
+#sharedKpiRibbon .kpi-item+.kpi-item{border-left:1px solid var(--pv-line);border-radius:0}
+.pv-empty #sharedKpiRibbon,.pv-empty #ramanMainStage>*:not(:has(#ramanPreviewContainer)){display:none!important}
+.pv-empty #ramanMainStage>*:has(#ramanPreviewContainer){display:flex;flex:1;min-height:0;background:var(--pv-panel);padding:16px}
+.pv-empty #ramanMainStage>*:has(#ramanPreviewContainer)>*:not(#ramanPreviewContainer){display:none!important}
+.pv-empty #ramanPreviewContainer{flex:1;display:grid;place-items:center;border:1px dashed var(--pv-line);border-radius:8px;background:radial-gradient(var(--pv-line) .65px, transparent .8px) center/18px 18px}
+.pv-empty #ramanPreviewContainer .empty-workspace-state{background:var(--pv-panel);width:auto;max-width:92%;border:1px solid var(--pv-line);border-radius:10px;padding:35px!important;box-shadow:0 6px 25px #0a355409}
+#pvFooter{grid-area:6/1;border-top:1px solid var(--pv-line);font-size:12px;color:var(--pv-muted);gap:14px}
+#pvCursor{font:12px Consolas,monospace}
+#pvDrawer{grid-area:5/1;overflow:auto;height:clamp(165px,26vh,370px);white-space:pre;background:var(--pv-panel);padding:10px 15px;font:12px/1.65 Consolas,"Microsoft YaHei UI",monospace;border-top:1px solid var(--pv-line)}
+#pvDrawer table{border-collapse:collapse;width:100%;font-size:12px}
+#pvDrawer :is(td,th){border:1px solid var(--pv-line);padding:3px 9px;text-align:right}
+#pvDrawer tr:first-child{background:var(--pv-bg);position:sticky;top:0}
+#pvPalette{margin:12vh auto auto;width:min(580px,90vw);padding:12px;border:1px solid var(--pv-line);border-radius:10px;background:var(--pv-panel);color:var(--pv-text);box-shadow:0 24px 80px #071b3438}
+#pvPalette::backdrop{background:#14273844}
+#pvPalette input{width:100%;padding:12px;color:inherit;background:var(--pv-bg);border:1px solid var(--pv-line);border-radius:6px}
+#pvPalette>div{margin-top:10px;max-height:50vh;overflow:auto}
+#pvPalette>div button{width:100%;justify-content:flex-start;height:34px;overflow:hidden}
+@media(max-width:1250px){.app-header .header-actions{gap:1px}.app-header .btn,.header-actions>button[id^=pv]{padding:0 5px}.app-header #pvSearch{width:120px}}
+@media(max-width:1050px){.app-header .header-actions{overflow-x:auto;justify-content:flex-start}.app-header .brand-title,.app-header kbd{display:none}#pvFooter{overflow:auto;white-space:nowrap}}
+
+@media(max-width:800px){
+ .app-container #appBody #appSidebar{position:absolute;left:0;inset-block:0;max-width:90vw;box-shadow:8px 0 24px #14273822;z-index:20}
+ #pvSplitter{display:none}
+ #appBody .main-stage{min-width:0;width:100%;overflow:auto}
+ #pvStrip{overflow-x:auto}
+ #pvSamples{min-width:64px}
+ #appBody #sharedKpiRibbon{overflow:auto;flex-shrink:0}
+ .app-container .workspace-nav{padding:4px 8px}
+ #pvFooter{padding:0;gap:6px}
+}
+
+@media(min-width:1101px){
+ #appBody .optics-workbench{grid-template-columns:clamp(320px,var(--pv-side),44vw) minmax(0,1fr)}
+ #appBody .optics-workbench-controls{grid-area:1/1;border-left:0;border-right:1px solid var(--pv-line)}
+ #appBody .optics-workbench-results{grid-area:1/2}
+}
+
+#pvDrawer .pv-inspect td{text-align:left;white-space:normal;overflow-wrap:anywhere}
+#pvDrawer .pv-inspect td:first-child{width:170px;font-weight:600}
+#pvDrawer details{margin:8px;cursor:pointer}
+#pvMenu{margin:0;inset:auto;background:var(--pv-panel);border:1px solid var(--pv-line);border-radius:7px;padding:4px;box-shadow:0 8px 32px #09183124}
+#pvMenu button{display:block;width:100%;padding:7px 18px;color:var(--pv-text);text-align:left;cursor:pointer;border:none;background:transparent}
+#pvMenu button:hover{background:var(--pv-select)}

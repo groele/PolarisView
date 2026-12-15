@@ -53,16 +53,6 @@ class PolarizationApp {
       this.bindEvents();
       this.updateBaselineControls(document.getElementById('baselineAlgo')?.value || 'none');
 
-      // 4. 检查是否有从浏览器插件 Popup 传递过来的剪贴板数据
-      if (!window.workspaceRouter?.freshStart) ExtensionBridge.checkPendingClipboard((clipboardText) => {
-        if (clipboardText && clipboardText.trim().length > 0) {
-          const rawDataInput = document.getElementById('rawDataInput');
-          if (rawDataInput) rawDataInput.value = clipboardText;
-          const mult = parseFloat(document.getElementById('angleMultiplier').value);
-          this.ingestText(clipboardText, mult, { sourceType: 'clipboard', fileName: 'clipboard-data', encoding: 'text' });
-          return;
-        }
-      });
 
       // 5. 首次打开保持空白，不以示例数据替代用户自己的实验数据。
       //    示例仍可从下拉框或“载入示例”按钮按需加载。
@@ -193,10 +183,6 @@ class PolarizationApp {
     }
 
     // 智能相位锁定对齐开关
-    const autoPhaseLock = document.getElementById('autoPhaseLock');
-    if (autoPhaseLock) {
-      autoPhaseLock.addEventListener('change', () => this.processAndRender());
-    }
 
     // 拖拽与文件上传 (支持 GBK / UTF-8 自适应探测)
     const dropZone = document.getElementById('dropZone');
@@ -225,20 +211,6 @@ class PolarizationApp {
       });
     }
 
-    // 分组区间配置变化
-    ['g1Start', 'g1End', 'g2Start', 'g2End', 'g3Start', 'g3End'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener('change', () => this.processAndRender());
-    });
-
-    const analysisMode = document.getElementById('analysisMode');
-    if (analysisMode) {
-      analysisMode.addEventListener('change', () => {
-        this.updateAnalysisModeControls();
-        this.processAndRender();
-      });
-      this.updateAnalysisModeControls();
-    }
 
     // 8大背景扣除算法与参数
     const baselineAlgo = document.getElementById('baselineAlgo');
@@ -505,20 +477,6 @@ class PolarizationApp {
   syncOverlayControls(cfg) { return this.overlayCtrl?.syncOverlayControls(cfg); }
   updateOverlayImageStatus(name, w, h, dataUrl) { return this.overlayCtrl?.updateOverlayImageStatus(name, w, h, dataUrl); }
 
-  updateAnalysisModeControls() {
-    const mode = document.getElementById('analysisMode')?.value || 'independent_cycles';
-    const ranges = document.getElementById('legacyGroupRanges');
-    const help = document.getElementById('analysisModeHelp');
-    const phaseLock = document.getElementById('autoPhaseLock');
-    if (ranges) ranges.style.display = mode === 'legacy_sliding' ? 'grid' : 'none';
-    if (phaseLock) {
-      phaseLock.disabled = mode !== 'legacy_sliding';
-      if (mode !== 'legacy_sliding') phaseLock.checked = false;
-    }
-    if (help) help.textContent = mode === 'legacy_sliding'
-      ? '窗口允许重叠，只用于曲线形状诊断；重复源点不会被解释为独立重复。'
-      : '按 360° 自动划分非重叠重复扫描；每个原始点只计入一次。';
-  }
 
   loadPreset(presetKey) {
     const preset = PolarizationPresets[presetKey] || PolarizationPresets['real_pol'];
@@ -556,7 +514,6 @@ class PolarizationApp {
     this.analysisId = '';
     this.store.setState({ currentDatasetName: '未导入数据' });
     this.store.saveLatestMetrics(null, null);
-    ExtensionBridge.notifyStateUpdate(null, null);
     this.resetDerivedDisplays();
     this.setExportAvailability(false);
     this.updateSourceFingerprintDisplay();
@@ -813,24 +770,8 @@ class PolarizationApp {
 
       // 2. 三组切片与统计计算 (含智能相位锁定)
       const finiteOr = (value, fallback) => Number.isFinite(parseFloat(value)) ? parseFloat(value) : fallback;
-      const g1Start = finiteOr(document.getElementById('g1Start').value, 0);
-      const g1End = finiteOr(document.getElementById('g1End').value, 36);
-      const g2Start = finiteOr(document.getElementById('g2Start').value, 18);
-      const g2End = finiteOr(document.getElementById('g2End').value, 54);
-      const g3Start = finiteOr(document.getElementById('g3Start').value, 36);
-      const g3End = finiteOr(document.getElementById('g3End').value, 72);
-      const autoPhaseLock = document.getElementById('autoPhaseLock') ? document.getElementById('autoPhaseLock').checked : false;
-      const analysisMode = document.getElementById('analysisMode')?.value || 'independent_cycles';
-
-      const groupConfigs = [
-        { id: 'group1', groupIndex: 0, name: `Group 1 (x: ${g1Start}~${g1End})`, start: g1Start, end: g1End, color: '#3b82f6' },
-        { id: 'group2', groupIndex: 1, name: `Group 2 (x: ${g2Start}~${g2End})`, start: g2Start, end: g2End, color: '#10b981' },
-        { id: 'group3', groupIndex: 2, name: `Group 3 (x: ${g3Start}~${g3End})`, start: g3Start, end: g3End, color: '#f59e0b' }
-      ];
-
-      const groups = analysisMode === 'independent_cycles'
-        ? DataParser.extractIndependentCycles(processedPoints, 360, 3)
-        : DataParser.extractGroups(processedPoints, groupConfigs, multiplier, autoPhaseLock);
+      const analysisMode = 'independent_cycles';
+      const groups = DataParser.extractIndependentCycles(processedPoints, 360, 3);
       const angleOffset = this.calibration ? this.calibration.applyOffsetToGroups(groups) : 0;
       const activeGroups = groups.filter(g => this.analysisGroupVisibility[g.id] !== false);
       const pointsForFit = activeGroups.flatMap(g => g.points.map(p => ({
@@ -851,7 +792,6 @@ class PolarizationApp {
         inputAudit.issues.push({ severity: 'warn', text: `导入时拒绝 ${this.parserDiagnostics.rejectedLines} 行；请在导入诊断中核对原因。` });
       }
       const qualityAudit = DataQuality.auditProcessing(inputAudit, baselineResult, activeGroups, fitResult, {
-        autoPhaseLock,
         bgAlgo,
         clampZero,
         analysisMode,
@@ -886,7 +826,7 @@ class PolarizationApp {
           angleOffsetDeg: angleOffset,
           analysisMode,
           baseline: { algorithm: bgAlgo, options: bgOptions, clampZero },
-          phaseAlignment: autoPhaseLock ? 'automatic peak alignment (visualization only)' : 'off',
+          phaseAlignment: 'off',
           analysisGroups: activeGroups.map(g => g.id),
           excludedGroups: excludedGroups.map(g => g.id),
           fitModel: 'least-squares Fourier harmonic model: A0 + A4cos(4theta) + B4sin(4theta) + A2cos(2theta) + B2sin(2theta)'
@@ -908,11 +848,9 @@ class PolarizationApp {
         const reportable = qualityAudit.claimLevel !== 'blocked';
         if (!reportable) {
           this.store.saveLatestMetrics(null, null);
-          ExtensionBridge.notifyStateUpdate(null, null);
           this.setBlockedDerivedDisplays();
         } else {
           this.store.saveLatestMetrics(stats.summary, fitResult);
-          ExtensionBridge.notifyStateUpdate(stats.summary, fitResult);
           this.updateStatsCards(stats.summary, fitResult);
         }
         this.updateDataTable(stats.stepStats, reportable);
@@ -1339,26 +1277,4 @@ document.addEventListener('DOMContentLoaded', () => {
   app.store.ready.then(() => {
     if (!app.store.themeChanged) app.applyTheme(app.store.getState().theme);
   });
-  // Compatibility with links produced by the former standalone Raman page.
-  const params = new URLSearchParams(location.search);
-  if (params.get('import') !== 'raman') return;
-  try {
-    const raw = localStorage.getItem('polarisview_raman_handoff');
-    if (!raw) return;
-    const payload = JSON.parse(raw);
-    const rows = DataParser.parseRawData(payload.data, Number(payload.multiplier || 2)).map(p => [p.angle, p.y]);
-    router.transfer('single', {
-      type: 'series', rows, label: payload.name || 'Raman 峰提取数据',
-      provenance: { sourceType: 'raman_studio', fileName: payload.name, origin: 'raman',
-        dataKind: 'derived', angleBasis: 'optical', angleUnit: 'deg', intensityUnit: 'a.u.',
-        processing: { legacyAngleMultiplier: Number(payload.multiplier || 2) } }
-    }, () => {
-      if (localStorage.getItem('polarisview_raman_handoff') === raw) localStorage.removeItem('polarisview_raman_handoff');
-      const url = new URL(location.href);
-      url.searchParams.delete('import');
-      history.replaceState(null, '', url);
-    });
-  } catch (_) {
-    router.announce('旧版 Raman 交接数据无法读取。', true);
-  }
 });

@@ -1,44 +1,15 @@
-/**
- * Persist preferences only. Retain legacy keys as recovery copies.
- * Scientific datasets and module transfers belong to the active tab.
- */
+// Only this generation's preferences are read. No scientific arrays are persisted here.
 class WorkspacePreferences {
-  static legacyKeys = { shell: 'plo_state', raman: 'polarisview_raman_prefs' };
   static latestWrites = new Map();
-
   static async read(scope) {
-    const key = 'polarisview_v1_' + scope;
-    const legacyKey = this.legacyKeys[scope];
-    const beforeRead = this.latestWrites.get(scope);
-    const storage = globalThis.chrome?.storage?.local;
-    if (storage) {
-      try {
-        const current = await storage.get([key, legacyKey]) || {};
-        if (beforeRead !== this.latestWrites.get(scope)) return this.latestWrites.get(scope);
-        if (this.isRecord(current[key])) return this.normalize(scope, current[key]);
-        const legacy = current[legacyKey];
-        if (this.isRecord(legacy)) {
-          const prefs = this.normalize(scope, legacy);
-          await this.write(scope, prefs);
-          return prefs;
-        }
-      } catch (err) {
-        console.warn('读取扩展偏好失败：', err);
-      }
-    }
-    if (beforeRead !== this.latestWrites.get(scope)) return this.latestWrites.get(scope);
-    for (const candidate of [key, legacyKey]) {
-      try {
-        const saved = JSON.parse(localStorage.getItem(candidate));
-        if (!this.isRecord(saved)) continue;
-        const prefs = this.normalize(scope, saved);
-        if (candidate !== key || storage) await this.write(scope, prefs);
-        return prefs;
-      } catch (_) {
-        // A missing or malformed stored value leaves defaults available.
-      }
-    }
-    return null;
+    const key = 'pv10.preferences.' + scope;
+    const pending = this.latestWrites.get(scope);
+    if (pending) return pending;
+    try {
+      const storage = globalThis.chrome?.storage?.local;
+      const value = storage ? (await storage.get(key))[key] : JSON.parse(localStorage.getItem(key));
+      return this.latestWrites.get(scope) ?? (this.isRecord(value) ? this.normalize(scope, value) : null);
+    } catch { return this.latestWrites.get(scope) ?? null; }
   }
 
   static isRecord(value) {
@@ -52,7 +23,7 @@ class WorkspacePreferences {
 
   static async write(scope, prefs) {
     this.latestWrites.set(scope, prefs);
-    const key = 'polarisview_v1_' + scope;
+    const key = 'pv10.preferences.' + scope;
     const storage = globalThis.chrome?.storage?.local;
     if (storage) {
       try {
@@ -103,7 +74,7 @@ class StateStore {
       rmse: fitResult ? fitResult.params.rmse : '-'
     };
     this.setState({ latestMetrics: metrics });
-    globalThis.chrome?.storage?.local?.set({ latestMetrics: metrics })?.catch?.(() => {});
+    globalThis.chrome?.storage?.local?.set({ 'pv10.metrics': metrics })?.catch?.(() => {});
   }
 }
 

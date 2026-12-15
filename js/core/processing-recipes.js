@@ -1,7 +1,12 @@
 // One broker per tab. Never persist experimental arrays or instrument settings here.
 (() => {
-  if (window !== parent && parent.ProcessingRecipes) {
-    window.ProcessingRecipes = parent.ProcessingRecipes;
+  if (window.frameElement) {
+    window.frameElement.dispatchEvent(new CustomEvent('pv:connect', {detail:{
+      source:document, attach(host) { window.matrixHost=host; }
+    }}));
+  }
+  if (window.matrixHost) {
+    window.ProcessingRecipes = window.matrixHost.recipes;
     return;
   }
   const types = { matrix: 'polarisview_processing_params', raman: 'polarisview_raman_params' };
@@ -9,12 +14,12 @@
   const names = { matrix: '数据处理', raman: 'Raman / PL' };
   const modes = ['raman', 'matrix'];
   const adapters = new Map(), pairs = new WeakMap();
-  const key = 'polaris.session.recipe.project';
+  const key = 'pv10.session.recipe';
   let snapshot = {}, committing = false, request = 0;
   const get = mode => structuredClone(snapshot[mode]);
   // Never let an arbitrary extra field in an imported bundle enter storage or a later download.
   function portable(mode, recipe) {
-    if (recipe?.type !== types[mode] || recipe.version !== 1) throw new Error(names[mode] + ' 参数格式或版本无效');
+    if (recipe?.type !== types[mode] || recipe.version !== PolarisFormats.recipeVersion) throw new Error(names[mode] + ' 参数格式或版本无效');
     const pick = (value, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(value,k)).map(k => {
       const v = value[k];
       if (v != null && typeof v === 'object') throw new Error('参数格式错误 · ' + k);
@@ -47,17 +52,15 @@
     try {
       if (Object.keys(next).length) sessionStorage.setItem(key, JSON.stringify(next));
       else sessionStorage.removeItem(key);
-      for (const mode of modes) sessionStorage.removeItem('polaris.session.recipe.' + mode);
     } catch { /* Private browsing may deny storage. Keep the in-memory copy. */ }
     notify();
   }
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
     for (const mode of modes) {
-      const item = saved ? saved[mode] : JSON.parse(sessionStorage.getItem('polaris.session.recipe.' + mode));
+      const item = saved?.[mode];
       if (item) snapshot[mode] = {recipe: portable(mode, item.recipe), pending: !!item.pending};
     }
-    if (!saved && Object.keys(snapshot).length) persist(snapshot);
   } catch { snapshot = {}; }
 
   function paired(action) {
@@ -115,9 +118,8 @@
     const next = capture();
     const active = modes.filter(m => next[m]);
     if (!active.length) throw new Error('请先载入实验数据');
-    const payload = active.length === 2
-      ? {type:bundleType, version:1, raman:next.raman.recipe, matrix:next.matrix.recipe}
-      : next[active[0]].recipe;
+    const payload = {type:bundleType, version:PolarisFormats.recipeVersion};
+    for (const mode of active) payload[mode] = next[mode].recipe;
     const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], {type:'application/json'});
     if (blob.size > 512 * 1024) throw new Error('参数文件不能超过 512 KB');
     const source = modes.map(m => adapters.get(m)).find(a => a?.loaded())?.source() || 'PolarisView';
@@ -162,7 +164,7 @@
         plan.commit(joint);
       }
       for (const mode of plans.keys()) next[mode] = {recipe:portable(mode, adapters.get(mode).read()), pending:false};
-      // A legacy file only edits one side. Include its live companion in the next reuse.
+      // A one-workspace recipe only edits one side. Include its live companion in the next reuse.
       if (plans.size === 1) {
         const other = modes.find(m => !plans.has(m)), peer = adapters.get(other);
         if (peer?.loaded() && !peer.busy() && !next[other]?.pending) {
@@ -227,10 +229,11 @@
     try { data = JSON.parse(await file.text()); } catch { throw new Error('请选择有效的 JSON 参数文件'); }
     if (!current() || id !== request) return;
     if (data?.type === 'witec_rig_profile') throw new Error('请从 Raman / PL → 高级设置导入机台配置');
-    const single = modes.find(m => data?.type === types[m]);
-    if (!single && (data?.type !== bundleType || data.version !== 1)) throw new Error('不支持该参数文件或版本');
-    const incoming = single ? {[single]:portable(single,data)} :
-      {raman:portable('raman',data.raman), matrix:portable('matrix',data.matrix)};
+    if (data?.type !== bundleType || data.version !== PolarisFormats.recipeVersion)
+      throw new Error('仅支持新版项目处理参数，请重新配置。');
+    const incoming = {};
+    for (const mode of modes) if (Object.hasOwn(data,mode)) incoming[mode] = portable(mode,data[mode]);
+    if (!Object.keys(incoming).length) throw new Error('缺少处理参数');
     return preview(incoming, file.name, () => current() && id === request);
   }
   function reuse() {

@@ -161,6 +161,12 @@ try {
     const general = win.PolarisData.app;
     const dw = id => doc.getElementById('dw' + id);
 
+    const altKey = (target,key) => target.dispatchEvent(new win.KeyboardEvent('keydown',{key,altKey:true,bubbles:true,cancelable:true}));
+    altKey(dw('Position'),'4');
+    const editGuard = window.workspaceRouter.mode === 'matrix';
+    altKey(doc.body,'4');
+    const frameNav = editGuard && window.workspaceRouter.mode === 'raman';
+    btn.click();
     dw('Try').click();
     dw('Op').value = 'smooth';
     dw('Op').onchange();
@@ -225,7 +231,8 @@ try {
     dw('ResultsMenu').querySelector('summary').click();
     dw('Stats').click();
     const tableNav = !dw('ResultsMenu').open && !dw('Plot').hidden && !dw('Table').hidden;
-    dw('Plot').click();
+    doc.body.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    const tableEscape = dw('Table').hidden && !dw('Visual').hidden;
     const simpleViews = [...dw('ViewTabs').children].map(el => el.dataset.view).join() === 'heat,multi,resid';
     const fullRange = dw('QCrop').checked && general.result.x.length === 321 &&
       dw('QCropMin').valueAsNumber <= 0 && dw('QCropMax').valueAsNumber >= 8;
@@ -295,7 +302,10 @@ try {
     win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
     const exportingGroups = dw('ExportAllGroups').onclick();
     for(let i=0;i<80 && dw('BatchConfirm').disabled;i++) await sleep(10);
-    const preflight = dw('BatchDialog').open && dw('BatchRows').textContent.includes('兼容');
+    dw('BatchNone').click();
+    const clearedBatch = dw('BatchConfirm').disabled && !dw('BatchRows').querySelector(':checked');
+    dw('BatchAll').click();
+    const preflight = clearedBatch && !dw('BatchConfirm').disabled && dw('BatchDialog').open && dw('BatchRows').textContent.includes('兼容');
     dw('BatchConfirm').click();
     await exportingGroups;
     win.PolarisData.io.downloadBlob = download;
@@ -420,6 +430,11 @@ try {
     dw('QOutA').value=5;
     await dw('QOutA').onchange();
     const sameStep = general.buildProject().steps.map(s=>s.a).join(',')==='7,5' && dw('QOutA').value==='5';
+    general.acceptExternalMatrix({rows:[['X','Y'],...Array.from({length:1100},(_,i)=>[i,i===0?1:''])],fileName:'gaps.csv',headerRows:1});
+    dw('ResultState').click();
+    for(let page=0;page<10;page++) dw('ReviewNext').click();
+    const fullReview = dw('ReviewPage').textContent.includes('1001') && dw('ReviewRows').textContent.includes('1101');
+    dw('Plot').click();
     const longRows = [['X', ...Array.from({length: 12}, (_, j) => 'S' + j)],
       ...Array.from({length: 101}, (_, i) => [i, ...Array.from({length: 12}, (_, j) => Math.sin(i + j))])];
     general.acceptExternalMatrix({ rows: longRows, fileName: 'long.csv', headerRows: 1 });
@@ -447,7 +462,7 @@ try {
       !recipe.sheets && !recipe.steps[0].time && !recipe.fileName;
     const importParams = async (value, action = 'apply', beforeConfirm) => {
       const dt = new win.DataTransfer();
-      dt.items.add(new win.File([JSON.stringify(value)], 'params.json'));
+      dt.items.add(new win.File([JSON.stringify(value.type === 'polarisview_processing_params' ? {type:'polarisview_processing_bundle',version:10,matrix:value} : value)], 'params.json'));
       dw('RecipeFile').files = dt.files;
       let done = false;
       const pendingImport = dw('RecipeFile').onchange().finally(() => {done = true;});
@@ -481,10 +496,15 @@ try {
       spikeSteps[1].passes === spikeRecipe.steps[1].passes &&
       JSON.stringify(general.result.Y[0]) === JSON.stringify(priorResult.Y[0]) &&
       general.result.x[0] === 3 && general.result.x.at(-1) === 17;
-    dw('Quality').click();
+    dw('ResultState').click();
+    dw('Table').querySelector('[data-section="1"]').click();
     const diagnosticView = dw('Table').textContent.includes('本步改动 RMS') &&
       dw('Table').textContent.includes('正尖峰') && dw('QSmoothMode').querySelector('option[value="sm_adaptive"]') !== null;
-    dw('Plot').click();
+    dw('Table').querySelector('[data-section="2"]').click();
+    dw('CurrentOnly').click();
+    dw('Table').querySelector('[data-jump]').click();
+    const reviewJump = dw('Table').hidden && dw('Position').valueAsNumber === 10 &&
+      dw('ShowOutliers').checked && dw('Series').selectedIndex === 0;
     win.PolarisData.io.downloadBlob = (blob, name) => exported.push({blob,name});
     dw('Excel').click();
     win.PolarisData.io.downloadBlob = download;
@@ -723,6 +743,8 @@ try {
       filled.projectMeta.recordId===oneSide.projectMeta.recordId && !!filled.workspaces.raman && !!filled.workspaces.matrix;
     const singleSide = { ...filled, workspaces:{ ...filled.workspaces, matrix:null } };
     delete singleSide.integrity;
+    singleSide.cropLink=null;
+    singleSide.integrity=await archive.sha256(JSON.stringify(singleSide));
     await archive.openProjectFile(new File([JSON.stringify(singleSide)],'only-raman.polaris.json'));
     const emptyMatrix = !general.state.rawRows.length && !general.result && !!studio.rawMatrix;
     const missingText = await importParams(bundle);
@@ -737,7 +759,7 @@ try {
     window.showSaveFilePicker = oldPicker;
     window.confirm = oldConfirm;
     document.getElementById('btnWorkspaceRaman').click();
-    return {adaptiveMode,batchChecks,diagnosticView,diagnosticFile,exactHandoff,staleHandoff,auditSource,staleJoint,jointRollback,linkedBackup,linkedApply,linkedUndo,deferred,resumed,sameBackup,jointCancel,jointInvalid,sharedForget,sharedReuse,singleGuard,connectionRestored,connectionWorks,includedTransfer,importGuard,spectrumGuard,blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {fullReview,frameNav,tableEscape,reviewJump,adaptiveMode,batchChecks,diagnosticView,diagnosticFile,exactHandoff,staleHandoff,auditSource,staleJoint,jointRollback,linkedBackup,linkedApply,linkedUndo,deferred,resumed,sameBackup,jointCancel,jointInvalid,sharedForget,sharedReuse,singleGuard,connectionRestored,connectionWorks,includedTransfer,importGuard,spectrumGuard,blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
@@ -745,7 +767,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
     if (await evalJs('!!(window.workspaceRouter?.freshStart && window.app && window.ramanStudio)').catch(()=>false)) break;
   }
-  result.sessionParams = await evalJs("!!(ProcessingRecipes.get('raman')?.recipe?.windows?.length && ProcessingRecipes.get('matrix')?.recipe?.steps[1]?.passes && sessionStorage.getItem('polaris.session.recipe.project'))");
+  result.sessionParams = await evalJs("!!(ProcessingRecipes.get('raman')?.recipe?.windows?.length && ProcessingRecipes.get('matrix')?.recipe?.steps[1]?.passes && sessionStorage.getItem('pv10.session.recipe'))");
   result.globalClear = await evalJs("(!!window.workspaceRouter?.freshStart && workspaceRouter.mode==='raman' && !window.app.currentRawPoints.length && !window.ramanStudio.matrix?.rowCount)");
   result.reimport = await evalJs("(async()=>{document.getElementById('btnWorkspaceMatrix').click(); const win=document.querySelector('#matrixFilterStage iframe').contentWindow; for(let i=0;i<60&&!win.PolarisData?.app?.ready;i++) await new Promise(r=>setTimeout(r,100)); const app=win.PolarisData.app; if(app.result||app.state.rawRows.length)return false; await app.load(new win.File(['X,A\\n1,10\\n2,20\\n3,30'],'again.csv'));return app.result.Y[0][2]===30 && !app.result.log.length})()");
   result.coldRestore = await evalJs(`(async()=>{
@@ -755,11 +777,12 @@ try {
     frame.removeAttribute('src');
     await new Promise(resolve=>setTimeout(resolve,100));
     const ok = await archive.openRecord(record,'full');
+    if(!ok) throw new Error('Cold restore: '+document.getElementById('workspaceNotice').textContent+' '+document.querySelector('#projectArchiveDialog')?.innerText?.slice(0,280));
     return ok && frame.contentWindow.PolarisData.app.buildProject().params.xUnit==='eV' &&
       window.ramanStudio.spectralMode==='pl_ev';
   })()`);
   assert.equal(errors.length, 0, JSON.stringify(errors));
-  assert.ok(Object.values(result).every(Boolean), JSON.stringify(result));
+  assert.deepEqual(Object.keys(result).filter(key => !result[key]), [], 'Failed workspace checks: ' + Object.keys(result).filter(key => !result[key]).join(', '));
   console.log('PASS data-workspace-smoke:', JSON.stringify(result));
   ws.close();
 } finally {

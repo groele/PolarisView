@@ -45,7 +45,9 @@ class WorkspaceRouter {
       const pending = this.pendingTransfer;
       this.pendingTransfer = null;
       this.dialog.close();
-      if (requested === 'apply' && pending) this.applyTransfer(pending);
+      if (requested === 'new' && pending?.target === 'raman') {
+        this.applyTransfer({...pending, commit:()=>window.ramanSamples.fork(pending.commit)});
+      } else if (requested === 'apply' && pending) this.applyTransfer(pending);
     });
     this.dialog.addEventListener('cancel', () => { this.pendingTransfer = null; });
     for (const link of this.links) {
@@ -115,22 +117,29 @@ class WorkspaceRouter {
     const applyLocation = () => {
       const params = new URLSearchParams(window.location.search);
       const mode = params.get('mode');
-      this.setMode(this.supportsMode(mode) ? mode : 'single', {
+      let last;
+      try { last = localStorage.getItem('pv10.workspace'); } catch {}
+      this.setMode(this.supportsMode(mode) ? mode : this.supportsMode(last) ? last : 'raman', {
         fromLocation: true, hash: window.location.hash, optics: params.get('optics')
       });
     };
-    window.addEventListener('keydown', event => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const tag = event.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
-      const idx = Number(event.key) - 1;
-      if (Number.isInteger(idx) && idx >= 0 && idx < this.links.length) {
-        event.preventDefault();
-        const mode = this.links[idx].dataset.workspace;
-        if (mode === 'optics') this.openOptics(this.opticsMode);
-        else this.setMode(mode);
-      }
+    this.navigateByKey = event => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !event.altKey ||
+          event.ctrlKey || event.metaKey || event.shiftKey || !/^[1-7]$/.test(event.key)) return;
+      const target = event.target;
+      if (target?.closest?.('input,textarea,select,[role="textbox"]') || target?.isContentEditable ||
+          document.querySelector('dialog[open]') || target?.ownerDocument?.querySelector('dialog[open]')) return;
+      const link = this.links[Number(event.key)-1];
+      if (!link) return;
+      event.preventDefault();
+      link.click();
+      link.focus({preventScroll:true});
+    };
+    this.links.forEach((link,i) => {
+      link.setAttribute('aria-keyshortcuts', 'Alt+' + (i+1));
+      link.title = (link.title || link.textContent.trim()) + ' · Alt+' + (i+1);
     });
+    window.addEventListener('keydown', this.navigateByKey);
     window.addEventListener('popstate', applyLocation);
     applyLocation();
   }
@@ -155,10 +164,6 @@ class WorkspaceRouter {
   setMode(mode, { hash = '', fromLocation = false, optics = null } = {}) {
     if (!this.links || !this.supportsMode(mode)) return;
     if (hash && !hash.startsWith('#')) hash = '#' + hash;
-    if (mode === 'tools' && hash === '#panel-polfit') {
-      mode = 'single';
-      hash = '#fit';
-    }
     if (mode === 'optics') mode = this.isOpticsView(optics) ? optics : this.opticsMode;
     if (!['tools', 'spectralab', 'knowledge', 'opticslab', 'single'].includes(mode)) hash = '';
     if (mode === 'single' && hash !== '#fit') hash = '';
@@ -172,7 +177,10 @@ class WorkspaceRouter {
       this.modules.get(this.mode)?.onDeactivate?.();
       this.mode = mode;
       if (mode !== 'knowledge') this.guideReturn = null;
+      // An explicit deep link opened in another tab must not change the start page.
+      if (!fromLocation) try { localStorage.setItem('pv10.workspace', mode); } catch {}
       this.render();
+      window.dispatchEvent(new CustomEvent('pv:workspace', {detail:mode}));
     }
     if (changed || hash || fromLocation) {
       try {
@@ -187,8 +195,7 @@ class WorkspaceRouter {
     }
     if (!fromLocation) {
       const url = new URL(window.location.href);
-      if (mode === 'single') url.searchParams.delete('mode');
-      else url.searchParams.set('mode', opticsView ? 'optics' : mode);
+      url.searchParams.set('mode', opticsView ? 'optics' : mode);
       if (opticsView) url.searchParams.set('optics', mode);
       else url.searchParams.delete('optics');
       url.hash = hash;
@@ -264,7 +271,7 @@ class WorkspaceRouter {
     };
     const deliverPending = () => {
       if (!pendingPayload) return;
-      const receiver = frame.contentWindow?.PolarisData?.app?.acceptExternalMatrix;
+      const receiver = this.matrix?.()?.acceptExternalMatrix;
       if (typeof receiver === 'function') {
         const pending = pendingPayload;
         pendingPayload = null;
@@ -277,6 +284,7 @@ class WorkspaceRouter {
       const doc = frame.contentDocument;
       if (!doc || doc.URL === 'about:blank') return;
       syncTheme(document.body.dataset.theme || 'light');
+      doc.addEventListener('keydown', this.navigateByKey);
       // Keyboard events inside the reference/tool frames do not bubble to the project toolbar.
       if (mode !== 'matrix') doc.addEventListener('keydown', event => {
         if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey) ||
@@ -285,7 +293,7 @@ class WorkspaceRouter {
         if (!event.repeat) document.getElementById(event.shiftKey ? 'btnSaveProjectAs' : 'btnSaveProjectArchive').click();
       });
       deliverPending();
-      if (mode === 'matrix') frame.contentWindow?.PolarisData?.app?.onParentActivate?.();
+      if (mode === 'matrix') this.matrix?.()?.onParentActivate?.();
       doc.addEventListener('click', event => {
         const link = event.target.closest('a[data-workspace-link]');
         if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -304,7 +312,7 @@ class WorkspaceRouter {
           frame.src = frame.dataset.src + hash;
         } else {
           deliverPending();
-          frame.contentWindow?.PolarisData?.app?.onParentActivate?.();
+          if(mode==='matrix') this.matrix?.()?.onParentActivate?.();
           if (hash) {
             const child = frame.contentWindow;
             if (child.location.href === 'about:blank') frame.src = frame.dataset.src + hash;
@@ -322,7 +330,7 @@ class WorkspaceRouter {
         ['matrixBtnExportPng', 'dwPng'],
         ['matrixBtnExportXlsx', 'dwExcel'],
         ['matrixBtnExportCsv', 'dwCsv'],
-        ['matrixBtnExportAllGroups', 'dwBatchExport']
+        ['matrixBtnExportAllGroups', 'dwExportAllGroups']
       ];
       for (const [hostId, childId] of exportMap) {
         document.getElementById(hostId)?.addEventListener('click', () => {
@@ -346,7 +354,7 @@ class WorkspaceRouter {
         if (payload?.type !== 'spectralMatrix' || !Array.isArray(payload.rows) || payload.rows.length < 3) {
           throw new Error('交接需要包含题头与至少 1 行有效光谱数据的矩阵。');
         }
-        const receiver = frame.contentWindow?.PolarisData?.app;
+        const receiver = this.matrix?.();
         if (receiver?.busy) throw new Error('数据处理正在载入或计算，请稍后再发送。');
         const revision = receiver?.revision;
         const loadedState = receiver?.state;
@@ -365,7 +373,7 @@ class WorkspaceRouter {
           ].filter(Boolean).join('\n'),
           commit: () => {
             if (payload.isCurrent?.() === false || receiver?.busy || revision !== receiver?.revision ||
-                (receiver && receiver !== frame.contentWindow?.PolarisData?.app) ||
+                (receiver && receiver !== this.matrix?.()) ||
                 (previous && loadedState.rawRows !== previous)) throw new Error('来源或目标数据已变化，请重新发送。');
             if (pendingPayload) throw new Error('上一次交接尚未完成，请稍候。');
           },
@@ -405,6 +413,7 @@ class WorkspaceRouter {
       }
       document.getElementById('workspaceTransferTitle').textContent = pending.title;
       document.getElementById('workspaceTransferSummary').textContent = pending.summary;
+      document.getElementById('pvNewTransfer').hidden = target !== 'raman';
       this.pendingTransfer = pending;
       this.dialog.returnValue = '';
       this.dialog.showModal();
@@ -427,5 +436,5 @@ class WorkspaceRouter {
   }
 }
 
-window.POLARISVIEW_VERSION = '9.7.0';
+window.POLARISVIEW_VERSION = '10.0.0';
 window.workspaceRouter = new WorkspaceRouter();

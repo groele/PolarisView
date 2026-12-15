@@ -44,8 +44,8 @@
 
     throttled.flush = function () {
       if (rafId !== null) {
-        throttled.cancel();
-        fn.apply(lastThis, lastArgs || []);
+        global.cancelAnimationFrame(rafId);
+        invoke();
       }
     };
 

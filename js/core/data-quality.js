@@ -28,7 +28,6 @@ class DataQuality {
     const issues = [...(inputAudit.issues || [])];
     const clamped = baselineResult?.telemetry?.clampedPointsCount || 0;
     if (clamped) issues.push({ severity: 'warn', text: `已截断 ${clamped} 个负净值为零；消光比与 DoLP 可能被上调，仅作处理后指标。` });
-    if (config.autoPhaseLock) issues.push({ severity: 'warn', text: '已启用自动相位锁定；该操作用于可视化对齐，不能替代机械零位校准或用于评估重复性。' });
     const sizes = (groups || []).map(g => g.points.length);
     if (config.analysisMode === 'independent_cycles' && (groups || []).length < 2) {
       issues.push({ severity: 'warn', text: '仅检测到一个完整/部分周期；可拟合曲线，但不能估计独立重复测量的不确定度。' });
@@ -36,10 +35,8 @@ class DataQuality {
     const memberships = (groups || []).flatMap(g => (g.points || []).map(p => p.sourceIndex).filter(Number.isFinite));
     const uniqueMemberships = new Set(memberships);
     const reusedSourcePoints = memberships.length - uniqueMemberships.size;
-    if (reusedSourcePoints && config.analysisMode !== 'legacy_sliding') {
+    if (reusedSourcePoints) {
       issues.push({ severity: 'error', text: `发现 ${reusedSourcePoints} 次原始点重复计入分析；独立重复统计要求每个源点只使用一次。` });
-    } else if (reusedSourcePoints) {
-      issues.push({ severity: 'error', text: `滑动窗口重复使用了 ${reusedSourcePoints} 次原始点；该模式仅供形状诊断，禁止输出独立重复统计量或可报告拟合结论。` });
     }
     if (sizes.some(s => s < 5)) issues.push({ severity: 'warn', text: `至少一组切片少于 5 点（组大小：${sizes.join('/')}）；组间均值与误差带不稳健。` });
     const coherence = this.groupCoherence(groups);

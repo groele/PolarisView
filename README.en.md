@@ -4,6 +4,15 @@
 
 PolarisView is a Chrome extension for previewing, transparently preprocessing, analysing, fitting, and reporting half-wave-plate rotation polarization measurements.
 
+## What is new in 10.0
+
+- Top horizontal workspace navigation across all seven workspaces, with a collapsible and resizable left parameter sidebar and an expanded central scientific canvas.
+- First launch opens directly into Raman / PL with an empty drop zone; subsequent launches restore the last active workspace.
+- Press `Ctrl+K` to search tools and workspaces, `Alt+1`–`Alt+7` to switch workspaces, and `Ctrl+Z` / `Ctrl+Shift+Z` to undo or redo processing recipes.
+- Isolated v10 storage (`PolarisViewProjectArchiveDB.v10`, `pv10.*` preferences) and strict v10 schema validation; legacy 9.x projects, settings, and recipes are rejected without modifying existing files or databases.
+- Background Web Workers for large Raman/PL matrix parsing and Data Processing matrix compute with cancellation support.
+- See [Architecture, Format Specification, and Verification Report](docs/PolarisView-10.md) for details.
+
 ## Workspaces
 
 All top-level workspaces pair streamlined controls with an interactive scientific canvas or reference workbench: Experiment Tools (eight calculators, including bidirectional Stokes/Anti-Stokes Raman shift with Si temperature chips, grating dispersion/pixel-resolution, and non-linear FWHM converters), Polarization Optics (HWP Simulation, Waveplate State with a docked stage slider bar, and Optics Lab), Single-Channel Polarization (with multi-batch pinned curve comparison), Raman / PL Matrix Studio (with 2D polarization heatmap, offline `.polaris.json` project snapshots, and 1-click peak jump to SpectraLab), Data Processing (generic XY and spectral matrix mapping, undoable despiking/baseline/smoothing pipelines, angular profile slicing, common-domain alignment, and batch workbook exports), the 36-section Knowledge Base (including instrument dispersion & IRF calibration), and the dedicated Spectral Ruler & Redshift/Blueshift Workbench (`spectralab.html`, labeled **光谱标尺**, with multi-marker spectral reference overlay).
@@ -27,7 +36,7 @@ PolarisView is designed for polarization-optics workflows such as rotating-HWP/a
 - Select or drop multiple WITec text files from either import area. If a spectral matrix has a missing intensity, the import reports the affected row and column and keeps the current dataset available.
 - Audits point count, angular coverage, duplicate x values, ordering, cycle coherence, reused source points, clipping, phase alignment, and fit-matrix stability.
 - Hiding a data group from the legend also excludes it from mean, SD/SE, smoothing, and harmonic fitting; showing it again immediately restores it to analysis.
-- Independent-cycle mode is the default and counts each source point exactly once; legacy sliding windows are diagnostic only.
+- Independent cycles count each source point once.
 - A `blocked` quality state suppresses reportable KPIs and physical parameters while preserving raw-data diagnostic export.
 - Opens with an empty workspace. The shipped `Pol.txt` is an optional example, preventing confusion between sample and user measurements.
 
@@ -68,9 +77,9 @@ In `OriginPro_Data`, column A is angle, B–D are up to three independent-cycle 
 
 ## Installation and quick start
 
-1. Download or clone this repository.
+1. Unzip the extension package or build the source with `npm ci` and `npm run build`. Version 10 has separate storage. Reimport original measurements. Earlier projects, settings and recipes are unsupported.
 2. Open `chrome://extensions` in Chrome and enable **Developer mode**.
-3. Click **Load unpacked** and select the repository root.
+3. Click **Load unpacked** and select the unpacked package directory containing manifest.json.
 4. Open the workspace and import data. Confirm the angle multiplier and independent-cycle grouping, then enable baseline processing only when supported by experimental evidence.
 5. Review the **Data quality and claim boundaries** card. If cycle coherence is low, check x values, acquisition order, angular zero, and instrument state before averaging.
 
@@ -105,6 +114,6 @@ Pol.txt                                 Optional measured example
 
 ## Version
 
-Current extension version **v9.7.0**.
+Current extension version **v10.0.0**. See [CHANGELOG.md](CHANGELOG.md) and [docs/PolarisView-10.md](docs/PolarisView-10.md).
 
-Raman / PL and Data Processing each support independent processing presets and a shared JSON bundle. Import a dataset first, preview the settings, then apply each workspace separately. The bundle excludes raw spectra, calibration and acquisition settings. The last applied recipe survives a workspace clear within the same tab session. Export a file to reuse it in another session. Raman crop bounds affect the display and cropped exports, while Data Processing crops affect calculations too.
+Raman / PL and Data Processing share a unified v10 project processing recipe JSON. Both workspaces preflight before coordinated application, roll back atomically on validation errors, and support joint undo/redo. Recipes exclude raw spectra, calibration records, and instrument acquisition settings.

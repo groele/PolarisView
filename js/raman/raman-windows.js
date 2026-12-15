@@ -125,7 +125,7 @@ class RamanWindowManager {
       name, customNamed: Boolean(customNamed), center, halfWidth, method, enabled, color
     }));
     try {
-      localStorage.setItem('polarisview_raman_window_preset', JSON.stringify({ spectralMode: s.spectralMode, windows: payload }));
+      localStorage.setItem('pv10.raman.windows', JSON.stringify({ spectralMode: s.spectralMode, windows: payload }));
     } catch (error) {
       s.showToast('峰位预设保存失败：' + error.message, true);
       return;
@@ -137,7 +137,7 @@ class RamanWindowManager {
     const s = this.studio;
     if (!s.matrix) return;
     try {
-      const raw = localStorage.getItem('polarisview_raman_window_preset');
+      const raw = localStorage.getItem('pv10.raman.windows');
       if (!raw) {
         s.showToast('尚未保存过峰位预设');
         return;

@@ -50,7 +50,7 @@ function setFont(delta){
   const cur=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--font-scale'))||1;
   const next=Math.min(1.25,Math.max(.85,cur+delta));
   document.documentElement.style.setProperty('--font-scale',next);
-  localStorage.setItem('manual-font',next);
+  localStorage.setItem('pv10.manual-font',next);
   toast(`字号 ${Math.round(next*100)}%`);
 }
 
@@ -58,7 +58,7 @@ function toggleFocus(){
   document.body.classList.toggle('focus-mode');
   const is=document.body.classList.contains('focus-mode');
   document.documentElement.style.setProperty('--content',is?'880px':'1220px');
-  localStorage.setItem('manual-focus',is?'1':'0');
+  localStorage.setItem('pv10.manual-focus',is?'1':'0');
   toast(is?'已进入窄栏阅读':'已恢复宽栏');
 }
 
@@ -95,7 +95,7 @@ function runSearch(){
 
 function initChecks(){
   $$('input[type="checkbox"]').forEach((b,i)=>{
-    const k='manual-check-'+i;
+    const k='pv10.manual-check-'+i;
     b.checked=localStorage.getItem(k)==='1';
     b.addEventListener('change',()=>localStorage.setItem(k,b.checked?'1':'0'));
   });
@@ -108,7 +108,7 @@ function updateNoteBadges() {
     const hasText = !!localStorage.getItem(key);
 
     // Update sidebar nav item badge
-    const sectionId = key.replace('note-', '');
+    const sectionId = key.replace('pv10.note-', '');
     const navItem = $(`.nav-item[href="#${sectionId}"]`);
     if (navItem) {
       let badge = navItem.querySelector('.note-badge');
@@ -158,7 +158,7 @@ function exportNotes(){
   $$('textarea[data-note-key]').forEach(t=>{
     if(t.value.trim()) notes[t.dataset.noteKey]=t.value;
   });
-  const blob=new Blob([JSON.stringify(notes,null,2)],{type:'application/json'}),a=document.createElement('a');
+  const blob=new Blob([JSON.stringify({type:'pv10.notes',notes},null,2)],{type:'application/json'}),a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
   a.download=globalThis.ExportNames ? ExportNames.file('偏振光谱手册', '实验笔记', 'json') : '偏振光谱手册_实验笔记.json';
   a.click();
@@ -175,7 +175,9 @@ function handleImportNotes(event) {
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
-      const notes = JSON.parse(e.target.result);
+      const payload = JSON.parse(e.target.result);
+      if (payload?.type !== 'pv10.notes') throw new Error('不支持此笔记格式');
+      const notes = payload.notes;
       if (!notes || typeof notes !== 'object' || Array.isArray(notes)) throw new Error('Invalid notes');
       const entries = $$('textarea[data-note-key]').map(field=>field.dataset.noteKey)
         .filter(key => Object.hasOwn(notes,key) && typeof notes[key] === 'string')
@@ -209,7 +211,7 @@ function handleImportNotes(event) {
 
 function resetLocal(){
   if(confirm('清除检查框、笔记、主题与阅读设置？')){
-    Object.keys(localStorage).filter(k=>k.startsWith('manual-')||k.startsWith('note-')).forEach(k=>localStorage.removeItem(k));
+    Object.keys(localStorage).filter(k=>k.startsWith('pv10.manual-')||k.startsWith('pv10.note-')).forEach(k=>localStorage.removeItem(k));
     location.reload();
   }
 }
@@ -251,15 +253,6 @@ const observer=new IntersectionObserver(es=>es.forEach(e=>{
 
 $$('.manual-section, #workflow, #measurement-reference').forEach(s=>observer.observe(s));
 
-function followLegacyToolLink() {
-  if (embeddedReference || !/^#(?:toolbox|panel-[a-z-]+)$/.test(location.hash)) return;
-  const legacyFit = location.hash === '#panel-polfit';
-  const link = new URL(legacyFit ? 'index.html?mode=single#fit' : 'index.html?mode=tools', location.href);
-  if (!legacyFit && location.hash !== '#toolbox') link.hash = location.hash;
-  location.replace(link.href);
-}
-followLegacyToolLink();
-window.addEventListener('hashchange', followLegacyToolLink);
 
 $('#searchBox').addEventListener('keydown', e => {
   if (e.key === 'Escape') clearSearch();
@@ -281,9 +274,9 @@ for (const anchor of $$('.heading-anchor')) {
   });
 }
 
-const fontScale = localStorage.getItem('manual-font');
+const fontScale = localStorage.getItem('pv10.manual-font');
 if (fontScale) document.documentElement.style.setProperty('--font-scale', fontScale);
-if (localStorage.getItem('manual-focus') === '1') {
+if (localStorage.getItem('pv10.manual-focus') === '1') {
   document.body.classList.add('focus-mode');
   document.documentElement.style.setProperty('--content', '880px');
 }

@@ -819,10 +819,6 @@ function selectTool(tab, updateHash = false) {
 }
 
 function selectToolFromHash() {
-  if (!embeddedReference && location.hash === '#panel-polfit') {
-    location.replace(new URL('index.html?mode=single#fit', location.href));
-    return;
-  }
   const tab = toolTabs.find(item => '#' + item.getAttribute('aria-controls') === location.hash);
   selectTool(tab || toolTabs[0]);
 }

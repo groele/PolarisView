@@ -1,6 +1,6 @@
 {
   "name": "polarisview",
-  "version": "9.7.0",
+  "version": "10.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,9 +10,15 @@
     "test:overlay": "node tests/overlay-smoke.mjs",
     "test:modules": "node tests/modules-smoke.mjs",
     "test:matrix": "node tests/data-workspace-smoke.mjs",
-    "check": "node tests/check-syntax.mjs && node tests/check-html.mjs && node tests/unit-physics.mjs && node tests/data-engine.mjs && npm test && npm run test:raman"
+    "check": "npm run test:v10 && node tests/check-syntax.mjs && node tests/check-html.mjs && node tests/unit-physics.mjs && node tests/data-engine.mjs && npm test && npm run test:raman",
+    "build": "tsc --noEmit && vite build && node scripts/package.mjs",
+    "test:v10": "node tests/v10.mjs"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
   }
 }

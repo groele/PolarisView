@@ -802,7 +802,7 @@ class ReportEngine {
       ${isCalibrated ? `<div class="calib-banner">【重要提示 · 数据已校对】源文件 ${esc(matrix.fileName || '光谱矩阵')} 已施加校对（${esc(calibBannerParts.join('；'))}）。表中极大值角 θmax 以谐波拟合主值为准，括号内为离散实测极值角参考。</div>` : ''}
       <h1>PolarisView 多峰偏振光谱实验报告</h1>
       <p class="meta">
-        <span class="badge">PolarisView v${esc(version || window.POLARISVIEW_VERSION || '9.7.0')}</span>
+        <span class="badge">PolarisView v${esc(version || window.POLARISVIEW_VERSION || '10.0.0')}</span>
         <span class="badge">${esc(matrix.fileName || '光谱矩阵')}</span>
         <span class="badge">${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱</span>
         ${refMatrix ? `<span class="badge">对照谱：${esc(refMatrix.fileName || 'Reference')}</span>` : ''}<br>

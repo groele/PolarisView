@@ -6,7 +6,8 @@
 (function (global) {
   'use strict';
 
-  const DB_NAME = 'PolarisViewProjectArchiveDB';
+  const {revisions, requireSnapshot} = PolarisFormats;
+  const DB_NAME = 'PolarisViewProjectArchiveDB.v' + revisions.polarisview_project;
   const DB_VERSION = 1;
   const STORE_NAME = 'projects';
   const PROJECT_FILE_TYPES = [{ description: 'PolarisView 项目 JSON', accept: { 'application/json': ['.json'] } }];
@@ -28,8 +29,7 @@
   }
 
   function matrixApp() {
-    const mf = document.querySelector('#matrixFilterStage iframe')?.contentWindow?.PolarisData;
-    return mf?.app;
+    return global.workspaceRouter?.matrix?.();
   }
 
 
@@ -52,9 +52,8 @@
     requireValid(isObject(cfg), '处理设置无效。');
     const numbers = ['shiftOffset', 'angleOffset', 'opticalFactor', 'startAngle', 'stepAngle', 'rotationDir',
       'siTarget', 'baselineCustom', 'singleSpecIndex', 'rayleighMin', 'rayleighMax', 'cropMin', 'cropMax',
-      'angleMultiplier', 'opticalMultiplier', 'customConstVal', 'airplsLambda', 'aslsLambda', 'aslsP', 'snipWindow',
-      'rubberbandSeg', 'polyDegree', 'movingMinWindow', 'g1Start', 'g1End', 'g2Start', 'g2End', 'g3Start',
-      'g3End', 'smoothSlider', 'polarStartAngle', 'polarGridInterval'];
+      'angleMultiplier', 'customConstVal', 'airplsLambda', 'aslsLambda', 'aslsP', 'snipWindow',
+      'rubberbandSeg', 'polyDegree', 'movingMinWindow', 'smoothSlider', 'polarStartAngle', 'polarGridInterval'];
     for (const key of numbers) {
       const value = cfg[key];
       if (value === undefined || ((key.startsWith('crop') || key === 'customConstVal') && value === '')) continue;
@@ -62,7 +61,7 @@
         Number.isFinite(Number(value)), '设置 ' + key + ' 必须是有限数值。');
     }
     const flags = ['despike', 'baselineClamp', 'showBaselineCompare', 'snapPeak', 'symPeakLock', 'hwLocked',
-      'showFit', 'showThetaMax', 'normalize', 'stokesOnly', 'rayleighEnabled', 'clampZero', 'autoPhaseLock',
+      'showFit', 'showThetaMax', 'normalize', 'stokesOnly', 'rayleighEnabled', 'clampZero',
       'enableSpline', 'radiusZeroBased', 'keepWindows'];
     for (const key of flags) requireValid(cfg[key] === undefined || typeof cfg[key] === 'boolean', '设置 ' + key + ' 必须为布尔值。');
     requireValid(cfg.stepAngle === undefined || Number(cfg.stepAngle) > 0, '角度步进必须大于零。');
@@ -123,20 +122,25 @@
       sourceAngles.length === matrix.spectra.length && sourceAngles.every(Number.isFinite)), label + '的逐列光学角度无效。');
   }
 
-  function validateSnapshot(snap) {
-    requireValid(isObject(snap) && (snap.app === undefined || snap.app === 'PolarisView'), '无效的 PolarisView 工程文件。');
+  function validateSnapshot(snap, section = false) {
+    requireSnapshot(snap, section);
     if (snap.type === PROJECT_TYPE) {
-      requireValid(snap.schemaVersion === 1 && isObject(snap.workspaces), '不支持的项目版本。');
+      requireValid(isObject(snap.workspaces) && Object.hasOwn(snap, 'cropLink'), '项目缺少工作区或联动状态。');
       const parts = snap.workspaces;
+      const samples = snap.samples;
+      requireValid(Array.isArray(samples?.others) && Number.isInteger(samples.position) &&
+        samples.position >= 0 && samples.position <= samples.others.length &&
+        samples.others.every(item => item?.type === sectionTypes.raman && validateSnapshot(item,true) === 'raman'),
+        '项目的样品标签或数据无效。');
       requireValid(Object.keys(parts).every(k => Object.hasOwn(sectionTypes, k)) &&
         (parts.raman || parts.matrix) && Object.hasOwn(sectionTypes, snap.active) && parts[snap.active],
         '项目缺少工作区数据。');
       for (const [id, type] of Object.entries(sectionTypes)) {
         const part = parts[id];
         if (part === null) continue;
-        requireValid(part?.type === type && validateSnapshot(part) === id, labels[id] + ' 快照无效。');
+        requireValid(part?.type === type && validateSnapshot(part, true) === id, labels[id] + ' 快照无效。');
       }
-      if (snap.cropLink != null) {
+      if (snap.cropLink !== null) {
         const { enabled, base } = snap.cropLink;
         requireValid(parts.raman && parts.matrix && typeof enabled === 'boolean' &&
           (base === null || (Array.isArray(base) && base.length === 2 && base.every(Number.isFinite) &&
@@ -144,28 +148,26 @@
       }
       return 'project';
     }
-    // Retired project files remain portable in backups. Never execute their processing settings.
-    if (['polarisview_data_snapshot', 'polarisview_matrix_snapshot'].includes(snap.type)) {
-      requireValid(snap.schemaVersion === 1 && typeof snap.fileName === 'string' && snap.fileName &&
+    if (snap.type === sectionTypes.matrix) {
+      requireValid(typeof snap.fileName === 'string' && snap.fileName &&
         Array.isArray(snap.sheets) && new Set(snap.sheets.map(t => t.name)).size === snap.sheets.length &&
         snap.sheets.some(t => t.name === snap.activeSheetName) && snap.sheets.every(t =>
           typeof t.name === 'string' && Array.isArray(t.rows) && t.rows.every(r => Array.isArray(r) &&
           r.every(v => v == null || typeof v === 'string' || Number.isFinite(v) || typeof v === 'boolean'))) &&
-        isObject(snap.params) && (snap.type === 'polarisview_matrix_snapshot' ||
-          (Array.isArray(snap.params.ys) && Number.isInteger(snap.params.headerRows) && Array.isArray(snap.steps))),
+        isObject(snap.params) && Array.isArray(snap.params.ys) &&
+        Number.isInteger(snap.params.headerRows) && Array.isArray(snap.steps),
         '通用数据项目结构无效。');
       return 'matrix';
     }
     const raman = snap.type === 'polarisview_raman_snapshot';
     requireValid(raman || snap.type === 'polarisview_single_snapshot', '不支持的 PolarisView 工程类型。');
-    const version = snap.schemaVersion ?? 1;
-    requireValid(Number.isInteger(version) && version >= 1 && version <= (raman ? 4 : 2), '此工程格式版本不受支持。');
-    validateSettings(snap.settings ?? {});
+    requireValid(isObject(snap.settings), '项目缺少工作区参数。');
+    validateSettings(snap.settings);
     if (raman) {
-      requireValid(snap.spectralMode === undefined || SPECTRAL_MODES.has(snap.spectralMode), '工程的显示横轴单位无效。');
-      for (const mode of [snap.nativeSpectralMode, snap.refNativeSpectralMode]) {
-        requireValid(mode === undefined || SPECTRAL_MODES.has(mode) ||
-          (version === 4 && mode === RamanEngine.PL_RELATIVE_MODE && ['pl_nm', 'pl_ev'].includes(snap.spectralMode)),
+      requireValid(SPECTRAL_MODES.has(snap.spectralMode), '工程的显示横轴单位无效。');
+      for (const mode of [snap.nativeSpectralMode, ...(snap.refRawMatrix ? [snap.refNativeSpectralMode] : [])]) {
+        requireValid(SPECTRAL_MODES.has(mode) ||
+          (mode === RamanEngine.PL_RELATIVE_MODE && ['pl_nm', 'pl_ev'].includes(snap.spectralMode)),
         '工程的原始光谱横轴单位无效。');
       }
       validateMatrix(snap.rawMatrix, '主光谱', snap.nativeSpectralMode);
@@ -177,10 +179,10 @@
         validateMatrix(snap.refRawMatrix, '对照光谱', snap.refNativeSpectralMode);
         requireValid(snap.refRawMatrix.spectra.length > 1 && snap.rawMatrix.spectra.length > 1, '叠加对照要求每份矩阵至少两条光谱。');
       }
-      if (snap.windows !== undefined) validateWindows(snap.windows);
+      validateWindows(snap.windows);
     } else {
       requireValid(Array.isArray(snap.rawPoints) && snap.rawPoints.length > 0 && snap.rawPoints.every(pt =>
-        isObject(pt) && Number.isFinite(pt.rawX ?? pt.angle) && Number.isFinite(pt.angle) && Number.isFinite(pt.y)),
+        isObject(pt) && Number.isFinite(pt.rawX) && Number.isFinite(pt.angle) && Number.isFinite(pt.y)),
         '单通道项目含无效角度或强度。');
       for (const key of ['metadata', 'sourceMetadata', 'parserDiagnostics', 'analysisGroupVisibility', 'overlayConfig', 'imageFilters']) {
         requireValid(snap[key] == null || isObject(snap[key]), '无效的工程字段 ' + key + '。');
@@ -338,7 +340,7 @@
     }
 
     detectActiveProjectContext() {
-      if (global.ramanStudio?.rawMatrix || matrixApp()?.state.rawRows.length) return 'project';
+      if (global.ramanStudio?.rawMatrix || global.ramanSamples?.exportRest().others.length || matrixApp()?.state.rawRows.length) return 'project';
       return global.app?.currentRawPoints?.length ? 'single' : null;
     }
 
@@ -399,11 +401,14 @@
       try {
         if (matrixApp()?.state.rawRows.length) matrix = matrixApp().buildProject();
       } catch (e) { throw new Error('数据处理 · ' + e.message); }
+      const samples = global.ramanSamples.exportRest();
+      if (!raman && samples.others.length) throw new Error('当前样品为空，请选择已有样品后保存。');
       const workspaces = { raman, matrix, single: this.includeSingle() ? this.buildSingleSnapshot() : null };
       const page = global.workspaceRouter?.mode;
       const active = workspaces[page] ? page : raman ? 'raman' : 'matrix';
-      return { app: 'PolarisView', type: PROJECT_TYPE, schemaVersion: 1, savedAt: new Date().toISOString(),
+      return { app: 'PolarisView', type: PROJECT_TYPE, schemaVersion: revisions[PROJECT_TYPE], savedAt: new Date().toISOString(),
         version: global.POLARISVIEW_VERSION, active, workspaces,
+        samples,
         cropLink: raman && matrix ? matrixApp().projectCropLink() : null };
     }
 
@@ -417,8 +422,8 @@
       return {
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
-        schemaVersion: 2,
-        version: global.POLARISVIEW_VERSION || '9.7.0',
+        schemaVersion: revisions[sectionTypes.single],
+        version: global.POLARISVIEW_VERSION || '10.0.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -445,14 +450,6 @@
           rubberbandSeg: valOf('rubberbandSeg', '4'),
           polyDegree: valOf('polyDegree', '2'),
           movingMinWindow: valOf('movingMinWindow', '15'),
-          g1Start: valOf('g1Start', '0'),
-          g1End: valOf('g1End', '36'),
-          g2Start: valOf('g2Start', '18'),
-          g2End: valOf('g2End', '54'),
-          g3Start: valOf('g3Start', '36'),
-          g3End: valOf('g3End', '72'),
-          autoPhaseLock: chkOf('autoPhaseLock', false),
-          analysisMode: valOf('analysisMode', 'independent_cycles'),
           filterType: valOf('filterType', 'none'),
           smoothSlider: valOf('smoothSlider', '2'),
           enableSpline: chkOf('enableSpline', false),
@@ -505,7 +502,7 @@
           { totalLines: snap.rawPoints.length, acceptedLines: snap.rawPoints.length, rejectedLines: 0, skippedLines: 0, rejected: [], unavailable: true };
         app.sourceMetadata = snap.sourceMetadata ? structuredClone(snap.sourceMetadata) :
           { fileName: 'Restored_Project', sourceType: 'archive' };
-        app.currentRawPoints = snap.rawPoints.map(pt => ({ rawX: pt.rawX ?? pt.angle, angle: pt.angle, y: pt.y }));
+        app.currentRawPoints = snap.rawPoints.map(pt => ({ rawX: pt.rawX, angle: pt.angle, y: pt.y }));
         app.currentRawText = snap.rawText || app.currentRawPoints.map(pt => pt.rawX + '\t' + pt.y).join('\n');
         setVal('rawDataInput', app.currentRawText);
         app.analysisGroupVisibility = { group1: true, group2: true, group3: true, ...snap.analysisGroupVisibility };
@@ -515,8 +512,8 @@
         app.updateSourceFingerprintDisplay?.();
       }
 
-      setVal('angleMultiplier', cfg.angleMultiplier ?? cfg.opticalMultiplier ?? 2);
-      setVal('baselineAlgo', cfg.baselineAlgo ?? cfg.baselineMethod ?? 'none');
+      setVal('angleMultiplier', cfg.angleMultiplier);
+      setVal('baselineAlgo', cfg.baselineAlgo);
       setChk('clampZero', cfg.clampZero ?? false);
       setVal('constMode', cfg.constMode);
       setVal('customConstVal', cfg.customConstVal);
@@ -527,14 +524,6 @@
       setVal('rubberbandSeg', cfg.rubberbandSeg);
       setVal('polyDegree', cfg.polyDegree);
       setVal('movingMinWindow', cfg.movingMinWindow);
-      setVal('g1Start', cfg.g1Start);
-      setVal('g1End', cfg.g1End);
-      setVal('g2Start', cfg.g2Start);
-      setVal('g2End', cfg.g2End);
-      setVal('g3Start', cfg.g3Start);
-      setVal('g3End', cfg.g3End);
-      setChk('autoPhaseLock', cfg.autoPhaseLock);
-      setVal('analysisMode', cfg.analysisMode);
       setVal('filterType', cfg.filterType);
       setVal('smoothSlider', cfg.smoothSlider);
       setChk('enableSpline', cfg.enableSpline);
@@ -550,7 +539,7 @@
       }
 
       if (typeof app.updateBaselineControls === 'function') {
-        app.updateBaselineControls(cfg.baselineAlgo ?? cfg.baselineMethod ?? 'none');
+        app.updateBaselineControls(cfg.baselineAlgo);
       }
       if (typeof app.applyFilterConfig === 'function') {
         app.applyFilterConfig();
@@ -580,7 +569,7 @@
       const current = this.getFileProject(ctx);
       return {
         id: newId(),
-        integrityOrigin: current?.integrityOrigin === 'legacy_unverified' ? 'legacy_unverified' : 'local',
+        integrityOrigin: 'local',
         parentId,
         title: customTitle.trim() || current?.title || this.suggestDefaultTitle(),
         note: note === null ? current?.note || '' : note.trim(),
@@ -677,10 +666,6 @@
         const metaParts = [];
         if (item.mode === 'project') {
           metaParts.push(s.sections.map(id => labels[id]).join(' + '));
-        } else if (item.mode === 'raman' || item.mode === 'matrix') {
-          metaParts.push(`${s.rowCount || 0} 点 × ${s.spectrumCount || 0} ${item.mode === 'matrix' ? '列' : '谱'}`);
-          if (s.peakCount) metaParts.push(`${s.peakCount} 个峰位窗口`);
-          if (Math.abs(s.shiftOffset || 0) > 1e-6) metaParts.push(`Δω ${s.shiftOffset > 0 ? '+' : ''}${Number(s.shiftOffset).toFixed(2)}`);
         } else {
           metaParts.push(`${s.pointCount || 0} 个数据点`);
         }
@@ -689,8 +674,7 @@
         if (s.fileName) metaParts.push(s.fileName);
         if (s.spectralMode) metaParts.push({ raman_cm: 'cm⁻¹', pl_nm: 'nm', pl_ev: 'eV' }[s.spectralMode] || s.spectralMode);
         if (item.parentId) metaParts.push('修订');
-        metaParts.push(item.integrityOrigin === 'legacy_unverified' ? '源归档无校验值' :
-          (item.payloadSha256 ? '含 SHA-256' : '旧记录 · 无校验值'));
+        metaParts.push('含 SHA-256');
         const sizeLabel = this.formatBytes(s.approxBytes);
         if (sizeLabel) metaParts.push(sizeLabel);
 
@@ -760,17 +744,17 @@
       return projectMode(mode) === 'project' ? this.projectSession : global.app?.currentRawPoints;
     }
 
-    validateForRestore(snap, scope) {
-      const mode = validateSnapshot(snap);
-      requireValid(snap.type !== 'polarisview_matrix_snapshot', '旧版二维滤波工程可继续备份和导出。请用 8.1 打开并导出原始矩阵，在新工作台重新映射。');
+    validateForRestore(snap, scope, section = false) {
+      const mode = validateSnapshot(snap, section);
       requireValid(['full', 'params_only', 'windows_only'].includes(scope), '打开范围无效。');
       if (mode === 'project') {
         const parts = snap.workspaces;
         if (scope !== 'full') {
           requireValid(parts.raman, '该项目没有 Raman / PL 数据，数据处理请使用完整恢复。');
-          this.validateForRestore(parts.raman, scope);
+          this.validateForRestore(parts.raman, scope, true);
         } else {
-          for (const part of Object.values(parts)) if (part) this.validateForRestore(part, scope);
+          for (const item of snap.samples.others) this.validateForRestore(item, scope, true);
+          for (const part of Object.values(parts)) if (part) this.validateForRestore(part, scope, true);
         }
         return mode;
       }
@@ -782,8 +766,8 @@
       if (mode === 'single') {
         requireValid(scope !== 'windows_only', '单通道项目没有峰位窗口。');
         requireValid(scope === 'full' || global.app?.currentRawPoints?.length, '请先载入单通道数据。');
-        validateControls({ ...cfg, baselineAlgo: cfg.baselineAlgo ?? cfg.baselineMethod }, {
-          ...Object.fromEntries(['baselineAlgo', 'constMode', 'analysisMode', 'filterType', 'airplsLambda', 'aslsLambda',
+        validateControls(cfg, {
+          ...Object.fromEntries(['baselineAlgo', 'constMode', 'filterType', 'airplsLambda', 'aslsLambda',
             'aslsP', 'snipWindow', 'rubberbandSeg', 'polyDegree', 'movingMinWindow', 'smoothSlider',
             'polarStartAngle', 'polarGridInterval', 'errorType'].map(id => [id, id]))
         });
@@ -809,7 +793,7 @@
     }
 
     async verifyIntegrity(value, integrity) {
-      if (integrity === undefined) return;
+      requireValid(integrity !== undefined, '缺少 SHA-256 校验值，无法读取。');
       requireValid(typeof integrity === 'string' && /^[0-9a-f]{64}$/.test(integrity), 'SHA-256 校验值格式无效。');
       requireValid(await sha256(JSON.stringify(value)) === integrity, 'SHA-256 校验失败，文件内容与导出时不一致。');
     }
@@ -838,14 +822,12 @@
       }
       document.getElementById('projectArchiveDialog')?.close();
       this.announce('已' + this.getScopeLabel(scope) + '：' + record.title +
-        (record.integrityOrigin === 'legacy_unverified' || !record.payloadSha256 ? '。源归档没有校验值，请核对来源。' : '') +
         this.restoredImageNotice(record.payload, scope));
     }
 
     async restoreProject(payload, mode, scope, fileName) {
-      if (scope === 'full' && projectMode(mode) === 'project') {
-        // Earlier files stored one processing section. The absent section starts empty.
-        const { raman, matrix, single } = mode === 'project' ? payload.workspaces : { [mode]: payload };
+      if (scope === 'full' && mode === 'project') {
+        const { raman, matrix, single } = payload.workspaces;
         const before = this.captureSources();
         if (matrix) await this.ensureMatrix();
         this.checkSources(before);
@@ -859,18 +841,19 @@
         else studio.clearProjectData();
         if (applyMatrix) {
           applyMatrix();
-          if (mode === 'project') matrixApp().restoreCropLink(payload.cropLink);
+          matrixApp().restoreCropLink(payload.cropLink);
         } else matrixApp()?.clearProjectData();
         if (single) this.restoreSingleSnapshot(single, 'full');
         else global.app.dataImportId++;
         this.projectSession = { singleSource: single ? global.app.currentRawPoints : null };
         this.fileProjects.clear();
         this.activeProjectId = this.activeSource = null;
-        global.workspaceRouter.setMode(mode === 'project' ? payload.active : mode);
+        global.ramanSamples.load(payload.samples);
+        global.workspaceRouter.setMode(payload.active);
         return;
       }
-      if (mode === 'project' || mode === 'raman') {
-        global.ramanStudio.io.restoreSnapshotPayload(mode === 'project' ? payload.workspaces.raman : payload, fileName, scope);
+      if (mode === 'project') {
+        global.ramanStudio.io.restoreSnapshotPayload(payload.workspaces.raman, fileName, scope);
         mode = 'raman';
       } else {
         this.restoreSingleSnapshot(payload, scope);
@@ -906,15 +889,16 @@
 
     async checkArchiveEnvelope(parsed) {
       requireValid(isObject(parsed), '项目文件应是 JSON 对象。');
+      requireSnapshot(parsed);
       const { integrity, ...data } = parsed;
       await this.verifyIntegrity(data, integrity);
-      return { data, integrity };
+      return data;
     }
 
     async openProjectFile(file, handle = null) {
       const before = this.captureSources();
       const bytes = await readArchiveBytes(file);
-      const { data, integrity } = await this.checkArchiveEnvelope(parseArchive(bytes));
+      const data = await this.checkArchiveEnvelope(parseArchive(bytes));
       requireValid(data.type !== 'polarisview_archive_bundle', '这是历史库备份包。请在「历史项目」中选择「导入到历史库」。');
       const { projectMeta, ...payload } = data;
       requireValid(projectMeta == null || isObject(projectMeta), '归档描述无效。');
@@ -941,17 +925,15 @@
         this.activeProjectId = null;
         this.activeSource = null;
       }
-      const integrityOrigin = !integrity || projectMeta?.integrityOrigin === 'legacy_unverified' ? 'legacy_unverified' : 'verified_file';
       this.fileProjects.set(target, {
         source: this.getActiveSource(target), name: file.name, handle, fileHash, title,
         note: typeof projectMeta?.note === 'string' ? projectMeta.note : '',
         originId: typeof projectMeta?.recordId === 'string' ? projectMeta.recordId : null,
         parentId: typeof projectMeta?.parentId === 'string' ? projectMeta.parentId : null,
-        integrityOrigin
+        integrityOrigin: 'verified_file'
       });
       document.getElementById('projectArchiveDialog')?.close();
       this.announce('已打开项目文件：' + file.name +
-        (integrityOrigin === 'legacy_unverified' ? '。源归档没有校验值，请核对来源。' : '') +
         this.restoredImageNotice(payload, 'full'));
       return true;
     }
@@ -990,7 +972,7 @@
         projectMeta: {
           title: record.title, note: record.note, savedAt: record.savedAt,
           recordId: record.originId || record.id, parentId: record.parentId || null,
-          integrityOrigin: record.integrityOrigin || (record.payloadSha256 ? 'local' : 'legacy_unverified')
+          integrityOrigin: record.integrityOrigin
         }
       };
       return { ...data, integrity: await sha256(JSON.stringify(data)) };
@@ -1120,7 +1102,7 @@
       const continuing = !saveAs && current;
       record.originId = continuing ? current.originId || record.id : record.id;
       record.parentId = continuing ? current.parentId : current?.originId || null;
-      if (current?.integrityOrigin === 'legacy_unverified') record.integrityOrigin = current.integrityOrigin;
+      record.payloadSha256 = await sha256(JSON.stringify(record.payload));
       const blob = await this.buildPortableBlob(() => this.buildPortableRecord(record));
       this.checkSources(before);
       const name = handle?.name || suggestedName;
@@ -1158,8 +1140,8 @@
         await this.verifyIntegrity(row.payload, row.payloadSha256);
       }
       const data = {
-        app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: 1,
-        version: global.POLARISVIEW_VERSION || '9.7.0', exportedAt: new Date().toISOString(),
+        app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: revisions.polarisview_archive_bundle,
+        version: global.POLARISVIEW_VERSION || '10.0.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';
@@ -1175,30 +1157,11 @@
           single && (single.sourceMetadata?.fileName || '单通道偏振')].filter(Boolean);
         return { mode, summary: { sections, fileName: names.join(' · ') } };
       }
-      if (mode === 'matrix') {
-        const rows = snap.sheets.find(sheet => sheet.name === snap.activeSheetName).rows;
-        return { mode, summary: {
-          fileName: snap.fileName, rowCount: (snap.params.transpose ? rows.reduce((w, r) => Math.max(w, r.length), 0) : rows.length) - Number(snap.params.headerRows),
-          spectrumCount: snap.params.ys?.length ?? rows.reduce((width, row) => Math.max(width, row.length - 1), 0)
-        } };
-      }
-      const angleOffset = Number(snap.settings?.angleOffset ?? 0);
-      const shiftOffset = Number(snap.settings?.shiftOffset ?? 0);
-      const summary = {
-        fileName: mode === 'raman' ? (snap.rawMatrix.fileName || fallbackName) : (snap.sourceMetadata?.fileName || fallbackName),
-        angleOffset, shiftOffset,
-        calibrated: angleOffset !== 0 || shiftOffset !== 0
-      };
-      if (mode === 'raman') {
-        summary.spectralMode = snap.spectralMode || '';
-        summary.rowCount = snap.rawMatrix.shiftAxis.length;
-        summary.spectrumCount = snap.rawMatrix.spectra.length;
-        summary.peakCount = snap.windows?.length || 0;
-        summary.hasRefMatrix = Boolean(snap.refRawMatrix);
-      } else {
-        summary.pointCount = snap.rawPoints.length;
-      }
-      return { mode, summary };
+      return { mode, summary: {
+        fileName: snap.sourceMetadata?.fileName || fallbackName,
+        angleOffset: Number(snap.settings.angleOffset ?? 0),
+        pointCount: snap.rawPoints.length
+      } };
     }
 
     async makeImportedRecord(payload, meta, fallback, integrityOrigin) {
@@ -1214,7 +1177,7 @@
         note: typeof meta?.note === 'string' ? meta.note : '',
         mode, savedAt: savedAt ? new Date(savedAt).toISOString() : new Date().toISOString(),
         importedAt: new Date().toISOString(),
-        integrityOrigin: meta?.integrityOrigin === 'legacy_unverified' ? 'legacy_unverified' : integrityOrigin,
+        integrityOrigin: integrityOrigin,
         summary, payload,
         payloadSha256: await sha256(JSON.stringify(payload))
       };
@@ -1229,17 +1192,15 @@
       requireValid(files.reduce((sum, file) => sum + file.size, 0) <= MAX_ARCHIVE_BYTES,
         '单批导入超过 128 MiB，请分批导入。');
       const records = [];
-      let legacy = 0;
       for (const file of files) {
         try {
-          const { data, integrity } = await this.checkArchiveEnvelope(await readArchive(file));
-          if (!integrity) legacy++;
+          const data = await this.checkArchiveEnvelope(await readArchive(file));
           if (data.type !== 'polarisview_archive_bundle') {
             const { projectMeta, ...payload } = data;
-            records.push(await this.makeImportedRecord(payload, projectMeta, file.name, integrity ? 'verified_file' : 'legacy_unverified'));
+            records.push(await this.makeImportedRecord(payload, projectMeta, file.name, 'verified_file'));
             continue;
           }
-          requireValid(data.app === 'PolarisView' && data.schemaVersion === 1 && Array.isArray(data.records) &&
+          requireValid(Array.isArray(data.records) &&
             data.count === data.records.length && data.count > 0, '历史库备份包格式或记录数无效。');
           const ids = new Set();
           const imported = [];
@@ -1250,7 +1211,7 @@
             imported.push(await this.makeImportedRecord(row.payload, {
               title: row.title, note: row.note, savedAt: row.savedAt, recordId: row.originId || row.id,
               parentId: row.parentId, integrityOrigin: row.integrityOrigin
-            }, file.name, integrity ? 'verified_file' : 'legacy_unverified'));
+            }, file.name, 'verified_file'));
           }
           const localIds = new Map(data.records.map((row, index) => [row.id, imported[index].id]));
           for (const [index, row] of data.records.entries()) {
@@ -1263,8 +1224,7 @@
       }
       await this.store.addAll(records);
       const warning = await this.refreshAfterCommit();
-      this.announce('已导入历史库 ' + records.length + ' 个项目' +
-        (legacy ? '。其中 ' + legacy + ' 个输入文件来自无校验值的旧归档' : '') + '。' + warning, Boolean(warning));
+      this.announce('已导入历史库 ' + records.length + ' 个项目。' + warning, Boolean(warning));
       return records.length;
     }
 

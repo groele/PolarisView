@@ -591,9 +591,14 @@ class XlsxReader {
         throw new Error('检测到重复横轴 ' + pairs[i].x + '（数据表第 ' + pairs[i - 1].line + ' 与 ' + pairs[i].line + ' 行）。');
       }
     }
-    const shiftList = pairs.map(p => p.x);
-    const shiftAxis = Float64Array.from(shiftList);
-    const spectra = validColIndices.map(c => Float64Array.from(pairs.map(p => p.vals[c])));
+    // Fill final column buffers once. Avoid per-column temporary arrays.
+    const shiftAxis = new Float64Array(pairs.length);
+    const spectra = validColIndices.map(() => new Float64Array(pairs.length));
+    for (let i=0; i<pairs.length; ++i) {
+      const row = pairs[i];
+      shiftAxis[i] = row.x;
+      for (let c=0; c<spectra.length; ++c) spectra[c][i] = row.vals[validColIndices[c]];
+    }
     const columnLabels = validColIndices.map((c, idx) => {
       if (hasHeader && firstRow[c + 1] !== null && firstRow[c + 1] !== undefined && String(firstRow[c + 1]).trim() !== '') {
         return String(firstRow[c + 1]).trim();

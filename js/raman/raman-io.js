@@ -15,6 +15,7 @@ class RamanIoController {
     const files = Array.from(fileList || []);
     if (files.length === 0) return false;
     const importKey = isRef ? 'referenceImportId' : 'primaryImportId';
+    this.jobs?.get(isRef)?.();
     const requestId = ++s[importKey];
     const pendingKey = isRef ? 'pendingReference' : 'pendingPrimary';
     this[pendingKey] = requestId;
@@ -44,15 +45,11 @@ class RamanIoController {
           return { name: file.name, text, source: await this.describeSource(file, buffer, encoding) };
         }));
         if (!canApply()) return false;
-        let matrix;
-        if (items.length === 1) {
-          const { rows, meta } = XlsxReader.parseDelimitedTextWithMeta(items[0].text);
-          matrix = XlsxReader.buildSpectralMatrix(rows, name, meta);
-        } else {
-          if (new Set(items.map(item => item.name)).size !== items.length) {
-            throw new Error('所选文件存在重名，无法追溯合并顺序。');
-          }
-          matrix = XlsxReader.mergeTextFiles(items, isRef ? 'WITec_Ref_Merged' : 'WITec_Merged');
+        if (new Set(items.map(item => item.name)).size !== items.length)
+          throw new Error('所选文件存在重名，无法追溯合并顺序。');
+        const matrix = await this.parseText(items,isRef);
+        if (!canApply()) return false;
+        if (items.length > 1) {
           if (matrix.interpolatedFiles?.length && !window.confirm(
             '横轴网格不一致。将把 ' + matrix.interpolatedFiles.join('、') + ' 线性插值到 ' +
             matrix.interpolationGridSource + ' 的网格。继续导入？'
@@ -80,6 +77,28 @@ class RamanIoController {
     } finally {
       if (this[pendingKey] === requestId) this[pendingKey] = null;
     }
+  }
+
+  parseText(items, isRef) {
+    this.jobs ??= new Map();
+    const button = document.getElementById('pvCancel');
+    return new Promise((resolve,reject)=>{
+      const worker = new Worker('js/raman/parse-worker.js');
+      const finish = (error,matrix) => {
+        worker.terminate();
+        this.jobs.delete(isRef);
+        button.hidden = !this.jobs.size;
+        if (error) reject(new Error(error));
+        else resolve(matrix);
+      };
+      this.jobs.set(isRef,()=>finish('已取消读取'));
+      button.hidden = false;
+      button.onclick = ()=>{ for(const cancel of this.jobs.values()) cancel(); };
+      worker.onmessage = ({data})=>finish(data.error,data.matrix);
+      worker.onerror = e=>finish(e.message || '光谱解析线程启动失败');
+      try { worker.postMessage({items,label:isRef?'WITec_Ref_Merged':'WITec_Merged'}); }
+      catch(error){finish(error.message);}
+    });
   }
 
   get loading() {
@@ -160,7 +179,7 @@ class RamanIoController {
     const polarCfg = s.getPolarConfig();
     const profile = {
       app: 'PolarisView',
-      type: 'witec_rig_profile',
+      type: 'witec_rig_profile', schemaVersion: 10,
       version: window.POLARISVIEW_VERSION,
       exportedAt: new Date().toISOString(),
       settings: {
@@ -201,7 +220,7 @@ class RamanIoController {
     const s = this.studio;
     try {
       const profile = await window.ProjectArchive.readArchive(file);
-      if (profile?.app !== 'PolarisView' || profile.type !== 'witec_rig_profile' || !profile.settings) {
+      if (profile?.app !== 'PolarisView' || profile.type !== 'witec_rig_profile' || profile.schemaVersion !== 10 || !profile.settings) {
         throw new Error('请选择 PolarisView 导出的 WITec 机台配置。');
       }
       window.ProjectArchive.validateSettings(profile.settings);
@@ -219,7 +238,7 @@ class RamanIoController {
       });
       if (!s.rawMatrix && profile.windows?.length) {
         if (!cfg.spectralMode) throw new Error('配置峰位缺少横轴单位，无法存为默认预设。');
-        localStorage.setItem('polarisview_raman_window_preset', JSON.stringify({
+        localStorage.setItem('pv10.raman.windows', JSON.stringify({
           spectralMode: cfg.spectralMode, windows: profile.windows
         }));
       }
@@ -294,8 +313,8 @@ class RamanIoController {
     return {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
-      schemaVersion: s.rawMatrix.plShiftConversion || s.refRawMatrix?.plShiftConversion ? 4 : 3,
-      version: window.POLARISVIEW_VERSION || '9.7.0',
+      schemaVersion: PolarisFormats.revisions.polarisview_raman_snapshot,
+      version: window.POLARISVIEW_VERSION || '10.0.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -348,7 +367,8 @@ class RamanIoController {
 
   restoreSnapshotPayload(snap, fallbackName = 'snapshot_matrix', scope = 'full') {
     const s = this.studio;
-    window.ProjectArchive.validateForRestore(snap, scope);
+    window.ProjectArchive.validateForRestore(snap, scope, true);
+    PolarisFormats.requireSnapshot(snap, true);
     if (snap?.type !== 'polarisview_raman_snapshot') {
       throw new Error('无效的 PolarisView 工程快照文件格式。');
     }

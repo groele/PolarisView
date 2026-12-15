@@ -1,6 +1,6 @@
 /**
  * extension-bridge.js - 浏览器扩展环境适配桥接器
- * 仅向 MV3 Service Worker 注册已激活工作台标签页；早期 Popup 暂存通道已退役，保留空方法以兼容旧调用点。
+ * Register this tab with the extension service worker.
  */
 
 class ExtensionBridge {
@@ -12,10 +12,6 @@ class ExtensionBridge {
     if (!this.isExtensionEnv()) return;
     chrome.runtime.sendMessage({ action: 'dashboard_ready' }).catch(() => {});
   }
-
-  static checkPendingClipboard() {}
-
-  static notifyStateUpdate() {}
 }
 
 if (typeof window !== 'undefined') {

@@ -23,14 +23,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const range = s.spectrumZoomRange ? [s.spectrumZoomRange.min,s.spectrumZoomRange.max] : s.matrix.shiftAxis;
     const crop = (!min.value && !max.value) || (min.valueAsNumber === range[0] && max.valueAsNumber === range.at(-1))
       ? null : [min.valueAsNumber, max.valueAsNumber];
-    const item = { type, version: 1, spectralMode: s.spectralMode, settings: settings(), crop,
+    const item = { type, version: PolarisFormats.recipeVersion, spectralMode: s.spectralMode, settings: settings(), crop,
       windows: s.windows.map(portableWindow) };
     validate(item);
     if (crop) check(crop[0] >= range[0] && crop[1] <= range.at(-1), '裁剪超出有效光谱范围');
     return item;
   }
   function validate(r) {
-    check(r?.type === type && r.version === 1 && r.settings, '请选择 Raman / PL 参数文件或联合参数包');
+    check(r?.type === type && r.version === PolarisFormats.recipeVersion && r.settings, 'Raman / PL 参数无效');
     check(r.spectralMode === s.spectralMode, '横轴类型或单位不一致，请先核对 Raman 位移、波长或能量');
     const cfg = r.settings;
     for (const [key,id] of Object.entries(fields)) {

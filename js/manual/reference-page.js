@@ -36,7 +36,7 @@ async function copyText(text) {
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  localStorage.setItem('manual-theme', theme);
+  localStorage.setItem('pv10.manual-theme', theme);
   const themeButton = $('#themeBtn');
   if (themeButton) themeButton.textContent = theme === 'dark' ? '亮色模式' : '暗色模式';
 }
@@ -46,7 +46,7 @@ function toggleTheme() {
 }
 
 if (!embeddedReference) {
-  const saved = localStorage.getItem('manual-theme');
+  const saved = localStorage.getItem('pv10.manual-theme');
   setTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 }
 

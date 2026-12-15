@@ -28,7 +28,7 @@ if (!candidate) throw new Error('Chrome/Chromium executable not found.');
 const sample = await readFile('Pol.txt', 'utf8');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain' };
 
-const runner = `<!doctype html><meta charset="utf-8"><title>RUNNING</title><style>iframe{width:390px;height:844px;border:0}</style><iframe id="app" src="/index.html"></iframe><pre id="result">RUNNING</pre><script>
+const runner = `<!doctype html><meta charset="utf-8"><title>RUNNING</title><style>iframe{width:390px;height:844px;border:0}</style><iframe id="app" src="/index.html?mode=single"></iframe><pre id="result">RUNNING</pre><script>
 const frame=document.getElementById('app');
 frame.addEventListener('load',async()=>{
   const w=frame.contentWindow,d=frame.contentDocument;
