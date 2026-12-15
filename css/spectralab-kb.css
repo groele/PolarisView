@@ -689,81 +689,423 @@ html[data-theme="dark"] .pv-spectralab .sl-verdict-box.blue {
 }
 
 /* Keep the four instrument readings and the physical scale together. */
-.pv-spectralab-workspace { max-width:1480px; padding:12px 22px 28px; font-variant-numeric:tabular-nums }
-#spectraLabApp {margin:0;min-width:0}
-.sl-ruler-header,.sl-ruler-header nav,.sl-presets {display:flex;align-items:center;gap:10px}
-.sl-ruler-header {flex-wrap:wrap;margin:0 0 11px}
-.sl-ruler-header h1{font-size:18px;margin:0;line-height:1.45;color:var(--sl-text)}
-.sl-ruler-header>span,.sl-presets>span{font-size:12px;white-space:nowrap;color:var(--sl-muted)}
-.sl-ruler-header nav{margin-left:auto;gap:18px;padding-right:12px}
-.sl-ruler-header a{font-size:12px;color:var(--sl-muted);text-decoration:none;font-weight:550}
-.sl-ruler-header a:hover{color:var(--sl-accent);text-decoration:underline}
-.pv-spectralab .sl-card{border-radius:9px;box-shadow:none;padding:14px 16px;margin-bottom:12px;min-width:0}
-.pv-spectralab .sl-instrument{padding-top:0}
-.sl-readings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 -16px 8px;padding:12px 0;border-bottom:1px solid var(--sl-border);background:linear-gradient(105deg,var(--sl-accent-soft),transparent 40%);border-radius:9px 9px 0 0}
-.sl-readings>div{padding-inline:20px;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px 9px;border-right:1px solid var(--sl-border)}
-.sl-readings>div:last-child{border:0}
-.sl-readings>div>span:first-child{grid-column:1/-1;font-size:12px;font-weight:550;color:var(--sl-muted)}
-.sl-readings strong{font-size:clamp(15px,1.32vw,21px);line-height:1.35;letter-spacing:.005em;font-weight:650;overflow-wrap:anywhere}
-.sl-readings .sl-probe-dot{height:9px;width:9px}
-.sl-presets{padding:2px 0 9px;border-bottom:1px solid var(--sl-border)}
-.pv-spectralab .sl-preset-scroll{padding:1px;gap:7px}
-.pv-spectralab .sl-preset-pill{border-radius:6px;background:var(--sl-surface);padding:4px 10px;font:550 12px/1.45 "Segoe UI",sans-serif}
-.pv-spectralab .sl-preset-pill[aria-pressed=true]{border-color:var(--sl-accent);background:var(--sl-accent-soft);color:var(--sl-accent)}
-.pv-spectralab .sl-chart-toolbar{padding:8px 0;border:0;margin:0}
-.pv-spectralab .sl-svg-wrap{padding:0;border-radius:7px;background:linear-gradient(180deg,var(--sl-subtle),var(--sl-surface));scrollbar-width:thin}
-.pv-spectralab #sl_chartSvg{max-width:clamp(950px,136dvh,1370px);margin:auto}
-.pv-spectralab .sl-slider-row{margin-top:8px;padding-top:0;border:0;gap:10px;flex-wrap:wrap}
-.pv-spectralab .sl-slider-row+.sl-slider-row{border-top:1px solid var(--sl-border)}
-.pv-spectralab .sl-btn,.pv-spectralab .sl-select {font-size:12px;border-radius:6px;min-height:30px;max-width:100%}
-.pv-spectralab :focus-visible{outline:2px solid var(--sl-accent);outline-offset:2px}
-.pv-spectralab .sl-panels-grid{gap:12px}
-.pv-spectralab .sl-card-title{font-size:15px;font-weight:650}
-.pv-spectralab .sl-field-box,.pv-spectralab .sl-delta-box,.pv-spectralab .sl-point-card{border-radius:7px;box-shadow:none}
-.pv-spectralab .sl-field-inner input{font-variant-numeric:tabular-nums;font-size:15px}
-@media(max-width:900px){
- .pv-spectralab-workspace{padding:10px}
- .sl-ruler-header nav{display:none}
- .sl-ruler-header>span{margin-right:auto}
- .sl-readings>div{padding-inline:11px}
- .pv-spectralab .sl-chart-actions{flex-wrap:wrap;min-width:0}
- .pv-spectralab .sl-chart-actions label{max-width:100%;min-width:0}
- .pv-spectralab .sl-select{min-width:0}
-}
-@media(max-width:620px){
- .sl-readings{grid-template-columns:1fr 1fr;row-gap:12px;margin-inline:-10px}
- .sl-readings>div:nth-child(2){border-right:0}
- .pv-spectralab .sl-card{padding:10px}
- .pv-spectralab .sl-instrument{padding-top:0}
- .pv-spectralab .sl-panels-grid,.pv-spectralab .sl-quick-ref-grid{grid-template-columns:minmax(0,1fr)}
- .pv-spectralab .sl-chart-actions label span{display:none}
- .pv-spectralab .sl-slider-row input[type=range]{min-width:80px}
- .pv-spectralab .sl-slide-row,.pv-spectralab .sl-card{overflow-x:auto}
- .sl-ruler-header{gap:7px}
- .sl-ruler-header>span{flex-basis:55%}
+.pv-spectralab-page {
+  background:
+    radial-gradient(1200px 420px at 50% -120px, color-mix(in srgb, var(--accent, #2563eb) 7%, transparent), transparent 72%),
+    var(--bg-app, #f2f5f9);
 }
 
-
-.pv-spectralab #sl_markerPackSelect{width:auto;flex:1;min-width:160px}
-@media(max-width:620px){.pv-spectralab #sl_markerPackSelect{width:100%;flex-basis:100%}}
-
-.pv-spectralab #sl_ramanLaser{width:auto;max-width:55%}
-.pv-spectralab #sl_selectShiftUnit{width:65%}
-.pv-spectralab .sl-field-inner input,.pv-spectralab .sl-point-card input{padding:4px 6px;min-height:31px;line-height:1.4}
-.pv-spectralab .sl-field-inner input:invalid{outline:2px solid var(--danger)}
-.pv-spectralab .sl-direct{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sl-muted)}
-.pv-spectralab #sl_quickNm{width:116px;padding:4px 8px;border-radius:6px;background:var(--sl-input);font:600 13px/1.5 var(--sl-mono);color:var(--sl-text);border:1px solid var(--sl-border-strong)}
-html[data-theme=dark] .pv-spectralab :is(.sl-preset-pill[aria-pressed=true],.sl-band-tag,.sl-btn-active){color:#a8cbff}
-@media(max-width:620px){
- .pv-spectralab :is(.sl-fields-grid,.sl-delta-grid,.sl-derived-grid){grid-template-columns:minmax(0,1fr)}
- .pv-spectralab .sl-field-box.sl-field-wide{grid-column:1/-1}
- .pv-spectralab .sl-field-wide .sl-field-inner{flex-wrap:wrap}
- .pv-spectralab #sl_inp_raman{flex:1;min-width:90px}
- .pv-spectralab .sl-slider-row input[type=range]{order:3;flex-basis:100%}
+html[data-theme="dark"] .pv-spectralab-page {
+  background:
+    radial-gradient(1200px 420px at 50% -120px, rgba(59, 130, 246, 0.11), transparent 72%),
+    var(--bg-app, #111923);
 }
 
-#sl_markerList { display: flex; flex-wrap: wrap; gap: 3px; max-height: 90px; overflow: auto; }
-#sl_markerList button { border: 1px solid var(--border-subtle,#94a3b8); background: transparent; color: inherit; border-radius: 5px; padding: 4px 7px; cursor: pointer; }
-#sl_markerList [aria-pressed=true] { color: white; background: #1d4ed8; }
-#sl_markerList button:nth-child(even) { margin-right: 6px; }
+.pv-spectralab-workspace {
+  max-width: 1680px;
+  padding: 14px 24px 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+#spectraLabApp {
+  margin: 0;
+  min-width: 0;
+}
+
+.sl-ruler-header,
+.sl-ruler-header nav,
+.sl-presets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sl-ruler-header {
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 2px 2px 10px;
+  border-bottom: 1px solid var(--sl-border);
+}
+
+.sl-ruler-header h1 {
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  margin: 0;
+  line-height: 1.3;
+  color: var(--sl-text);
+}
+
+.sl-ruler-header > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--sl-accent) 24%, transparent);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.sl-presets > span {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--sl-muted);
+}
+
+.sl-ruler-header nav {
+  margin-left: auto;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.sl-ruler-header a {
+  font-size: 12px;
+  color: var(--sl-muted);
+  text-decoration: none;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sl-ruler-header a:hover {
+  color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+  text-decoration: none;
+}
+
+.pv-spectralab .sl-card {
+  border-radius: 12px;
+  border: 1px solid var(--sl-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  min-width: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+html[data-theme="dark"] .pv-spectralab .sl-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 10px 28px -14px rgba(0, 0, 0, 0.48);
+}
+
+.pv-spectralab .sl-instrument {
+  padding-top: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.pv-spectralab .sl-instrument::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--sl-probe-color), color-mix(in srgb, var(--sl-accent) 65%, var(--sl-probe-color)) 55%, transparent 100%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.sl-readings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 -18px 10px;
+  padding: 15px 0 13px;
+  border-bottom: 1px solid var(--sl-border);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--sl-probe-color) 9%, var(--sl-surface)), var(--sl-surface) 44%, color-mix(in srgb, var(--sl-subtle) 55%, var(--sl-surface)));
+  border-radius: 12px 12px 0 0;
+}
+
+.sl-readings > div {
+  padding-inline: 22px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 3px 10px;
+  border-right: 1px solid var(--sl-border);
+}
+
+.sl-readings > div:last-child {
+  border: 0;
+}
+
+.sl-readings > div > span:first-child {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--sl-muted);
+}
+
+.sl-readings strong {
+  font-family: var(--sl-mono);
+  font-size: clamp(17px, 1.48vw, 23px);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  font-weight: 750;
+  color: var(--sl-text);
+  overflow-wrap: anywhere;
+}
+
+.sl-readings .sl-probe-dot {
+  height: 11px;
+  width: 11px;
+  border-width: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sl-probe-color) 22%, transparent), 0 0 12px var(--sl-probe-color);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sl-presets {
+  padding: 2px 0 11px;
+  border-bottom: 1px solid var(--sl-border);
+}
+
+.pv-spectralab .sl-preset-scroll {
+  padding: 2px 1px;
+  gap: 7px;
+}
+
+.pv-spectralab .sl-preset-pill {
+  border-radius: 999px;
+  background: var(--sl-subtle);
+  border: 1px solid var(--sl-border);
+  padding: 4px 11px;
+  font: 600 12px/1.4 var(--sl-mono);
+  transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pv-spectralab .sl-preset-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+  color: var(--sl-accent);
+}
+
+.pv-spectralab .sl-preset-pill[aria-pressed=true] {
+  border-color: var(--sl-accent);
+  background: var(--sl-accent-soft);
+  color: var(--sl-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sl-accent) 25%, transparent);
+}
+
+.pv-spectralab .sl-chart-toolbar {
+  padding: 10px 0;
+  border: 0;
+  margin: 0;
+}
+
+.pv-spectralab .sl-band-tag {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sl-probe-color) 13%, var(--sl-surface));
+  color: var(--sl-text);
+  border: 1px solid color-mix(in srgb, var(--sl-probe-color) 42%, var(--sl-border));
+}
+
+.pv-spectralab .sl-svg-wrap {
+  padding: 10px 12px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--sl-border);
+  background:
+    radial-gradient(640px 180px at 50% 56%, color-mix(in srgb, var(--sl-probe-color) 5%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--sl-subtle) 65%, var(--sl-surface)), var(--sl-surface));
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+  scrollbar-width: thin;
+}
+
+html[data-theme="dark"] .pv-spectralab .sl-svg-wrap {
+  background:
+    radial-gradient(640px 180px at 50% 56%, color-mix(in srgb, var(--sl-probe-color) 9%, transparent), transparent 72%),
+    linear-gradient(180deg, #121b27, #172231);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.pv-spectralab #sl_chartSvg {
+  max-width: 1520px;
+  margin: auto;
+}
+
+.pv-spectralab .sl-slider-row {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--sl-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sl-subtle) 58%, var(--sl-surface));
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pv-spectralab .sl-slider-row + .sl-slider-row {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--sl-border);
+  background: transparent;
+}
+
+.pv-spectralab .sl-slider-row input[type="range"] {
+  height: 7px;
+  accent-color: var(--sl-accent);
+}
+
+.pv-spectralab .sl-btn,
+.pv-spectralab .sl-select {
+  font-size: 12px;
+  border-radius: 7px;
+  min-height: 31px;
+  max-width: 100%;
+}
+
+.pv-spectralab .sl-btn-primary {
+  box-shadow: 0 1px 2px rgba(21, 93, 191, 0.25);
+}
+
+.pv-spectralab .sl-scale-group {
+  border-radius: 7px;
+  padding: 2px;
+  background: var(--sl-subtle);
+  border: 1px solid var(--sl-border);
+  gap: 2px;
+}
+
+.pv-spectralab .sl-scale-group .sl-btn {
+  border-radius: 5px;
+  min-height: 25px;
+  padding: 0 10px;
+  background: transparent;
+}
+
+.pv-spectralab .sl-scale-group .sl-btn.sl-btn-active {
+  background: var(--sl-surface);
+  color: var(--sl-accent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.pv-spectralab :focus-visible {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 2px;
+}
+
+.pv-spectralab .sl-panels-grid {
+  gap: 14px;
+}
+
+.pv-spectralab .sl-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.pv-spectralab .sl-field-box,
+.pv-spectralab .sl-delta-box,
+.pv-spectralab .sl-point-card {
+  border-radius: 8px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--sl-subtle) 62%, var(--sl-surface));
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pv-spectralab .sl-field-box:hover,
+.pv-spectralab .sl-point-card:hover {
+  border-color: var(--sl-border-strong);
+}
+
+.pv-spectralab .sl-field-box:focus-within,
+.pv-spectralab .sl-point-card:focus-within {
+  background: var(--sl-surface);
+  border-color: var(--sl-accent);
+  box-shadow: 0 0 0 3px var(--sl-accent-soft);
+}
+
+.pv-spectralab .sl-field-inner input {
+  font-variant-numeric: tabular-nums;
+  font-size: 15.5px;
+}
+
+.pv-spectralab .sl-derived-grid {
+  background: color-mix(in srgb, var(--sl-subtle) 40%, var(--sl-surface));
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.pv-spectralab .sl-derived-grid > div {
+  padding-right: 8px;
+}
+
+.pv-spectralab .sl-verdict-box {
+  border-radius: 10px;
+  padding: 12px 15px;
+}
+
+.sl-ref-table {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--sl-border);
+}
+
+.sl-ref-table th {
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--sl-subtle) 80%, var(--sl-surface));
+}
+
+.sl-ref-table td {
+  padding: 7.5px 10px;
+}
+
+.sl-ref-table tbody tr:hover {
+  background: color-mix(in srgb, var(--sl-accent-soft) 55%, transparent);
+}
+
+.sl-ref-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .pv-spectralab-workspace { padding: 10px; }
+  .sl-ruler-header nav { display: none; }
+  .sl-ruler-header > span { margin-right: auto; }
+  .sl-readings > div { padding-inline: 11px; }
+  .pv-spectralab .sl-chart-actions { flex-wrap: wrap; min-width: 0; }
+  .pv-spectralab .sl-chart-actions label { max-width: 100%; min-width: 0; }
+  .pv-spectralab .sl-select { min-width: 0; }
+}
+
+@media (max-width: 620px) {
+  .sl-readings { grid-template-columns: 1fr 1fr; row-gap: 12px; margin-inline: -10px; }
+  .sl-readings > div:nth-child(2) { border-right: 0; }
+  .pv-spectralab .sl-card { padding: 10px; }
+  .pv-spectralab .sl-instrument { padding-top: 0; }
+  .pv-spectralab .sl-panels-grid, .pv-spectralab .sl-quick-ref-grid { grid-template-columns: minmax(0, 1fr); }
+  .pv-spectralab .sl-chart-actions label span { display: none; }
+  .pv-spectralab .sl-slider-row input[type=range] { min-width: 80px; }
+  .pv-spectralab .sl-slide-row, .pv-spectralab .sl-card { overflow-x: auto; }
+  .sl-ruler-header { gap: 7px; }
+  .sl-ruler-header > span { flex-basis: 55%; }
+}
+
+.pv-spectralab #sl_markerPackSelect { width: auto; flex: 1; min-width: 160px; }
+@media (max-width: 620px) { .pv-spectralab #sl_markerPackSelect { width: 100%; flex-basis: 100%; } }
+
+.pv-spectralab #sl_ramanLaser { width: auto; max-width: 55%; }
+.pv-spectralab #sl_selectShiftUnit { width: 65%; }
+.pv-spectralab .sl-field-inner input, .pv-spectralab .sl-point-card input { padding: 4px 6px; min-height: 31px; line-height: 1.4; }
+.pv-spectralab .sl-field-inner input:invalid { outline: 2px solid var(--danger); }
+.pv-spectralab .sl-direct { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--sl-muted); }
+.pv-spectralab #sl_quickNm { width: 116px; padding: 4px 9px; border-radius: 7px; background: var(--sl-input); font: 700 13px/1.5 var(--sl-mono); color: var(--sl-text); border: 1px solid var(--sl-border-strong); }
+html[data-theme=dark] .pv-spectralab :is(.sl-preset-pill[aria-pressed=true], .sl-band-tag, .sl-btn-active) { color: #a8cbff; }
+html[data-theme=dark] .pv-spectralab .sl-band-tag { color: #e2eaf3; }
+@media (max-width: 620px) {
+  .pv-spectralab :is(.sl-fields-grid, .sl-delta-grid, .sl-derived-grid) { grid-template-columns: minmax(0, 1fr); }
+  .pv-spectralab .sl-field-box.sl-field-wide { grid-column: 1 / -1; }
+  .pv-spectralab .sl-field-wide .sl-field-inner { flex-wrap: wrap; }
+  .pv-spectralab #sl_inp_raman { flex: 1; min-width: 90px; }
+  .pv-spectralab .sl-slider-row input[type=range] { order: 3; flex-basis: 100%; }
+}
+
+#sl_markerList { display: flex; flex-wrap: wrap; gap: 5px; max-height: 90px; overflow: auto; }
+#sl_markerList button { border: 1px solid var(--sl-border-strong, #cbd5e1); background: var(--sl-surface, transparent); color: inherit; border-radius: 6px; padding: 3px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+#sl_markerList button:hover { border-color: var(--sl-accent); background: var(--sl-accent-soft); }
+#sl_markerList [aria-pressed=true] { color: #ffffff; background: var(--sl-accent, #1d4ed8); border-color: var(--sl-accent, #1d4ed8); }
+#sl_markerList button:nth-child(even) { margin-right: 4px; }
 input[aria-invalid=true] { outline: 2px solid #dc2626; }
