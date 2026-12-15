@@ -308,7 +308,7 @@
           txt.setAttribute('fill', dark ? '#c084fc' : '#9333ea');
           txt.setAttribute('font-size', '10');
           txt.setAttribute('font-weight', '900');
-          txt.setAttribute('font-family', 'monospace');
+          txt.setAttribute('font-family', 'Segoe UI, Microsoft YaHei UI, sans-serif');
           txt.setAttribute('letter-spacing', '0.08em');
           txt.textContent = '紫外 UV';
           gBand.appendChild(txt);
@@ -368,7 +368,7 @@
           txt.setAttribute('fill', dark ? '#f87171' : '#dc2626');
           txt.setAttribute('font-size', '10');
           txt.setAttribute('font-weight', '900');
-          txt.setAttribute('font-family', 'monospace');
+          txt.setAttribute('font-family', 'Segoe UI, Microsoft YaHei UI, sans-serif');
           txt.setAttribute('letter-spacing', '0.08em');
           txt.textContent = '红外 IR';
           gBand.appendChild(txt);
@@ -440,8 +440,8 @@
             txt.setAttribute('y', yPos - 8);
             txt.setAttribute('text-anchor', 'middle');
             txt.setAttribute('font-size', '11');
-            txt.setAttribute('font-family', 'monospace');
-            txt.setAttribute('font-weight', '700');
+            txt.setAttribute('font-family', 'Segoe UI, Microsoft YaHei UI, sans-serif');
+            txt.setAttribute('font-weight', '500');
             txt.setAttribute('fill', textColor);
             txt.textContent = formatFn(val);
             g.appendChild(txt);
@@ -491,8 +491,8 @@
         txt.setAttribute('y', yWl + 18);
         txt.setAttribute('text-anchor', 'middle');
         txt.setAttribute('font-size', '10');
-        txt.setAttribute('font-family', 'monospace');
-        txt.setAttribute('font-weight', '700');
+        txt.setAttribute('font-family', 'Segoe UI, Microsoft YaHei UI, sans-serif');
+        txt.setAttribute('font-weight', '500');
         txt.setAttribute('fill', textColor);
         txt.textContent = val >= 10000 ? `${(val / 1000).toFixed(1)}k` : `${val}`;
         gWl.appendChild(txt);
@@ -568,6 +568,8 @@
     const x = wlToX(Math.max(state.rangeMin, Math.min(state.rangeMax, wl)));
     byId('sl_probeLaserGlow').setAttribute('x1', x);
     byId('sl_probeLaserGlow').setAttribute('x2', x);
+    byId('sl_probeLaserCore').setAttribute('stroke',
+      document.documentElement.dataset.theme === 'dark' ? '#e2e8f0' : '#435774');
     byId('sl_probeLaserCore').setAttribute('x1', x);
     byId('sl_probeLaserCore').setAttribute('x2', x);
     byId('sl_reticleGroup').setAttribute('transform', `translate(${x}, 265)`);
@@ -581,6 +583,7 @@
 
     byId('sl_probeHudVal').textContent = wl >= 1000 ? `${wl.toFixed(2)} nm (${(wl / 1000).toFixed(4)} μm)` : `${wl.toFixed(2)} nm`;
     byId('sl_probeBandTag').textContent = getBandClassification(wl).name;
+    if (!isDragging && window.innerWidth < 960) requestAnimationFrame(revealProbe);
 
     const safeX = Math.max(X_START + 38, Math.min(X_END - 38, x));
     for (const axis of ['Energy','Wn','Freq','Wl']) {
@@ -916,6 +919,18 @@
 
   const hitArea = byId('sl_interactionHitArea');
   let isDragging = false;
+  // Keep the current reading visible when the ruler is wider than its viewport.
+  const viewport = svgRoot.parentElement;
+  function revealProbe() {
+    if (isDragging || viewport.scrollWidth <= viewport.clientWidth) return;
+    const bounds = viewport.getBoundingClientRect();
+    const probe = byId('sl_reticleGroup').getBoundingClientRect();
+    const offset = probe.left + probe.width / 2 - bounds.left;
+    if (offset < 55 || offset > bounds.width - 55) {
+      viewport.scrollLeft += offset - bounds.width / 2;
+    }
+  }
+  new ResizeObserver(revealProbe).observe(viewport);
   function handleDrag(clientX) {
     const pt = svgRoot.createSVGPoint();
     pt.x = clientX;

@@ -305,7 +305,7 @@
   border: 1px solid var(--sl-border);
   padding: 8px;
   user-select: none;
-  touch-action: pan-y;
+  touch-action: auto;
 }
 
 .pv-spectralab #sl_chartSvg {
@@ -728,24 +728,17 @@ html[data-theme="dark"] .pv-spectralab-page {
 }
 
 .sl-ruler-header h1 {
-  font-size: 19px;
-  font-weight: 750;
+  font-size: 23px;
+  font-weight: 700;
   letter-spacing: -0.02em;
   margin: 0;
   line-height: 1.3;
   color: var(--sl-text);
 }
 
-.sl-ruler-header > span {
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--sl-accent);
-  background: var(--sl-accent-soft);
-  border: 1px solid color-mix(in srgb, var(--sl-accent) 24%, transparent);
-  padding: 2px 9px;
-  border-radius: 999px;
-}
+.sl-intro { margin-right: auto; }
+.sl-intro p { margin: 4px 0 0; font-size: 13px; color: var(--sl-muted); }
+.sl-band-info { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--sl-muted); font-size: 12px; }
 
 .sl-presets > span {
   font-size: 12px;
@@ -796,63 +789,57 @@ html[data-theme="dark"] .pv-spectralab .sl-card {
   position: relative;
 }
 
-.pv-spectralab .sl-instrument::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--sl-probe-color), color-mix(in srgb, var(--sl-accent) 65%, var(--sl-probe-color)) 55%, transparent 100%);
-  opacity: 0.9;
-  pointer-events: none;
-}
-
 .sl-readings {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0 -18px 10px;
-  padding: 15px 0 13px;
-  border-bottom: 1px solid var(--sl-border);
-  background: linear-gradient(105deg, color-mix(in srgb, var(--sl-probe-color) 9%, var(--sl-surface)), var(--sl-surface) 44%, color-mix(in srgb, var(--sl-subtle) 55%, var(--sl-surface)));
-  border-radius: 12px 12px 0 0;
+  padding: 18px 0;
+  background: #12243c;
+  font-variant-numeric: tabular-nums;
 }
 
 .sl-readings > div {
-  padding-inline: 22px;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: minmax(0, max-content) auto;
   align-items: center;
-  gap: 3px 10px;
-  border-right: 1px solid var(--sl-border);
+  justify-content: start;
+  gap: 4px 12px;
+  padding-inline: clamp(14px, 2vw, 34px);
+  border-right: 1px solid #ffffff29;
 }
 
-.sl-readings > div:last-child {
-  border: 0;
-}
+.sl-readings > div:last-child { border: none; }
+.sl-readings > div:nth-child(1) { --reading: #ffcb62; }
+.sl-readings > div:nth-child(2) { --reading: #93c5fd; }
+.sl-readings > div:nth-child(3) { --reading: #5ce1bb; }
+.sl-readings > div:nth-child(4) { --reading: #ccbaff; }
 
 .sl-readings > div > span:first-child {
   grid-column: 1 / -1;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--sl-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #c9d7e8;
+  font-size: 12px;
 }
-
+.sl-readings > div > span:first-child::before {
+  content: "";
+  width: 12px;
+  height: 3px;
+  background: var(--reading);
+  border-radius: 2px;
+}
 .sl-readings strong {
-  font-family: var(--sl-mono);
-  font-size: clamp(17px, 1.48vw, 23px);
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-  font-weight: 750;
-  color: var(--sl-text);
+  font: 600 clamp(16px, 1.7vw, 26px)/1.25 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
+  color: #f7fbff;
   overflow-wrap: anywhere;
 }
-
 .sl-readings .sl-probe-dot {
   height: 11px;
   width: 11px;
-  border-width: 2px;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sl-probe-color) 22%, transparent), 0 0 12px var(--sl-probe-color);
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+  border: 1px solid #ffffffa6;
 }
 
 .sl-presets {
@@ -866,11 +853,11 @@ html[data-theme="dark"] .pv-spectralab .sl-card {
 }
 
 .pv-spectralab .sl-preset-pill {
-  border-radius: 999px;
-  background: var(--sl-subtle);
+  border-radius: 6px;
+  background: var(--sl-surface);
   border: 1px solid var(--sl-border);
   padding: 4px 11px;
-  font: 600 12px/1.4 var(--sl-mono);
+  font: 600 12px/1.5 "Segoe UI", sans-serif;
   transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -898,7 +885,7 @@ html[data-theme="dark"] .pv-spectralab .sl-card {
   font-size: 12px;
   font-weight: 700;
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--sl-probe-color) 13%, var(--sl-surface));
   color: var(--sl-text);
   border: 1px solid color-mix(in srgb, var(--sl-probe-color) 42%, var(--sl-border));
@@ -908,23 +895,22 @@ html[data-theme="dark"] .pv-spectralab .sl-card {
   padding: 10px 12px 6px;
   border-radius: 10px;
   border: 1px solid var(--sl-border);
-  background:
-    radial-gradient(640px 180px at 50% 56%, color-mix(in srgb, var(--sl-probe-color) 5%, transparent), transparent 72%),
-    linear-gradient(180deg, color-mix(in srgb, var(--sl-subtle) 65%, var(--sl-surface)), var(--sl-surface));
-  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+  background: var(--sl-surface);
   scrollbar-width: thin;
 }
-
-html[data-theme="dark"] .pv-spectralab .sl-svg-wrap {
-  background:
-    radial-gradient(640px 180px at 50% 56%, color-mix(in srgb, var(--sl-probe-color) 9%, transparent), transparent 72%),
-    linear-gradient(180deg, #121b27, #172231);
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+.pv-spectralab .sl-svg-wrap:focus-visible {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 2px;
 }
-
 .pv-spectralab #sl_chartSvg {
-  max-width: 1520px;
+  max-width: clamp(1180px, calc((100vh - 365px) * 2.444), 1350px);
   margin: auto;
+}
+/* Drag inside the plot, swipe its header to pan the ruler on touchscreens. */
+#sl_interactionHitArea { touch-action: pan-y; }
+@media (max-width: 900px) {
+  .pv-spectralab .sl-svg-wrap { padding: 0; }
+  .pv-spectralab #sl_chartSvg { min-width: 985px; }
 }
 
 .pv-spectralab .sl-slider-row {
@@ -1064,7 +1050,7 @@ html[data-theme="dark"] .pv-spectralab .sl-svg-wrap {
 @media (max-width: 900px) {
   .pv-spectralab-workspace { padding: 10px; }
   .sl-ruler-header nav { display: none; }
-  .sl-ruler-header > span { margin-right: auto; }
+  .sl-intro { flex: 1 1 320px; }
   .sl-readings > div { padding-inline: 11px; }
   .pv-spectralab .sl-chart-actions { flex-wrap: wrap; min-width: 0; }
   .pv-spectralab .sl-chart-actions label { max-width: 100%; min-width: 0; }
@@ -1081,7 +1067,14 @@ html[data-theme="dark"] .pv-spectralab .sl-svg-wrap {
   .pv-spectralab .sl-slider-row input[type=range] { min-width: 80px; }
   .pv-spectralab .sl-slide-row, .pv-spectralab .sl-card { overflow-x: auto; }
   .sl-ruler-header { gap: 7px; }
-  .sl-ruler-header > span { flex-basis: 55%; }
+  .sl-intro { flex-basis: 100%; margin-bottom: 4px; }
+  .sl-intro p { font-size: 12px; }
+  .sl-band-info { width: 100%; justify-content: space-between; }
+  .pv-spectralab .sl-chart-actions { gap: 6px; }
+  .pv-spectralab .sl-chart-actions label,
+  .pv-spectralab #sl_domainSelect { width: 100%; }
+  .pv-spectralab .sl-chart-actions { width: 100%; }
+  #sl_toggleRailBtn { margin-left: auto; }
 }
 
 .pv-spectralab #sl_markerPackSelect { width: auto; flex: 1; min-width: 160px; }
