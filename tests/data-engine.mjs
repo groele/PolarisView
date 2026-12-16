@@ -182,6 +182,12 @@ assert.ok(bgAfterNorm.baseline && bgAfterNorm.baseline[0].every(v => Math.abs(v 
   close(repaired[30], (peak[29] + peak[31])/2);
   assert.equal(repaired[29], peak[29]);
   assert.equal(repaired[31], peak[31]);
+  // Multi-pixel cliff-edge cosmic ray (3 pixels) should be repaired while resolved Gaussian peak stays intact
+  const withMultiSpike = peak.slice();
+  withMultiSpike[20] += 220; withMultiSpike[21] += 950; withMultiSpike[22] += 440;
+  const repairedMulti = outliers.despikeColumn(withMultiSpike, axis, 'whitaker', 6, 3, 1, 'linear');
+  for (const idx of [20, 21, 22]) close(repairedMulti[idx], peak[idx], 0.25);
+  close(repairedMulti[50], peak[50]);
   for (const segments of [1, 3]) {
     const bg = baseline.estimateBaselineCurve(peak, axis, 'rubberband', segments);
     seq(baseline.estimateBaselineCurve(peak.toReversed(), axis.toReversed(), 'rubberband', segments).reverse(), bg);

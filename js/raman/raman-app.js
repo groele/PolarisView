@@ -549,9 +549,9 @@ class RamanStudioApp {
       sheetNames.push(sh.name);
       sheetsMap[sh.name] = sh.rows;
     }
-    const defaultSheet = sheetNames.find(n => /^Processed_Spectrum_Matrix$/i.test(n))
-      || sheetNames.find(n => /^Group_1$/i.test(n))
+    const defaultSheet = sheetNames.find(n => /^Group_1$/i.test(n))
       || sheetNames.find(n => /^Groups_Mean_Matrix$/i.test(n))
+      || sheetNames.find(n => /^Processed_Spectrum_Matrix$/i.test(n))
       || sheetNames[0];
     const groupTag = sheetNames.filter(n => /^(Group_\d+|Groups_Mean_Matrix)$/i.test(n)).join(' / ');
     const laserInput = Number(document.getElementById('ramanPlExcitationNm')?.value);

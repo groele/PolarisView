@@ -136,6 +136,37 @@
       const local = y[lo] + (y[hi]-y[lo]) * (i-lo) / (hi-lo);
       if (Math.sign(rise) * (y[i] - local) > limit / Math.SQRT2) mask[i] = 1;
     }
+    // Also detect narrow multi-pixel cliff-edge cosmic rays (2..4 pixels) with flat outer flanks.
+    const maxSpan = Math.max(2, Math.min(4, radius + 1));
+    for (let L = 2; L < n - 3; L++) {
+      if (mask[L]) continue;
+      const entry = d[L - 1] - center;
+      if (Math.abs(entry) <= limit) continue;
+      const sign = Math.sign(entry);
+      // Require flat outer left flank so resolved peaks with broad shoulders are excluded.
+      if (Math.abs(d[L - 2] - center) >= 0.25 * Math.abs(entry)) continue;
+      for (let w = 2; w <= maxSpan && L + w - 1 < n - 2; w++) {
+        const R = L + w - 1;
+        const exit = d[R] - center;
+        if (Math.sign(exit) !== -sign || Math.abs(exit) <= limit) continue;
+        if (Math.abs(d[R + 1] - center) >= 0.25 * Math.abs(exit)) continue;
+        const aL = L - 1, aR = R + 1;
+        const edgeJump = Math.min(Math.abs(entry), Math.abs(exit));
+        let allElevated = true;
+        let maxExcess = 0;
+        for (let k = L; k <= R; k++) {
+          const base = y[aL] + (y[aR] - y[aL]) * (k - aL) / (aR - aL);
+          const exc = sign * (y[k] - base);
+          if (!(exc > Math.max(limit * 0.5, 0.35 * edgeJump))) { allElevated = false; break; }
+          if (exc > maxExcess) maxExcess = exc;
+        }
+        if (allElevated && maxExcess > limit) {
+          for (let k = L; k <= R; k++) mask[k] = 1;
+          L = R;
+          break;
+        }
+      }
+    }
     return mask;
   }
 

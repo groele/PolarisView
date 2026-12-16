@@ -452,13 +452,22 @@ class RamanEngine {
   }
 
   /**
-   * Non-destructive cross-angle cosmic ray spike removal for polarized Raman matrices.
+   * Non-destructive cross-angle cosmic ray spike removal for polarized Raman/PL matrices.
+   * Detects both single-pixel and multi-pixel (charge-blooming) CCD cosmic rays while
+   * preserving genuine polarized spectral peaks and masked Rayleigh regions.
    */
   static removeCosmicRays(matrix, options = {}) {
     if (!matrix || !matrix.spectra || matrix.spectra.length < 3) {
       return { matrix, repairedPixels: 0, affectedSpectra: 0 };
     }
-    const { sigmaThreshold = 10, minAbsJump = 40, rayleighEnabled = true, rayleighMin = -50, rayleighMax = 50 } = options;
+    const {
+      sigmaThreshold = 8,
+      minAbsJump = 30,
+      maxSpikeWidth = 6,
+      rayleighEnabled = true,
+      rayleighMin = -50,
+      rayleighMax = 50
+    } = options;
     const inMask = (x) => rayleighEnabled && x >= rayleighMin && x <= rayleighMax;
     const { shiftAxis, spectra } = matrix;
     const nRows = shiftAxis.length;
@@ -468,19 +477,20 @@ class RamanEngine {
     let repairedPixels = 0;
     let affectedSpectra = 0;
     const diffBuf = new Float64Array(nRows);
+    const nbrBuf = new Float64Array(nRows);
 
     for (let s = 0; s < nSpec; s++) {
-      const prev = spectra[s === 0 ? 1 : s - 1];
-      const next = spectra[s === nSpec - 1 ? nSpec - 2 : s + 1];
+      const prev = spectra[s === 0 ? 1 : (s === nSpec - 1 ? Math.max(0, nSpec - 3) : s - 1)];
+      const next = spectra[s === 0 ? Math.min(2, nSpec - 1) : (s === nSpec - 1 ? nSpec - 2 : s + 1)];
       const cur = spectra[s];
       const deviations = [];
 
       for (let r = 0; r < nRows; r++) {
         const nbr = 0.5 * (prev[r] + next[r]);
+        nbrBuf[r] = nbr;
         const d = cur[r] - nbr;
         diffBuf[r] = d;
-        const x = shiftAxis[r];
-        if (!inMask(x)) deviations.push(d);
+        if (!inMask(shiftAxis[r])) deviations.push(d);
       }
       if (deviations.length < 10) continue;
       // Remove a constant angle-to-angle background before estimating scatter.
@@ -492,25 +502,78 @@ class RamanEngine {
       for (let k = 0; k < deviations.length; k++) deviations[k] = Math.abs(deviations[k] - offset);
       const robustSigma = 1.482602218505602 * median();
       const threshCross = Math.max(minAbsJump, sigmaThreshold * robustSigma);
+      const threshWing = Math.max(minAbsJump * 0.35, Math.max(4, sigmaThreshold * 0.45) * robustSigma);
       const threshLocal = Math.max(minAbsJump * 0.6, (sigmaThreshold * 0.6) * robustSigma);
+      const persistentPeakFloor = Math.max(15, 4 * robustSigma);
 
       let specHit = false;
-      for (let r = 2; r < nRows - 2; r++) {
-        const x = shiftAxis[r];
-        if (inMask(x) || inMask(shiftAxis[r-1]) || inMask(shiftAxis[r+1]) ||
-            inMask(shiftAxis[r-2]) || inMask(shiftAxis[r+2])) continue;
-        if (diffBuf[r] - offset > threshCross && PolarisNumerics.isolatedSpike(diffBuf, r)) {
-          const u = (x - shiftAxis[r-2]) / (shiftAxis[r+2] - shiftAxis[r-2]);
-          const localBase = (1-u) * cur[r-2] + u * cur[r+2];
-          if (cur[r] - localBase > threshLocal) {
-            // Preserve this angle's local offset from neighbouring spectra.
-            const t = (x - shiftAxis[r-1]) / (shiftAxis[r+1] - shiftAxis[r-1]);
-            const correction = diffBuf[r] - ((1-t) * diffBuf[r-1] + t * diffBuf[r+1]);
-            if (!(correction > threshLocal)) continue;
-            cleaned[s][r] = cur[r] - correction;
-            repairedPixels++;
-            specHit = true;
+      let r = 2;
+      while (r < nRows - 2) {
+        if (diffBuf[r] - offset > threshCross) {
+          // Expand contiguous elevated cluster to capture multi-pixel CCD charge blooming.
+          let L = r;
+          while (L > 1 && (diffBuf[L - 1] - offset) > threshWing) L--;
+          let R = r;
+          while (R < nRows - 2 && (diffBuf[R + 1] - offset) > threshWing) R++;
+          const width = R - L + 1;
+          const nextR = R + 1;
+
+          if (width <= maxSpikeWidth && L >= 2 && R <= nRows - 3) {
+            let touchesMask = false;
+            for (let k = L - 2; k <= R + 2; k++) {
+              if (inMask(shiftAxis[k])) { touchesMask = true; break; }
+            }
+            if (!touchesMask) {
+              const aL = L - 1;
+              const aR = R + 1;
+              const oL = L - 2;
+              const oR = R + 2;
+              let rPeak = L;
+              let peakDiff = diffBuf[L] - offset;
+              for (let k = L + 1; k <= R; k++) {
+                const dk = diffBuf[k] - offset;
+                if (dk > peakDiff) { peakDiff = dk; rPeak = k; }
+              }
+
+              const flankMax = Math.max(diffBuf[aL] - offset, diffBuf[aR] - offset);
+              const outerMax = Math.max(Math.abs(diffBuf[oL] - offset), Math.abs(diffBuf[oR] - offset));
+              const sharpCliff = width === 1
+                ? PolarisNumerics.isolatedSpike(diffBuf, L)
+                : (flankMax < 0.25 * peakDiff && outerMax < 0.25 * peakDiff);
+
+              if (sharpCliff) {
+                const span = shiftAxis[aR] - shiftAxis[aL];
+                const tPeak = span !== 0 ? (shiftAxis[rPeak] - shiftAxis[aL]) / span : (rPeak - aL) / (aR - aL);
+                const curBase = (1 - tPeak) * cur[aL] + tPeak * cur[aR];
+                const nbrBase = (1 - tPeak) * nbrBuf[aL] + tPeak * nbrBuf[aR];
+                const wL = Math.max(0, L - 3);
+                const wR = Math.min(nRows - 1, R + 3);
+                const wSpan = shiftAxis[wR] - shiftAxis[wL];
+                const twPeak = wSpan !== 0 ? (shiftAxis[rPeak] - shiftAxis[wL]) / wSpan : (rPeak - wL) / (wR - wL);
+                const nbrWideBase = (1 - twPeak) * nbrBuf[wL] + twPeak * nbrBuf[wR];
+                const curExcess = cur[rPeak] - curBase;
+                const nbrExcess = Math.max(nbrBuf[rPeak] - nbrBase, nbrBuf[rPeak] - nbrWideBase);
+                // Protect genuine polarized spectral lines that also appear as peaks in adjacent angles.
+                const persistentPeak = nbrExcess > persistentPeakFloor && curExcess < 6 * nbrExcess;
+
+                if (curExcess > threshLocal && !persistentPeak) {
+                  for (let k = L; k <= R; k++) {
+                    const tk = span !== 0 ? (shiftAxis[k] - shiftAxis[aL]) / span : (k - aL) / (aR - aL);
+                    const expectedDiff = (1 - tk) * diffBuf[aL] + tk * diffBuf[aR];
+                    const correction = diffBuf[k] - expectedDiff;
+                    if (correction > 0) {
+                      cleaned[s][k] = cur[k] - correction;
+                      repairedPixels++;
+                      specHit = true;
+                    }
+                  }
+                }
+              }
+            }
           }
+          r = nextR;
+        } else {
+          r++;
         }
       }
       if (specHit) affectedSpectra++;

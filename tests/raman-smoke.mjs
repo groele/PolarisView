@@ -336,6 +336,26 @@ assert.ok(String(dualMeta.Processing_Operations_Log || '').includes('[1]'));
   assert.equal(repaired.matrix.spectra[1][50], 600);
   assert.equal(repaired.matrix.spectra[1][15], 100);
   assert.equal(RamanEngine.removeCosmicRays(specimen, {rayleighMin:16, rayleighMax:20}).repairedPixels, 0);
+
+  // Multi-pixel CCD cosmic rays (width 3 and 5) + genuine narrow polarized peak preservation.
+  const baseLine = shiftAxis.map(i => 100 + 0.4 * i);
+  const narrowPeak = (amp) => baseLine.map((v, i) => v + amp * Math.exp(-((i - 70) ** 2) / 1.8));
+  const multiSpecs = [narrowPeak(180), narrowPeak(240), narrowPeak(420), narrowPeak(260), narrowPeak(190)];
+  // 3-pixel cosmic ray in middle spectrum
+  multiSpecs[2][25] += 260; multiSpecs[2][26] += 1100; multiSpecs[2][27] += 480;
+  // 5-pixel charge-blooming cosmic ray in first spectrum
+  multiSpecs[0][40] += 180; multiSpecs[0][41] += 920; multiSpecs[0][42] += 3200; multiSpecs[0][43] += 1400; multiSpecs[0][44] += 120;
+  const multiRes = RamanEngine.removeCosmicRays({ shiftAxis, spectra: multiSpecs }, { rayleighEnabled: false });
+  assert.equal(multiRes.affectedSpectra, 2, 'Both cosmic-ray affected spectra should be repaired');
+  assert.equal(multiRes.repairedPixels, 8, 'All 3+5 blooming cosmic-ray pixels should be repaired');
+  for (const r of [25, 26, 27]) {
+    assert.ok(Math.abs(multiRes.matrix.spectra[2][r] - baseLine[r]) < 2, `Repaired row ${r} should match continuum`);
+  }
+  for (const r of [40, 41, 42, 43, 44]) {
+    assert.ok(Math.abs(multiRes.matrix.spectra[0][r] - baseLine[r]) < 2, `Repaired first-spectrum row ${r} should match continuum`);
+  }
+  // Genuine narrow polarized peak at row 70 (even with ~1.7x angle jump) must remain completely untouched
+  assert.equal(multiRes.matrix.spectra[2][70], multiSpecs[2][70], 'Genuine narrow polarized peak must not be clipped');
   for (const axis of [shiftAxis, shiftAxis.toReversed(), shiftAxis.slice(0, 80)]) {
     const ramp = {shiftAxis:axis, spectra:[axis.map(i => 100+2*i)]};
     const bg = RamanEngine.subtractMatrixBaseline(ramp, 'linear_ends');
