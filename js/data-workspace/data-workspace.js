@@ -975,10 +975,11 @@
     stateButton.hidden = !book || calculating;
     stateButton.disabled = blocked || !result;
     stateButton.title = stateButton.disabled ? '请先完成当前编辑' : '查看数据质量与逐步检验';
-    stateButton.classList.toggle('warn', !blocked && !!result?.issues.length);
+    const activeCount = activeIssues(result).length;
+    stateButton.classList.toggle('warn', !blocked && !!activeCount);
     if (!calculating) {
       $('ResultState').textContent = dirty ? '待确认映射' : invalidDraft() ? '参数无效 · 图表为上次结果' :
-        blocked ? '参数编辑中' : result?.issues.length ? result.issues.length + ' 项提示' : '已更新';
+        blocked ? '参数编辑中' : activeCount ? activeCount + ' 项提示' : '已更新';
     }
     actions.forEach((id) => ($(id).disabled = dirty || calculating));
     for (const id of outputs) $(id).disabled = blocked;
@@ -1542,10 +1543,11 @@
     ]
       .map(([k, v]) => '<div class="dw-kpi"><span>' + k + '</span><b>' + v + '</b></div>')
       .join('');
-    $('Quality').classList.toggle('warn', r.issues.length > 0);
-    $('ResultsMenu').classList.toggle('warn', r.issues.length > 0);
+    const activeCount = activeIssues(r).length;
+    $('Quality').classList.toggle('warn', activeCount > 0);
+    $('ResultsMenu').classList.toggle('warn', activeCount > 0);
     $('Quality').textContent = '数据质量';
-    $('ResultsMenu').querySelector('summary').title = r.issues.length ? '数据质量有 ' + r.issues.length + ' 项提示' : '查看原始表、质量、统计与积分';
+    $('ResultsMenu').querySelector('summary').title = activeCount ? '数据质量有 ' + activeCount + ' 项提示' : '查看原始表、质量、统计与积分';
     renderSteps();
     syncQuickControls();
     sync();
@@ -3477,6 +3479,25 @@
   click('Plot', plot);
   click('Raw', preview);
   click('ResultState', () => $('Quality').click());
+  function isIssueResolved(item, r, m = mapping) {
+    if (!r) return false;
+    const msg = String(item?.[2] || '');
+    if (msg === '非均匀间距') return D.grid(r.x).uniform;
+    if (msg === 'X 重复或折返，保留采集顺序') return D.grid(r.x).mono;
+    if (msg === '重复 X') return new Set(r.x).size === r.x.length;
+    if (msg === '缺失或无效 Y') {
+      if (m) {
+        const rawCol = item[m.transpose ? 0 : 1];
+        const j = m.ys.indexOf((rawCol || 0) - 1);
+        if (j >= 0 && r.Y[j]) return r.Y[j].every(Number.isFinite);
+      }
+      return r.Y.every(y => y.every(Number.isFinite));
+    }
+    return false;
+  }
+  function activeIssues(r, m = mapping) {
+    return r ? r.issues.filter(item => !isIssueResolved(item, r, m)) : [];
+  }
   function estimateUniformStep(x, colCount) {
     const diffs = [];
     for (let i = 1; i < x.length; i++) {
@@ -3497,17 +3518,32 @@
     while (idx < next.length && ['crop', 'sort', 'merge', 'linear', 'pchip'].includes(next[idx].op)) idx++;
     return idx;
   }
-  function suggestIssueFix(item, r, currentSteps) {
+  function suggestIssueFix(item, r, currentSteps, m = mapping) {
+    if (isIssueResolved(item, r, m)) return { resolved: true };
     const msg = String(item?.[2] || '');
     const now = () => new Date().toISOString();
+    const makeFix = (key, phase, label, title, mutate, alt = null) => ({
+      key,
+      phase,
+      label,
+      title,
+      mutate,
+      alt,
+      apply: () => {
+        const next = structuredClone(pendingSteps || currentSteps);
+        mutate(next);
+        return change(next);
+      },
+    });
     if (msg === '非均匀间距') {
       const stepSize = estimateUniformStep(r.x, r.Y.length);
       if (!Number.isFinite(stepSize) || stepSize <= 0) return null;
-      return {
-        label: '一键重采样',
-        title: '添加等步长重采样（步长 ' + num(stepSize) + '）',
-        apply: () => {
-          const next = structuredClone(pendingSteps || currentSteps);
+      return makeFix(
+        'prep:resample',
+        'prep',
+        '一键重采样',
+        '添加等步长重采样（步长 ' + num(stepSize) + '）',
+        (next) => {
           if (!D.grid(r.x).mono && !next.some(s => s.enabled && (s.op === 'sort' || s.op === 'merge'))) {
             next.splice(insertPrepIndex(next), 0, { op: 'sort', a: null, b: null, enabled: true, time: now() });
           }
@@ -3516,35 +3552,36 @@
           }
           const existing = next.findIndex(s => s.op === 'resample');
           if (existing >= 0 && !next[existing].enabled) next[existing] = { ...next[existing], a: stepSize, enabled: true, time: now() };
-          else next.splice(insertPrepIndex(next), 0, { op: 'resample', a: stepSize, b: null, enabled: true, time: now() });
-          return change(next);
+          else if (existing < 0) next.splice(insertPrepIndex(next), 0, { op: 'resample', a: stepSize, b: null, enabled: true, time: now() });
         },
-      };
+      );
     }
     if (msg === 'X 重复或折返，保留采集顺序' || msg === '重复 X') {
       const hasDup = new Set(r.x).size < r.x.length;
       const op = msg === '重复 X' || hasDup ? 'merge' : 'sort';
-      return {
-        label: op === 'merge' ? '重复 X 取均值' : '按 X 升序',
-        title: op === 'merge' ? '合并重复 X 坐标并取均值' : '按 X 坐标升序重排',
-        apply: () => {
-          const next = structuredClone(pendingSteps || currentSteps);
+      return makeFix(
+        'prep:' + op,
+        'prep',
+        op === 'merge' ? '重复 X 取均值' : '按 X 升序',
+        op === 'merge' ? '合并重复 X 坐标并取均值' : '按 X 坐标升序重排',
+        (next) => {
+          if (next.some(s => s.enabled && s.op === op)) return;
           const pos = next.findIndex(s => s.op !== 'crop');
           next.splice(pos < 0 ? next.length : pos, 0, { op, a: null, b: null, enabled: true, time: now() });
-          return change(next);
         },
-      };
+      );
     }
     if (msg === '缺失或无效 Y') {
-      return {
-        label: 'PCHIP 补缺',
-        title: '使用 PCHIP 插值补全缺失或无效 Y 值',
-        apply: () => {
-          const next = structuredClone(pendingSteps || currentSteps);
+      return makeFix(
+        'prep:pchip',
+        'prep',
+        'PCHIP 补缺',
+        '使用 PCHIP 插值补全缺失或无效 Y 值',
+        (next) => {
+          if (next.some(s => s.enabled && (s.op === 'pchip' || s.op === 'linear'))) return;
           next.splice(insertPrepIndex(next), 0, { op: 'pchip', a: null, b: null, enabled: true, time: now() });
-          return change(next);
         },
-      };
+      );
     }
     const mStep = /^第\s*(\d+)\s*步\s*·\s*.+?\s*·\s*(.+)$/.exec(msg);
     if (!mStep) return null;
@@ -3553,105 +3590,148 @@
     const step = currentSteps[stepIdx];
     if (!step || !step.enabled) return null;
     const algo = D.algorithms[step.op];
-    const updateStep = (patch) => () => {
-      const next = structuredClone(pendingSteps || currentSteps);
+    const patchStep = (patch) => (next) => {
       if (!next[stepIdx]) return;
       next[stepIdx] = { ...next[stepIdx], ...patch, enabled: true, time: now() };
-      return change(next);
     };
     if (noteText.includes('局部峰顶下降明显')) {
+      const adaptiveAlt = step.op !== 'sm_adaptive' && r.x.length >= 9
+        ? {
+            label: '改用保峰 SG',
+            title: '将第 ' + (stepIdx + 1) + ' 步改为自适应双窗 SG 保峰平滑',
+            apply: () => {
+              const next = structuredClone(pendingSteps || currentSteps);
+              if (!next[stepIdx]) return;
+              next[stepIdx] = { op: 'sm_adaptive', a: 13, b: 3, enabled: true, time: now() };
+              return change(next);
+            },
+          }
+        : null;
       if (step.op === 'smooth' || algo?.window) {
         const min = algo?.p1?.min ?? 3, max = algo?.p1?.max ?? 501;
         let nextA = Math.max(min, Math.round(step.a * 0.5));
         if (nextA % 2 === 0) nextA = nextA + 1 <= max ? nextA + 1 : nextA - 1;
         if (nextA >= step.a && step.a > min) nextA = Math.max(min, step.a - 2);
         if (nextA < step.a) {
-          return {
-            label: '缩小窗口 → ' + nextA,
-            title: '将第 ' + (stepIdx + 1) + ' 步窗口由 ' + step.a + ' 缩小为 ' + nextA,
-            apply: updateStep({ a: nextA }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '缩小窗口 → ' + nextA,
+            '将第 ' + (stepIdx + 1) + ' 步窗口由 ' + step.a + ' 缩小为 ' + nextA,
+            patchStep({ a: nextA }),
+            adaptiveAlt,
+          );
         }
       } else if (step.op === 'sm_fft' && algo?.p1) {
         const nextA = Math.min(algo.p1.max, Number((step.a * 1.5).toPrecision(3)));
         if (nextA > step.a) {
-          return {
-            label: '提高截止频率 → ' + nextA,
-            title: '将第 ' + (stepIdx + 1) + ' 步截止频率由 ' + step.a + ' 提高到 ' + nextA,
-            apply: updateStep({ a: nextA }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '提高截止频率 → ' + nextA,
+            '将第 ' + (stepIdx + 1) + ' 步截止频率由 ' + step.a + ' 提高到 ' + nextA,
+            patchStep({ a: nextA }),
+            adaptiveAlt,
+          );
         }
       } else if (step.op === 'sm_ema' && algo?.p1) {
         const nextA = Math.max(algo.p1.min, Math.round(step.a * 0.5));
         if (nextA < step.a) {
-          return {
-            label: '缩小窗长 → ' + nextA,
-            title: '将第 ' + (stepIdx + 1) + ' 步等效窗长由 ' + step.a + ' 缩小为 ' + nextA,
-            apply: updateStep({ a: nextA }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '缩小窗长 → ' + nextA,
+            '将第 ' + (stepIdx + 1) + ' 步等效窗长由 ' + step.a + ' 缩小为 ' + nextA,
+            patchStep({ a: nextA }),
+            adaptiveAlt,
+          );
         }
       } else if (algo?.p1 && Number.isFinite(step.a)) {
         const factor = step.op === 'sm_whittaker' ? 0.25 : 0.6;
         const nextA = Math.max(algo.p1.min, Number((step.a * factor).toPrecision(3)));
         if (nextA < step.a) {
-          return {
-            label: '减弱平滑 → ' + nextA,
-            title: '将第 ' + (stepIdx + 1) + ' 步平滑参数由 ' + step.a + ' 调整为 ' + nextA,
-            apply: updateStep({ a: nextA }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '减弱平滑 → ' + nextA,
+            '将第 ' + (stepIdx + 1) + ' 步平滑参数由 ' + step.a + ' 调整为 ' + nextA,
+            patchStep({ a: nextA }),
+            adaptiveAlt,
+          );
         }
+      }
+      if (adaptiveAlt) {
+        return makeFix(
+          'step:' + stepIdx,
+          'step',
+          adaptiveAlt.label,
+          adaptiveAlt.title,
+          patchStep({ op: 'sm_adaptive', a: 13, b: 3 }),
+        );
       }
     }
     if (noteText.includes('扣背景后负偏较多')) {
       if (step.op === 'bg_asls' && algo?.p2 && step.b > algo.p2.min) {
         const nextB = Math.max(algo.p2.min, Number((step.b * 0.2).toPrecision(2)));
         if (nextB < step.b) {
-          return {
-            label: '降低 p → ' + nextB,
-            title: '降低非对称惩罚 p 以减少负偏',
-            apply: updateStep({ b: nextB }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '降低 p → ' + nextB,
+            '降低非对称惩罚 p 以减少负偏',
+            patchStep({ b: nextB }),
+          );
         }
       } else if (['bg_poly', 'bg_modpoly', 'bg_imodpoly'].includes(step.op) && algo?.p1 && step.a > algo.p1.min) {
         const nextA = step.a - 1;
-        return {
-          label: '降低阶数 → ' + nextA,
-          title: '降低多项式阶数以减少过拟合负偏',
-          apply: updateStep({ a: nextA }),
-        };
+        return makeFix(
+          'step:' + stepIdx,
+          'step',
+          '降低阶数 → ' + nextA,
+          '降低多项式阶数以减少过拟合负偏',
+          patchStep({ a: nextA }),
+        );
       } else if (step.op !== 'bg_rubberband') {
-        return {
-          label: '改用橡皮筋基线',
-          title: '将第 ' + (stepIdx + 1) + ' 步改为橡皮筋下凸包基线，减少负偏',
-          apply: updateStep({ op: 'bg_rubberband', a: 2, b: null }),
-        };
+        return makeFix(
+          'step:' + stepIdx,
+          'step',
+          '改用橡皮筋基线',
+          '将第 ' + (stepIdx + 1) + ' 步改为橡皮筋下凸包基线，减少负偏',
+          patchStep({ op: 'bg_rubberband', a: 2, b: null }),
+        );
       }
     }
     if (noteText.includes('修复比例超过 5%')) {
       if (['out_movmedian', 'out_posspike', 'out_iqr', 'out_movmean'].includes(step.op) && algo?.p2 && step.b < algo.p2.max) {
         const nextB = Math.min(algo.p2.max, Math.round(step.b * 1.5 * 10) / 10);
         if (nextB > step.b) {
-          return {
-            label: '提高阈值 → ' + nextB,
-            title: '提高尖峰判定阈值以减少误修',
-            apply: updateStep({ b: nextB }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '提高阈值 → ' + nextB,
+            '提高尖峰判定阈值以减少误修',
+            patchStep({ b: nextB }),
+          );
         }
       } else if (['out_whitaker', 'out_median'].includes(step.op) && algo?.p1 && step.a < algo.p1.max) {
         const nextA = Math.min(algo.p1.max, Math.round(step.a * 1.5 * 10) / 10);
         if (nextA > step.a) {
-          return {
-            label: '提高阈值 → ' + nextA,
-            title: '提高尖峰判定阈值以减少误修',
-            apply: updateStep({ a: nextA }),
-          };
+          return makeFix(
+            'step:' + stepIdx,
+            'step',
+            '提高阈值 → ' + nextA,
+            '提高尖峰判定阈值以减少误修',
+            patchStep({ a: nextA }),
+          );
         }
       } else if (step.op === 'hampel') {
-        return {
-          label: '放宽阈值 → 5',
-          title: '将第 ' + (stepIdx + 1) + ' 步改为 MAD 阈值 5',
-          apply: updateStep({ op: 'out_movmedian', a: step.a || 7, b: 5, passes: 1, fill: 'pchip' }),
-        };
+        return makeFix(
+          'step:' + stepIdx,
+          'step',
+          '放宽阈值 → 5',
+          '将第 ' + (stepIdx + 1) + ' 步改为 MAD 阈值 5',
+          patchStep({ op: 'out_movmedian', a: step.a || 7, b: 5, passes: 1, fill: 'pchip' }),
+        );
       }
     }
     return null;
@@ -3661,14 +3741,16 @@
     const columns = new Map(m.ys.map((c,j) => [c+1,j]));
     const current = $('Series').selectedIndex;
     const count = marks.total;
+    const activeCount = activeIssues(r, m).length;
     const groups = [
-      ['提示', r.issues.length], ['逐步检验', r.diagnostics.length], ['修复点', count],
+      ['提示', activeCount], ['逐步检验', r.diagnostics.length], ['修复点', count],
     ];
     let section = r.issues.length ? 0 : 1, page = 0;
     const size = 100;
     tab(`<section class="dw-review">
       <div class="dw-review-bar" role="group" aria-label="质量记录">
         ${groups.map(([name,n],i) => '<button type="button" data-section="'+i+'">'+name+' · '+n+'</button>').join('')}
+        <button type="button" id="dwFixAll" hidden></button>
         <label><input type="checkbox" id="dwCurrentOnly"> 仅当前列</label>
       </div>
       <div id="dwReviewRows" tabindex="0"></div>
@@ -3685,6 +3767,14 @@
       '仅列出可定位到原始行的修复点。同一点多次修复时显示最后一次，完整步骤请查阅 Excel。'
     ];
     const issueColumn = row => columns.get(row[m.transpose ? 0 : 1]);
+    const collectFixes = () => {
+      const seen = new Map();
+      for (const item of r.issues) {
+        const fix = suggestIssueFix(item, r, steps, m);
+        if (fix && !fix.resolved && !seen.has(fix.key)) seen.set(fix.key, fix);
+      }
+      return [...seen.values()];
+    };
     let records;
     function render(reset = false) {
       if (reset) {
@@ -3699,17 +3789,30 @@
           });
         }
       }
+      const pendingFixes = section === 0 ? collectFixes() : [];
+      const fixAllBtn = $('FixAll');
+      if (fixAllBtn) {
+        fixAllBtn.hidden = pendingFixes.length === 0;
+        fixAllBtn.textContent = '一键修复全部 (' + pendingFixes.length + ')';
+        fixAllBtn.title = '合并应用全部 ' + pendingFixes.length + ' 项修复建议（支持一次撤销）';
+      }
       const start = page*size, end = Math.min(start+size, records.length);
       panel.querySelectorAll('[data-section]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.section === section)));
       const rows = records.slice(start,end).map((item,k) => {
         const j = section === 0 ? issueColumn(item) : item.j;
         const p = item.point;
-        const fix = section === 0 ? suggestIssueFix(item, r, steps) : null;
+        const fix = section === 0 ? suggestIssueFix(item, r, steps, m) : null;
         const values = section === 0 ? item : section === 1 ? filterRow(item,m) :
           [m.names[j], p.x, p.y, p.before, p.after, D.ops[p.op]];
         const action = j == null ? '—' : '<button type="button" data-jump="'+(start+k)+'" title="'+esc(m.names[j])+'">查看第 '+(j+1)+' 列</button>';
         const fixCell = section === 0
-          ? '<td>'+(fix ? '<button type="button" class="dw-fix-btn" data-fix="'+(start+k)+'" title="'+esc(fix.title)+'">'+esc(fix.label)+'</button>' : '—')+'</td>'
+          ? '<td>'+(fix?.resolved
+            ? '<span class="dw-fix-resolved">已由后续步骤处理</span>'
+            : fix
+              ? '<span class="dw-fix-group"><button type="button" class="dw-fix-btn" data-fix="'+(start+k)+'" title="'+esc(fix.title)+'">'+esc(fix.label)+'</button>' +
+                (fix.alt ? '<button type="button" class="dw-fix-btn dw-fix-alt" data-fix-alt="'+(start+k)+'" title="'+esc(fix.alt.title)+'">'+esc(fix.alt.label)+'</button>' : '') +
+                '</span>'
+              : '—')+'</td>'
           : '';
         return '<tr><td>'+action+'</td>'+values.map(v => '<td>'+esc(typeof v === 'number' ? num(v) : v ?? '—')+'</td>').join('')+fixCell+'</tr>';
       });
@@ -3726,12 +3829,27 @@
       const b = e.target.closest('button');
       if (!b || dirty || calculating || r !== result) return;
       if (b.dataset.section != null) { section = +b.dataset.section; render(true); }
-      else if (b.dataset.fix != null) {
-        const fix = suggestIssueFix(records[+b.dataset.fix], r, steps);
-        if (!fix) return;
+      else if (b.id === 'dwFixAll') {
+        const list = collectFixes();
+        if (!list.length) return;
+        const next = structuredClone(pendingSteps || steps);
+        for (const fix of list.filter(f => f.phase === 'step')) fix.mutate(next);
+        for (const fix of list.filter(f => f.phase === 'prep')) fix.mutate(next);
+        await change(next);
+        if (result) $('Quality').click();
+        note('已批量应用 ' + list.length + ' 项修复建议');
+      } else if (b.dataset.fix != null) {
+        const fix = suggestIssueFix(records[+b.dataset.fix], r, steps, m);
+        if (!fix || fix.resolved) return;
         await fix.apply();
-        if (result && !$('Table').querySelector('.dw-review')) $('Quality').click();
+        if (result) $('Quality').click();
         note('已应用修复建议：' + fix.label);
+      } else if (b.dataset.fixAlt != null) {
+        const fix = suggestIssueFix(records[+b.dataset.fixAlt], r, steps, m);
+        if (!fix?.alt) return;
+        await fix.alt.apply();
+        if (result) $('Quality').click();
+        note('已应用修复建议：' + fix.alt.label);
       } else if (b.dataset.jump != null) {
         const item = records[+b.dataset.jump];
         $('Series').selectedIndex = section === 0 ? issueColumn(item) : item.j;
@@ -3824,8 +3942,10 @@
       box.disabled = !!reason;
       box.checked = !reason && (batchSelection ? batchSelection.has(t) : !isMetaSheet(t.name) || t === sheet());
       const dim = D.orient(t.rows,m.transpose);
+      const warnCount = !reason && prepared.has(t) ? activeIssues(prepared.get(t), m).length : 0;
+      const statusText = reason || (warnCount ? '兼容 · ' + warnCount + ' 项提示' : '兼容');
       label.append(box, t.name + ' · ' + Math.max(0,dim.length-m.headerRows) + ' × ' +
-        Math.max(0,dim.reduce((n,row) => Math.max(n,row.length),0)-1) + ' · ' + (reason || '兼容'));
+        Math.max(0,dim.reduce((n,row) => Math.max(n,row.length),0)-1) + ' · ' + statusText);
       rows.append(label);
       entries.push({box,t});
     }

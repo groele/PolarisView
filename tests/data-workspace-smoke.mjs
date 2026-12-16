@@ -285,6 +285,31 @@ try {
       general.result.Y[2][1] === 10 && dw('Series').options[2].textContent.includes('E');
     groupTabs()[0].click();
     const narrowerGroup = activeGroup('Group_1') && general.result.Y.length === 2 && general.result.Y[1][1] === 4;
+    const unevenRows = [['X', 'Peak'], ...Array.from({ length: 61 }, (_, i) => {
+      const x = i + (i === 30 ? 0.35 : 0);
+      return [x, 10 + 100 * Math.exp(-((x - 30) ** 2) / 3)];
+    })];
+    general.acceptExternalMatrix({ rows: unevenRows, fileName: 'uneven.csv', headerRows: 1 });
+    dw('QSmoothMode').value = 'sm_loess';
+    await dw('QSmoothMode').onchange();
+    for (let i = 0; i < 80 && dw('Excel').disabled; i++) await sleep(20);
+    dw('QSmoothA').value = 35;
+    await dw('QSmoothA').onchange();
+    for (let i = 0; i < 80 && dw('Excel').disabled; i++) await sleep(20);
+    dw('Quality').click();
+    const fixAllBtn = dw('FixAll');
+    const sawFixUi = !!fixAllBtn && !fixAllBtn.hidden && !!dw('ReviewRows')?.querySelector('[data-fix-alt]');
+    fixAllBtn?.click();
+    for (let i = 0; i < 100 && (!win.PolarisData.data.grid(general.result.x).uniform || dw('Excel').disabled || !dw('ReviewRows')?.querySelector('.dw-fix-resolved')); i++) await sleep(20);
+    const fixedSteps = general.buildProject().steps;
+    const fixedApplied = win.PolarisData.data.grid(general.result.x).uniform &&
+      fixedSteps.some(s => s.op === 'resample' && s.enabled) &&
+      fixedSteps.some(s => s.op === 'sm_loess' && s.a < 35) &&
+      !!dw('ReviewRows')?.querySelector('.dw-fix-resolved');
+    dw('Undo').click();
+    for (let i = 0; i < 80 && dw('Excel').disabled; i++) await sleep(20);
+    const undoneFix = general.buildProject().steps.length === 1 && general.buildProject().steps[0].a === 35;
+    const qualityOneClickFix = sawFixUi && fixedApplied && undoneFix;
     dw('Polar').click();
     const linked = general.result.coords.length === 37 && dw('Angles').checked;
     dw('QSmoothMode').value = 'sm_adaptive';
@@ -737,6 +762,7 @@ try {
     document.getElementById('btnWorkspaceRaman').click();
     ra('BtnLoadDemo').click();
     await sleep(180);
+    const ramanDefaultGroup = studio.buildFilterTransferPayload()?.defaultSheet === 'Group_1';
     await archive.saveWorkspaceFile();
     const filled = JSON.parse(savedText);
     const sameProject = picks===2 && writes===5 && oneSide.workspaces.raman===null &&
@@ -759,7 +785,7 @@ try {
     window.showSaveFilePicker = oldPicker;
     window.confirm = oldConfirm;
     document.getElementById('btnWorkspaceRaman').click();
-    return {fullReview,frameNav,tableEscape,reviewJump,adaptiveMode,batchChecks,diagnosticView,diagnosticFile,exactHandoff,staleHandoff,auditSource,staleJoint,jointRollback,linkedBackup,linkedApply,linkedUndo,deferred,resumed,sameBackup,jointCancel,jointInvalid,sharedForget,sharedReuse,singleGuard,connectionRestored,connectionWorks,includedTransfer,importGuard,spectrumGuard,blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
+    return {ramanDefaultGroup,qualityOneClickFix,fullReview,frameNav,tableEscape,reviewJump,adaptiveMode,batchChecks,diagnosticView,diagnosticFile,exactHandoff,staleHandoff,auditSource,staleJoint,jointRollback,linkedBackup,linkedApply,linkedUndo,deferred,resumed,sameBackup,jointCancel,jointInvalid,sharedForget,sharedReuse,singleGuard,connectionRestored,connectionWorks,includedTransfer,importGuard,spectrumGuard,blockedHidden,sameProject,emptyMatrix,sharedFile,jointPreflight,emptySlot,jointRestored,jointHistory,cropUndo,cropRedo,plGroup,independent,relinked,detached,fromRaman,toRaman,linkedReturn,linkedFull,blockedSnapshot,invalidRamanBlocked,rejectedUnit,preflight,combined,ramanApply,ramanUndo,ramanRedo,isolated,undoRange,sameStep,multipleSteps,clearPlaced,cancelClear,cancelParams,paramExport,paramImport,paramUndo,invalidParams,wrongVersion,simpleViews, fullRange, defaultCrop, logScale, cleanBatch, verticalBars, paletteVisible, menus, tableNav, widerGroup, narrowerGroup, firstGroup, groupTwo, meanGroup, sheetGroup, restoredGroup, linkedGuides, busy, latestWins, croppedMarkers, hideMarks, rawHeld, rawRestored, rejectPasses, invalidWindow, genericUndo,genericRedo,genericProject,badGeneric,staleBlocked,genericMapping,genericExcel,
       linked,integrated,preservedAngles,chartVisible,yZoom,single,integralSingle,received,returned};
   })()`);
   await evalJs("document.getElementById('btnClearAllData').click(); setTimeout(()=>document.querySelector('#clearAllDialog [value=clear]').click(), 30); true");
