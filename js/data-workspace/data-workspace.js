@@ -2349,10 +2349,13 @@
       '滚轮缩放曲线 · Shift 仅 Y · Alt 仅 X · 双击重置';
     $('Read').textContent = defaultReadText;
   }
+  const logHeader = ['Operation', 'Parameters_JSON', 'Rows in', 'Rows out', 'Affected', 'Step_Configured_UTC',
+    'Enabled', 'Count_Type', 'Input_Y_Unit', 'Output_Y_Unit'];
+  const logRoles = ['axis', 'reference', 'support', 'support', 'metric', 'support', 'support', 'reference', 'support', 'support'];
   function statistics(r, m) {
     return [
       ['序列', 'N', 'Mean', 'SD', 'SEM', 'Min', 'Median', 'Max'],
-      ...r.stats.map((s, i) => [m.names[i], ...Object.values(s)]),
+      ...r.stats.map((s, i) => [m.names[i], s.n, s.mean, s.sd, s.sem, s.min, s.median, s.max]),
     ];
   }
   function processed(r, m) {
@@ -2421,7 +2424,7 @@
         }
         if (cnt > 0) rms = Math.sqrt(sq / cnt);
       }
-      const row = [j + 1, name, r.coords[j], outCounts[j], Number(((outCounts[j] / nPts) * 100).toFixed(3)), rms, events[j]];
+      const row = [j + 1, name, r.coords[j], outCounts[j], (outCounts[j] / nPts) * 100, rms, events[j]];
       return sheetName ? [sheetName, ...row] : row;
     });
   }
@@ -2484,6 +2487,7 @@
       'Overview',
       [
         ['Field', 'Value'],
+        ['Export_Type', 'processed_data'],
         ['Processing_Status', pipe.activeSteps.length ? '【已处理 / FILTERED】' : book.origin ? '【上游输入 / DERIVED】' : '【原始数据 / RAW】'],
         [
           'Processing_Summary',
@@ -2494,7 +2498,7 @@
         ['File', book.fileName],
         ['SHA256', book.hash],
         ['Sheet', t.name],
-        ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '实测数据 (Experimental)'],
+        ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '外部导入，性质未核实 (Imported)'],
         ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
         ['Source_Metadata', JSON.stringify(book.origin || {})],
         ['Spectral_Mode', $('Mode').value],
@@ -2506,7 +2510,7 @@
         ['Baseline_Method', pipe.baseline],
         ['Smooth_Method', pipe.smooth],
         ['Outlier_And_Gap_Edits', sparseChanges.length],
-        ['Version', '10.0.0'],
+        ['Version', '10.1.0'],
         ['Export UTC', new Date().toISOString()],
         ['X', axisLabel(m.title, m.xUnit)],
         ['Y', axisLabel(m.value, r.unit)],
@@ -2595,9 +2599,9 @@
       );
     add(
       'Processing_Log',
-      [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC'], ...r.log],
+      [logHeader, ...r.log],
       'reference',
-      ['axis', 'reference', 'support', 'support', 'metric', 'support'],
+      logRoles,
     );
     return tabs;
   }
@@ -2612,7 +2616,7 @@
       const csv = processed(result, mapping)
         .map((row) => row.map(MF.io.csvCell).join(','))
         .join('\r\n');
-      MF.io.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv' }), name('processed', 'csv'));
+      MF.io.downloadBlob(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }), name('processed', 'csv'));
     } else if (kind === 'Png') {
       if ($('Visual').hidden) plot();
       const dataUrl = chart.getDataURL({ pixelRatio: 3 });
@@ -2721,7 +2725,7 @@
       tabs.every(
         (t) =>
           t.rows.length <= 1048576 &&
-          t.rows.every((r) => r.length <= 16384 && r.every((v) => typeof v !== 'string' || v.length <= 32767)),
+          t.rows.every((r) => r.length <= 16384 && (r.length === 2 && t.rows[0]?.[0] === 'Field' && r[0]?.length <= 32767 || r.every((v) => typeof v !== 'string' || v.length <= 32767))),
       ),
       '结果超出 Excel 行列或单元格长度限制，请缩小数据范围',
     );
@@ -2933,7 +2937,7 @@
       type: 'polarisview_data_snapshot',
       schemaVersion: PolarisFormats.revisions.polarisview_data_snapshot,
       savedAt: new Date().toISOString(),
-      version: '10.0.0',
+      version: '10.1.0',
       ...book,
       activeSheetName: sheet().name,
       params: mapping,
@@ -3975,7 +3979,7 @@
         columnRoles: ['axis', ...m.names.map(() => role)],
       });
       outSummary.push(...outlierSummaryRows(r, m, t.name));
-      r.stats.forEach((s, j) => statSummary.push([t.name, m.names[j], ...Object.values(s)]));
+      r.stats.forEach((s, j) => statSummary.push([t.name, m.names[j], s.n, s.mean, s.sd, s.sem, s.min, s.median, s.max]));
     });
     const pipe = formatPipelineOverview(steps);
     const summaryText = summarizeSteps(steps);
@@ -4010,6 +4014,7 @@
         freezeAxis: true,
         rows: [
           ['Field', 'Value'],
+          ['Export_Type', align ? 'aligned_batch' : 'processed_batch'],
           ['Processing_Status', pipe.activeSteps.length ? '【批量已处理 / BATCH FILTERED】' : book.origin ? '【上游输入 / BATCH DERIVED】' : '【原始数据 / BATCH RAW】'],
           [
             'Processing_Summary',
@@ -4024,7 +4029,7 @@
           ['Workbook_Sheet_Guide', batchSheetGuide],
           ['File', book.fileName],
           ['SHA256', book.hash],
-          ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '实测数据 (Experimental)'],
+          ['Data_Type', book.demo ? '仿真示例数据 (Simulation)' : book.origin ? '派生光谱矩阵 (Derived)' : '外部导入，性质未核实 (Imported)'],
           ['Source', book.demo ? 'simulation' : book.origin ? 'derived' : 'unknown'],
           ['Source_Metadata', JSON.stringify(book.origin || {})],
           ['Spectral_Mode', $('Mode').value],
@@ -4033,7 +4038,7 @@
           ['Outlier_Method', pipe.outlier],
           ['Baseline_Method', pipe.baseline],
           ['Smooth_Method', pipe.smooth],
-          ['Version', '10.0.0'],
+          ['Version', '10.1.0'],
           ['Export UTC', new Date().toISOString()],
           ['X', axisLabel(m.title, m.xUnit)],
           ['Y', axisLabel(m.value, result.unit)],
@@ -4056,10 +4061,10 @@
       },
       {
         name: 'Processing_Log',
-        rows: [['Operation', 'Parameters', 'Rows in', 'Rows out', 'Affected', 'UTC', 'Sheet'], ...computed.flatMap((r,i) => r.log.map(row => [...row,selected[i].name]))],
+        rows: [[...logHeader, 'Sheet'], ...computed.flatMap((r,i) => r.log.map(row => [...row,selected[i].name]))],
         freezeAxis: true,
         tabRole: 'reference',
-        columnRoles: ['axis', 'reference', 'support', 'support', 'metric', 'support', 'reference'],
+        columnRoles: [...logRoles, 'reference'],
       },
     ];
     if (reviews.length) tabs.push({name: 'Filter_Diagnostics', rows: [['Sheet', ...filterHeader], ...reviews], freezeAxis: true, tabRole: 'support'});

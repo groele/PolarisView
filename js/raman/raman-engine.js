@@ -613,102 +613,55 @@ class RamanEngine {
     return Number((520.7 + (shiftT - shift300)).toFixed(2));
   }
 
-  /**
-   * Detect the Si substrate peak near targetSi (default 505~538 cm^-1) with sub-pixel
-   * Lorentzian/parabolic apex refinement, FWHM estimation, and SNR diagnostics.
-   */
+  // Screen a candidate in the Si search band. SNR here is peak height / flank
+  // residual RMS, not an instrument calibration or evidence of peak identity.
   static detectSiCalibrationOffset(matrix, targetSi = 520.7, minShift = 505, maxShift = 538) {
-    if (!matrix || !matrix.shiftAxis || !matrix.spectra?.length) {
-      return { found: false, detectedShift: null, discreteShift: null, offset: 0, targetSi, fwhm: null, snr: 0 };
+    const fail = reason => ({ found: false, reason, detectedShift: null, discreteShift: null,
+      offset: 0, targetSi, fwhm: null, snr: null });
+    if (!matrix?.shiftAxis || !matrix.spectra?.length || !Number.isFinite(targetSi)) return fail('数据或目标峰位无效');
+    const [start, end] = PolarisNumerics.windowBounds(matrix.shiftAxis, minShift, maxShift);
+    const x = matrix.shiftAxis.slice(start, end);
+    const y = this.computeSummarySpectra(matrix, {enabled: false}).mean.slice(start, end);
+    const n = x.length;
+    if (n < 9 || x.some((v, i) => !Number.isFinite(y[i]) || (i && v <= x[i - 1]))) return fail('搜索区有效采样不足');
+    // Anchor the background at the centroids of the two outer 15% bands.
+    const k = Math.max(2, Math.floor(n * 0.15));
+    const avg = (v, first) => v.slice(first, first + k).reduce((sum, a) => sum + a / k, 0);
+    const x0 = avg(x, 0), y0 = avg(y, 0);
+    const slope = (avg(y, n - k) - y0) / (avg(x, n - k) - x0);
+    const net = y.map((v, i) => (v - y0) - slope * (x[i] - x0));
+    let peak = 0, scale = 0, flank = 0;
+    for (let i = 0; i < n; i++) {
+      if (net[i] > net[peak]) peak = i;
+      scale = Math.max(scale, Math.abs(y[i]));
+      if (i < k || i >= n - k) flank = Math.hypot(flank, net[i]);
     }
-    const { shiftAxis } = matrix;
-    const summary = this.computeSummarySpectra(matrix, { enabled: false });
-    const mean = summary.mean;
-
-    let bestIdx = -1;
-    let bestVal = -Infinity;
-    let minVal = Infinity;
-    const regionIndices = [];
-    for (let i = 0; i < shiftAxis.length; i++) {
-      const x = shiftAxis[i];
-      if (x >= minShift && x <= maxShift) {
-        regionIndices.push(i);
-        if (mean[i] > bestVal) {
-          bestVal = mean[i];
-          bestIdx = i;
-        }
-        if (mean[i] < minVal) minVal = mean[i];
-      }
+    const height = net[peak], noise = flank / Math.sqrt(2 * k);
+    if (peak < k || peak >= n - k || !(height > Math.max(64 * Number.EPSILON * scale, 5 * noise))) {
+      return fail('候选峰靠近边界或峰高不足两侧残差 RMS 的 5 倍');
     }
-    if (bestIdx < 0 || bestVal - minVal < 5) {
-      return { found: false, detectedShift: null, discreteShift: null, offset: 0, targetSi, fwhm: null, snr: 0 };
-    }
-
-    // Local linear baseline from edges of +/- 12 cm^-1 window around peak
-    const xPeak = shiftAxis[bestIdx];
-    const edgeVals = [];
-    for (const idx of regionIndices) {
-      const dx = Math.abs(shiftAxis[idx] - xPeak);
-      if (dx >= 7 && dx <= 15) edgeVals.push(mean[idx]);
-    }
-    edgeVals.sort((a, b) => a - b);
-    const baseline = edgeVals.length ? edgeVals[Math.floor(edgeVals.length * 0.25)] : minVal;
-    const netPeak = bestVal - baseline;
-    const edgeStd = edgeVals.length > 2
-      ? Math.sqrt(edgeVals.reduce((acc, v) => acc + (v - baseline) ** 2, 0) / edgeVals.length)
-      : Math.max(1, netPeak * 0.05);
-    const snr = Number((netPeak / Math.max(edgeStd, 1e-6)).toFixed(1));
-
-    // Sub-pixel apex refinement using 3-point quadratic interpolation in log-intensity (Gaussian/Lorentzian core)
-    let refinedShift = xPeak;
-    if (bestIdx > 0 && bestIdx < shiftAxis.length - 1) {
-      const x1 = shiftAxis[bestIdx - 1], x2 = shiftAxis[bestIdx], x3 = shiftAxis[bestIdx + 1];
-      const y1 = Math.max(1e-6, mean[bestIdx - 1] - baseline);
-      const y2 = Math.max(1e-6, mean[bestIdx] - baseline);
-      const y3 = Math.max(1e-6, mean[bestIdx + 1] - baseline);
-      if (y2 >= y1 && y2 >= y3 && x1 !== x2 && x2 !== x3) {
-        // Fit parabola to (x1, y1), (x2, y2), (x3, y3) for non-uniform x spacing
-        const d12 = x1 - x2, d13 = x1 - x3, d23 = x2 - x3;
-        const denom = d12 * d13 * d23;
-        if (Math.abs(denom) > 1e-12) {
-          const A = (x3 * (y2 - y1) + x2 * (y1 - y3) + x1 * (y3 - y2)) / denom;
-          const B = (x3 * x3 * (y1 - y2) + x2 * x2 * (y3 - y1) + x1 * x1 * (y2 - y3)) / denom;
-          if (A < -1e-12) {
-            const xVertex = -B / (2 * A);
-            const maxStep = Math.max(Math.abs(x2 - x1), Math.abs(x3 - x2));
-            if (Math.abs(xVertex - x2) <= maxStep) {
-              refinedShift = xVertex;
-            }
-          }
+    const left = x[peak] - x[peak - 1], right = x[peak + 1] - x[peak];
+    const rise = (height - net[peak - 1]) / left;
+    const fall = (height - net[peak + 1]) / right;
+    const curvature = (rise + fall) / (left + right);
+    if (!(curvature > 0)) return fail('无法定位平顶峰');
+    const delta = (rise - curvature * left) / (2 * curvature);
+    const apex = height + curvature * delta * delta;
+    const crossing = dir => {
+      for (let i = peak; i + dir >= 0 && i + dir < n; i += dir) {
+        const j = i + dir;
+        if (net[j] <= apex / 2 && net[i] > apex / 2) {
+          return x[i] + (x[j] - x[i]) * ((net[i] - apex / 2) / (net[i] - net[j]));
         }
       }
-    }
-
-    // Estimate FWHM via linear interpolation of half-maximum crossings
-    const halfLevel = baseline + netPeak * 0.5;
-    let leftHalf = null, rightHalf = null;
-    for (let i = bestIdx; i > 0; i--) {
-      if (mean[i] >= halfLevel && mean[i - 1] <= halfLevel) {
-        const frac = (halfLevel - mean[i - 1]) / Math.max(1e-9, mean[i] - mean[i - 1]);
-        leftHalf = shiftAxis[i - 1] + frac * (shiftAxis[i] - shiftAxis[i - 1]);
-        break;
-      }
-    }
-    for (let i = bestIdx; i < shiftAxis.length - 1; i++) {
-      if (mean[i] >= halfLevel && mean[i + 1] <= halfLevel) {
-        const frac = (halfLevel - mean[i + 1]) / Math.max(1e-9, mean[i] - mean[i + 1]);
-        rightHalf = shiftAxis[i + 1] + frac * (shiftAxis[i] - shiftAxis[i + 1]);
-        break;
-      }
-    }
-    const fwhm = (leftHalf !== null && rightHalf !== null)
-      ? Number(Math.abs(rightHalf - leftHalf).toFixed(2))
-      : null;
-
-    const discreteShift = Number(xPeak.toFixed(2));
-    const detectedShift = Number(refinedShift.toFixed(3));
-    const offset = Number((targetSi - detectedShift).toFixed(3));
-    return { found: true, detectedShift, discreteShift, offset, targetSi, fwhm, snr };
+      return null;
+    };
+    const lo = crossing(-1), hi = crossing(1);
+    if (lo === null || hi === null || hi - lo <= 0.55 * (left + right)) return fail('半高宽未解析或缺少双侧半高交点');
+    const detectedShift = x[peak] + delta;
+    return { found: true, detectedShift, discreteShift: x[peak], offset: targetSi - detectedShift,
+      targetSi, fwhm: hi - lo, snr: noise > 0 ? height / noise : null, flankRms: noise,
+      method: 'linear_flanks_quadratic_apex', flankPointsPerSide: k };
   }
 
   /**
@@ -880,7 +833,7 @@ class RamanEngine {
     if (!coeffs) return null;
     const rad = (deg * Math.PI) / 180;
     const y = coeffs.A0 + coeffs.A4 * Math.cos(4 * rad) + coeffs.B4 * Math.sin(4 * rad) + coeffs.A2 * Math.cos(2 * rad) + coeffs.B2 * Math.sin(2 * rad);
-    return Math.max(0, y);
+    return y;
   }
 
   static extractPeakWindow(matrix, windowCfg, polarCfg = {}, fitterClass = null) {
@@ -899,7 +852,7 @@ class RamanEngine {
     else if (xLow < shiftAxis[0] || xHigh > shiftAxis[shiftAxis.length - 1]) reason = '窗口超出实测横轴范围';
     else if (mask?.enabled && !(mask.min < mask.max)) reason = '光谱屏蔽区间无效';
     else if (mask?.enabled && xHigh >= mask.min && xLow <= mask.max) reason = '窗口与屏蔽区间重叠';
-    else if (!['area_raw','area_min_bg','area_local_bg','peak_local_bg'].includes(method)) reason = '未知的峰提取方法';
+    else if (!['area_raw','area_min_bg','area_local_bg','area_signed_bg','peak_local_bg'].includes(method)) reason = '未知的峰提取方法';
     else if (pointCount < (method === 'area_raw' ? 2 : 3)) reason = '窗口内有效采样点不足';
 
     const startAngle = Number.isFinite(Number(polarCfg.startAngle)) ? Number(polarCfg.startAngle) : 0;
@@ -914,19 +867,30 @@ class RamanEngine {
     const usable = i => i >= 0 && i < shiftAxis.length &&
       (!mask?.enabled || shiftAxis[i] < mask.min || shiftAxis[i] > mask.max);
     const useLeft = usable(i0 - 1), useRight = usable(iN + 1);
-    const x0 = shiftAxis[i0], xN = shiftAxis[iN], dxSpan = xN - x0;
+    const x0 = shiftAxis[i0], xN = shiftAxis[iN];
+    // Averaging two ordinates requires the corresponding abscissa midpoint.
+    const anchorL = useLeft ? (x0 + shiftAxis[i0 - 1]) / 2 : x0;
+    const anchorR = useRight ? (xN + shiftAxis[iN + 1]) / 2 : xN;
+    if (!reason && !spectra.length) reason = '无有效光谱';
+    for (let i = i0; !reason && i < end; i++) {
+      if (!Number.isFinite(shiftAxis[i]) || (i > i0 && shiftAxis[i] <= shiftAxis[i - 1])) reason = '窗口内横轴须严格递增';
+    }
     const rawSeries = [];
     let negativeOvershootCount = 0;
     for (let s = 0; !reason && s < spectra.length; s++) {
       const spec = spectra[s];
-      let val = 0;
+      let val = 0, signedY;
+      const local = method !== 'area_raw' && method !== 'area_min_bg';
+      for (let i = i0 - Number(local && useLeft); i < end + Number(local && useRight); i++) {
+        if (!Number.isFinite(spec[i])) { reason = '窗口或基线锚点存在缺失值'; break; }
+      }
+      if (reason) { rawSeries.length = 0; break; }
 
-      const yLeft = useLeft ? 0.5 * spec[i0] + 0.5 * spec[i0 - 1] : spec[i0];
-      const yRight = useRight ? 0.5 * spec[iN] + 0.5 * spec[iN + 1] : spec[iN];
+      const yLeft = local && useLeft ? 0.5 * spec[i0] + 0.5 * spec[i0 - 1] : spec[i0];
+      const yRight = local && useRight ? 0.5 * spec[iN] + 0.5 * spec[iN + 1] : spec[iN];
 
       let minWindowY = Infinity;
       if (method === 'area_min_bg') {
-        minWindowY = Math.min(yLeft, yRight);
         for (let idx = i0; idx < end; idx++) {
           if (spec[idx] < minWindowY) minWindowY = spec[idx];
         }
@@ -935,7 +899,7 @@ class RamanEngine {
       const bgAt = (x) => {
         if (method === 'area_raw') return 0;
         if (method === 'area_min_bg') return minWindowY;
-        const t = (x - x0) / dxSpan;
+        const t = (x - anchorL) / (anchorR - anchorL);
         return yLeft + t * (yRight - yLeft);
       };
 
@@ -945,6 +909,7 @@ class RamanEngine {
           const net = spec[idx] - bgAt(shiftAxis[idx]);
           if (net > maxNet) maxNet = net;
         }
+        signedY = maxNet;
         if (maxNet < 0) {
           negativeOvershootCount++;
           val = 0;
@@ -959,17 +924,22 @@ class RamanEngine {
           const dx = shiftAxis[i] - shiftAxis[i - 1];
           const right = spec[i] - bgAt(shiftAxis[i]);
           area.trapezoid(dx, left, right);
-          if (positive) positive.trapezoid(dx, Math.max(0, left), Math.max(0, right));
+          if (positive) {
+            // Split at the zero crossing, so a negative endpoint adds no area.
+            const hi = Math.max(left, right), lo = Math.min(left, right);
+            if (lo >= 0) positive.trapezoid(dx, left, right);
+            else if (hi > 0) positive.trapezoid(dx * (hi / (hi - lo)), hi, 0);
+          }
           left = right;
         }
-        val = area.value;
+        signedY = val = area.value;
         if (positive && val < 0) {
           negativeOvershootCount++;
           val = positive.value;
         }
       }
 
-      if (!Number.isFinite(val)) {
+      if (!Number.isFinite(val) || !Number.isFinite(signedY)) {
         reason = '窗口计算超出可表示数值范围';
         rawSeries.length = 0;
         break;
@@ -989,6 +959,7 @@ class RamanEngine {
         rawRel,
         wrappedAngle,
         cycleAngle,
+        signedY,
         y: val
       });
     }
@@ -1139,9 +1110,9 @@ class RamanEngine {
     }
 
     let fit = null;
-    let fitFailureReason = '';
     const fitInput = activePoints.map(p => ({ angle: p.angle, y: p.yNorm }));
     const Fitter = fitterClass || (typeof MalusFitter !== 'undefined' ? MalusFitter : null);
+    let fitFailureReason = reason || (!Fitter ? '拟合模块未加载' : fitInput.length < 6 ? '拟合输入点不足 6 个' : '');
     if (Fitter && fitInput.length >= 6) {
       const fitRes = Fitter.fitMalusLaw(fitInput);
       if (!fitRes) fitFailureReason = Fitter.lastFailureReason || '';
@@ -1151,7 +1122,7 @@ class RamanEngine {
         for (let deg = 0; deg <= 360; deg += 2) {
           const rad = (deg * Math.PI) / 180;
           const yHat = A0 + A4 * Math.cos(4 * rad) + B4 * Math.sin(4 * rad) + A2 * Math.cos(2 * rad) + B2 * Math.sin(2 * rad);
-          curve.push({ angle: deg, y: Math.max(0, yHat) });
+          curve.push({ angle: deg, y: yHat });
         }
         const c2Amp = Math.hypot(A2, B2);
         const c4Amp = Math.hypot(A4, B4);
@@ -1179,10 +1150,10 @@ class RamanEngine {
     const ys = activePoints.map(p => p.yNorm);
     const yMin = ys.length ? ys.reduce((lo, y) => Math.min(lo, y), Infinity) : null;
     const yMax = ys.length ? ys.reduce((hi, y) => Math.max(hi, y), -Infinity) : null;
-    const fitMax = fit ? fit.params.fitMaxIntensity : yMax;
-    const fitMin = fit ? fit.params.fitMinIntensity : yMin;
+    const fitMax = fit?.params.fitMaxIntensity ?? null;
+    const fitMin = fit?.params.fitMinIntensity ?? null;
     const er = fitMin > 0 && fitMax >= fitMin ? fitMax / fitMin : null;
-    const dolpPct = fitMin !== null && fitMin >= 0 && fitMax + fitMin > 0 ? ((fitMax - fitMin) / (fitMax + fitMin)) * 100 : null;
+    const dolpPct = fitMin !== null && fitMin >= 0 && fitMax > 0 ? (1 - fitMin / fitMax) / (1 + fitMin / fitMax) * 100 : null;
 
     // 离散实测极值角度（仅供参考，定量分析以谐波拟合主值 thetaMax 为准）
     let measuredThetaMax = null;
@@ -1194,12 +1165,15 @@ class RamanEngine {
         if (activePoints[i].y > bestMaxPt.y) bestMaxPt = activePoints[i];
         if (activePoints[i].y < bestMinPt.y) bestMinPt = activePoints[i];
       }
-      measuredThetaMax = Number((((bestMaxPt.angle % 360) + 360) % 360).toFixed(1));
-      measuredThetaMin = Number((((bestMinPt.angle % 360) + 360) % 360).toFixed(1));
+      measuredThetaMax = bestMaxPt.angle;
+      measuredThetaMin = bestMinPt.angle;
     }
 
     return {
-      window: { ...windowCfg, xLow, xHigh, pointCount, valid: !reason, reason },
+      window: { ...windowCfg, method, xLow, xHigh, pointCount, valid: !reason, reason,
+        firstSample: reason ? null : x0, lastSample: reason ? null : xN,
+        negativePolicy: method === 'area_local_bg' ? 'positive_segments_if_total_negative'
+          : method === 'peak_local_bg' ? 'floor_peak_at_zero' : 'retain_signed' },
       rawSeries: normalizedSeries,
       cycles: normalizedCycles,
       meanCycle: normalizedMean,

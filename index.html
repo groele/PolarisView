@@ -71,7 +71,8 @@
         <button id="btnGenerateReport" class="btn btn-primary btn-sm" title="生成带质量状态与处理记录的实验报告" disabled><svg class="ui-icon"><use href="#i-report"/></svg>实验报告</button>
         <button id="btnExportPng" class="btn btn-primary btn-sm" title="导出 300DPI 超清论文插图" disabled><svg class="ui-icon"><use href="#i-image"/></svg>导出 4K 图</button>
         <button id="btnExportSvg" class="btn btn-secondary btn-sm" title="导出矢量图 SVG" disabled><svg class="ui-icon"><use href="#i-vector"/></svg>SVG</button>
-        <button id="btnExportCsv" class="btn btn-secondary btn-sm" title="导出原始数据、处理结果、统计与溯源记录" disabled><svg class="ui-icon"><use href="#i-table"/></svg>CSV</button>
+        <button id="btnExportPointsCsv" class="btn btn-secondary btn-sm" type="button" disabled title="每个采集点一行，含原始和处理值、周期编号与拟合输入角，可直接读入 Origin 或 Python"><svg class="ui-icon"><use href="#i-table"/></svg>逐点 CSV</button>
+        <button id="btnExportCsv" class="btn btn-secondary btn-sm" title="导出原始数据、处理结果、统计与溯源记录" disabled><svg class="ui-icon"><use href="#i-table"/></svg>综合 CSV</button>
         <button id="btnExportXlsx" class="btn btn-secondary btn-sm" title="导出无内嵌绘图的 OriginPro 数据工作簿" disabled><svg class="ui-icon"><use href="#i-sheet"/></svg>Excel</button>
             </div>
             <div data-workspace-panel="raman" style="display:none">
@@ -79,7 +80,7 @@
             <button id="ramanBtnExportMontage" class="btn btn-secondary btn-xs" type="button" disabled title="将所有启用峰位的极化图/线图合成为一张高清多联拼图 PNG">导出拼图 PNG</button>
             <button id="ramanBtnExportExcel" class="btn btn-primary btn-xs" type="button" disabled title="导出包含拟合汇总、极坐标均值/拟合曲线、全角度数据与采集参数的 Excel 工作簿">导出 Excel (.xlsx)</button>
             <button id="ramanBtnExportMatrixTop" class="btn btn-secondary btn-xs" type="button" disabled title="导出经过去尖峰、波数校准与扣背底处理后的预处理光谱矩阵 (.xlsx)">全谱矩阵 (.xlsx)</button>
-            <button id="ramanBtnExportCsv" class="btn btn-secondary btn-sm" type="button" disabled>CSV</button>
+            <button id="ramanBtnExportCsv" title="多峰 CSV，按采集角度导出归一化前的提取值和负值保护前的带符号值" class="btn btn-secondary btn-sm" type="button" disabled>多峰 CSV</button>
             </div>
             <div data-workspace-panel="matrix" style="display:none">
             <button id="matrixBtnExportPng" class="btn btn-secondary btn-xs" type="button" disabled title="导出处理前后二维对比图 PNG">导出对比图 PNG</button>

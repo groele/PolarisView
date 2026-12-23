@@ -25,7 +25,8 @@
       .filter((line, i, all) => preserve ? i < all.length - 1 || line !== '' : line.trim() && !line.trimStart().startsWith('#'));
     if (!lines.length) return [];
     const sample = preserve ? lines.filter(line => line.trim() && !line.trimStart().startsWith('#')).slice(0, 20) : lines.slice(0, 6);
-    const delimiter = ['\t', ',', ';'].find(sep => sample.some(line => line.includes(sep)));
+    const unquoted = sample.map(line => line.replace(/"(?:[^"]|"")*"/g, ''));
+    const delimiter = ['\t', ',', ';'].find(sep => unquoted.some(line => line.includes(sep)));
     const cell = token => preserve ? token : token.trim() && Number.isFinite(Number(token)) ? Number(token) : token.trim();
     return lines.map(line => {
       if (!delimiter) return line.trim().split(/\s+/).map(cell);
@@ -138,12 +139,14 @@
       parts.push(`<row r="${r + 1}">`);
       for (let c = 0; c < row.length; c++) {
         const val = row[c];
-        if (val === '' || val === null || val === undefined) continue;
+        if (val == null || val === '' || (typeof val === 'number' && !Number.isFinite(val))) continue;
         const ref = `${idxToCol(c)}${r + 1}`;
-        if (typeof val === 'number' && Number.isFinite(val)) {
+        if (typeof val === 'boolean') {
+          parts.push(`<c r="${ref}" t="b"><v>${Number(val)}</v></c>`);
+        } else if (typeof val === 'number') {
           parts.push(`<c r="${ref}"><v>${val}</v></c>`);
         } else {
-          parts.push(`<c r="${ref}" t="inlineStr"><is><t>${xmlEsc(val)}</t></is></c>`);
+          parts.push(`<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(val)}</t></is></c>`);
         }
       }
       parts.push('</row>');

@@ -1,10 +1,11 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import pathlib,tempfile,time,os
+import pathlib,tempfile,time,os,json
 if os.name=='nt':
  os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH',str(Path.home()/'AppData/Local/ms-playwright'))
 Path('output/pv10').mkdir(exist_ok=True,parents=True)
-ext=Path('output/PolarisView-10.0.0').resolve()
+version = json.loads(Path('manifest.json').read_text(encoding='utf8'))['version']
+ext=Path(f'output/PolarisView-{version}').resolve()
 with sync_playwright() as pw, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
  ctx=pw.chromium.launch_persistent_context(td,channel='chromium',headless=True,args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}'])
  sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=5000)

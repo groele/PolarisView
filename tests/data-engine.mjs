@@ -269,3 +269,12 @@ assert.ok(bgAfterNorm.baseline && bgAfterNorm.baseline[0].every(v => Math.abs(v 
     ...[flatRms(noisy), flatRms(result), result[200]-10, width(result), area(result)/clean.reduce((s,v)=>s+v,0)].map(v=>v.toFixed(4)));
 }
 console.log('PASS SG, rolling ball, median/MAD, cached pipeline, baseline scaling and parameter validation');
+
+assert.equal(D.stats([1e16, 1e16 + 2, 1e16 + 4]).sd, 2);
+close(D.stats([1e-180, 2e-180, 3e-180]).sd / 1e-180, 1);
+const auditSteps = process(step('crop', 1, 3), {...step('mul', 4), enabled:false}, step('sum')).log;
+assert.equal(auditSteps[0][4], 2);
+assert.equal(auditSteps[0][7], 'removed_rows');
+assert.equal(auditSteps[1][6], false);
+assert.equal(JSON.parse(auditSteps[1][1]).enabled, false);
+assert.deepEqual(auditSteps[2].slice(7), ['changed_cells', 'mV', '(mV)·(s)']);

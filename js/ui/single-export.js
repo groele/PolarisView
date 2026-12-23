@@ -35,11 +35,11 @@ class SingleExportController {
     if (!parsedState?.provenance) return;
     const recipe = {
       schema: 'polarisview-analysis-recipe/v1',
-      analysisId: this.app.analysisId,
-      appVersion: this.app.getAppVersion(),
-      source: this.app.sourceMetadata,
-      parserDiagnostics: this.app.parserDiagnostics,
-      experiment: this.app.getExperimentMetadata(),
+      analysisId: parsedState.provenance.analysisId,
+      appVersion: parsedState.provenance.appVersion,
+      source: parsedState.provenance.source,
+      parserDiagnostics: parsedState.provenance.parserDiagnostics,
+      experiment: parsedState.provenance.experiment,
       processing: parsedState.provenance,
       quality: parsedState.qualityAudit
     };
@@ -52,6 +52,19 @@ class SingleExportController {
     });
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  exportPointsCsv() {
+    const state = this.app.parsedState;
+    if (!state?.rawBaselineResult) return;
+    const rows = XlsxExporter.polarizationRows(state);
+    const lines = rows.map((row, i) => i === 0 ? row.join(',') :
+      row.map(value => Number.isFinite(value) ? String(value) : '').join(','));
+    const source = state.provenance?.source;
+    const blob = new Blob(['\uFEFF', lines.join('\r\n')], {type: 'text/csv;charset=utf-8'});
+    XlsxExporter.download(blob, ExportNames.file(source?.fileName, 'polarization_points', 'csv', {
+      simulated: source?.dataKind === 'simulation'
+    }));
   }
 
   exportCsv() {
@@ -74,7 +87,7 @@ class SingleExportController {
       for (let i = 1; i < stepStats.length; i++) {
         if (Number(stepStats[i].mean) > Number(best.mean)) best = stepStats[i];
       }
-      if (Number.isFinite(best?.relAngle)) measuredThetaMax = Number(best.relAngle.toFixed(1));
+      if (Number.isFinite(best?.relAngle)) measuredThetaMax = best.relAngle;
     }
 
     const opSteps = [
@@ -87,7 +100,7 @@ class SingleExportController {
 
     let csv = '# 1/2波片偏振测量综合分析导出数据\n';
     csv += `# 校对状态: ${isCalibrated ? `【已校对】偏振零位角矫正 Δθ = ${angleOffsetDeg >= 0 ? '+' : ''}${angleOffsetDeg} deg` : '未施加偏振零位角矫正 (Δθ = 0 deg)'}\n`;
-    csv += `# 校对声明: ${isCalibrated ? `数据 ${dataLabel} 经过校对，下表统计与拟合采用 Calibrated_Angle(deg)，原始未校对角度保留于 Raw_Angle(deg)` : `数据 ${dataLabel} 未施加偏振角偏置`}\n`;
+    csv += `# 校对声明: ${isCalibrated ? `数据 ${dataLabel} 经过校对，统计与拟合采用加偏置后的周期相对角，绝对角度见 Calibrated_Angle(deg)，偏置前角度见 Raw_Angle(deg)` : `数据 ${dataLabel} 未施加偏振角偏置`}\n`;
     csv += `# 处理操作链: ${opSteps.join(' | ')}\n`;
     csv += `# Analysis ID: ${provenance.analysisId || '-'}; PolarisView: ${provenance.appVersion || '-'}\n`;
     csv += `# 数据来源: ${dataLabel || '-'}; SHA-256: ${provenance.source?.sha256 || '-'}; 编码: ${provenance.source?.encoding || '-'}\n`;
@@ -99,11 +112,12 @@ class SingleExportController {
     csv += `# 相位处理: ${provenance.phaseAlignment || 'off'}\n`;
     csv += `# 参与分析组: ${(audit.analysisGroups || []).join(' | ') || 'none'}; 已排除组: ${(audit.excludedGroups || []).join(' | ') || 'none'}\n`;
     csv += `# 结论状态: ${audit.claimLevel || 'unknown'}; 警示: ${(audit.issues || []).map(x => x.text).join(' | ') || 'none'}\n`;
-    csv += `# 调制度代理（条件性 DoLP）: ${reportable && summary.dolpEmpiricalPercent !== undefined ? (p.dolpPercent ?? summary.dolpEmpiricalPercent) + '%' : '不可报告'}\n`;
-    csv += `# 消光比 ER: ${reportable ? `${summary.extinctionRatio} (${summary.extinctionRatioDB} dB)` : '不可报告'}\n`;
-    csv += `# 拟合峰值角 θmax (主值): ${reportable ? (p.thetaMax ?? '-') + ' deg' : '不可报告'}, 离散实测峰值角 θmax_ref (仅供参考): ${reportable ? (measuredThetaMax || '-') + ' deg' : '不可报告'}, 快轴偏角 θ0: ${reportable ? (p.theta0 ?? '-') + ' deg' : '不可报告'}, 拟合优度 R2: ${reportable ? (p.rSquaredPercent ?? '-') + '%' : '不可报告'}\n`;
+    csv += `# 调制度代理（条件性 DoLP）: ${reportable && Number.isFinite(p.dolp) ? p.dolp * 100 + '%' : '不可报告'}\n`;
+    csv += `# 消光比 ER: ${reportable && Number.isFinite(summary.extinctionRatio) ? `${summary.extinctionRatio} (${summary.extinctionRatioDB} dB)` : '不可报告'}\n`;
+    csv += `# 拟合峰值角 θmax (主值): ${reportable ? (p.thetaMax ?? '-') + ' deg' : '不可报告'}, 离散实测峰值角 θmax_ref (仅供参考): ${reportable ? (measuredThetaMax ?? '-') + ' deg' : '不可报告'}, 4θ 分量相位角 θ0: ${reportable ? (p.theta0 ?? '-') + ' deg' : '不可报告'}, 拟合优度 R2: ${reportable ? (p.rSquaredPercent ?? '-') + '%' : '不可报告'}\n`;
     csv += `# θ0 95% CI: ${reportable && p.theta0CI95 ? p.theta0CI95.join(' to ') + ' deg' : '-'}; 调制度代理 95% CI: ${reportable && p.dolpCI95Percent ? p.dolpCI95Percent.join(' to ') + '%' : '-'}\n`;
     csv += `# 拟合自由度: ${reportable ? (p.degreesOfFreedom ?? '-') : '不可报告'}; 条件数代理: ${reportable ? (p.conditionProxy ?? '-') : '不可报告'}\n`;
+    csv += `# 拟合求解器: ${provenance.fitSolver ?? '-'} | RMSE: ${reportable ? p.rmse ?? '-' : '-'} | 残差标准误: ${reportable ? p.residualSE ?? '-' : '-'} | 未参与拟合点数: ${audit.omittedPoints ?? '-'}\n`;
     csv += `# 实验元数据: ${JSON.stringify(provenance.experiment || {})}\n\n`;
 
     csv += '# 全局原始与扣除背景数据\n';
@@ -118,10 +132,10 @@ class SingleExportController {
     csv += '相对角度(deg),Group1,Group2,Group3,均值(Mean),标准差(SD),标准误(SE),相对标准差(RSD%)\n';
     stepStats.forEach(s => {
       const v = s.values;
-      csv += `${s.relAngle},${v[0] ?? ''},${v[1] ?? ''},${v[2] ?? ''},${reportable ? s.mean : ''},${reportable ? s.sd : ''},${reportable ? (s.se ?? '') : ''},${reportable ? s.rsd : ''}\n`;
+      csv += `${s.relAngle},${v[0] ?? ''},${v[1] ?? ''},${v[2] ?? ''},${reportable ? s.mean : ''},${reportable ? (s.sd ?? '') : ''},${reportable ? (s.se ?? '') : ''},${reportable ? (s.rsd ?? '') : ''}\n`;
     });
 
-    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\ufeff' + csv.replace(/\r?\n/g, '\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -131,8 +145,12 @@ class SingleExportController {
   }
 
   exportXlsx() {
-    if (!this.app.parsedState || !XlsxExporter.exportPolarization(this.app.parsedState)) {
-      window.workspaceRouter?.announce?.('暂无有效数据可导出为 Excel。', true);
+    try {
+      if (!this.app.parsedState || !XlsxExporter.exportPolarization(this.app.parsedState)) {
+        window.workspaceRouter?.announce?.('暂无有效数据可导出为 Excel。', true);
+      }
+    } catch (error) {
+      window.workspaceRouter?.announce?.('Excel 导出失败：' + error.message, true);
     }
   }
 }

@@ -314,7 +314,7 @@ class RamanIoController {
       app: 'PolarisView',
       type: 'polarisview_raman_snapshot',
       schemaVersion: PolarisFormats.revisions.polarisview_raman_snapshot,
-      version: window.POLARISVIEW_VERSION || '10.0.0',
+      version: window.POLARISVIEW_VERSION || '10.1.0',
       savedAt: new Date().toISOString(),
       spectralMode: s.spectralMode,
       nativeSpectralMode: s.nativeSpectralMode,
@@ -584,7 +584,9 @@ class RamanIoController {
           sheetName: s.workbook?.sheetName ?? null,
           mergeMethod: mergeMethod || null,
           interpolatedFiles: interpolatedFiles || [],
-          peak: { name, center, xLow, xHigh, unit, method, pointCount },
+          peak: { name, center, xLow, xHigh, unit, method, pointCount,
+            firstSample: item.result.window.firstSample, lastSample: item.result.window.lastSample,
+            negativePolicy: item.result.window.negativePolicy, negativeAdjustments: item.result.stats.negativeOvershootCount },
           angle: { startAngle, stepAngle, opticalFactor, angleOffset, rotationDir, polarConfig },
           spectralAxis: {
             importedMode: s.nativeSpectralMode,
@@ -594,10 +596,10 @@ class RamanIoController {
           },
           stokesOnly: s.getAxisSpec().kind === 'raman' && Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
           matrixBaseline: s.lastBaselineInfo ? { ...s.lastBaselineInfo } : { method: 'none', applied: false },
-          siCalibration: s.calibration?.getSiCalibSummary?.() || s.lastSiCalibInfo || null,
+          siCalibration: s.lastSiCalibInfo || null,
           cropRange: s.currentZoomBounds?.isCropped ? { start: s.currentZoomBounds.start, end: s.currentZoomBounds.end, unit } : null,
           despike: {
-            enabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+            enabled: Boolean(s.lastDespikeInfo?.applied),
             rayleighExclusion: s.getRayleighConfig(),
             ...s.lastDespikeInfo
           }
@@ -668,13 +670,10 @@ class RamanIoController {
       polarCfg: s.getPolarConfig(),
       rayleighCfg: s.getRayleighConfig(),
       stokesOnly: s.getAxisSpec().kind === 'raman' && Boolean(document.getElementById('ramanChkStokesOnly')?.checked),
-      despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+      despikeEnabled: Boolean(s.lastDespikeInfo?.applied),
       despikeInfo: s.lastDespikeInfo,
-      shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
-      siCalibInfo: s.calibration?.getSiCalibSummary?.() || s.lastSiCalibInfo || {
-        tempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
-        targetSi: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84
-      },
+      shiftOffset: s.appliedShift ?? s.lastShiftOffset ?? 0,
+      siCalibInfo: s.lastSiCalibInfo || null,
       baselineInfo: s.lastBaselineInfo,
       spectralMode: s.spectralMode,
       provenance: this.buildExportProvenance()
@@ -702,10 +701,10 @@ class RamanIoController {
       main: describe(s.rawMatrix),
       reference: describe(s.refRawMatrix),
       polar: s.getPolarConfig(),
-      spectralOffset: s.lastShiftOffset,
+      spectralOffset: s.appliedShift ?? s.lastShiftOffset ?? 0,
       siliconCalibration: s.lastSiCalibInfo || null,
       preprocessing: {
-        despike: Boolean(document.getElementById('ramanChkDespike')?.checked),
+        despike: Boolean(s.lastDespikeInfo?.applied),
         despikeResult: s.lastDespikeInfo,
         baseline: s.lastBaselineInfo,
         spectralMask: s.getRayleighConfig()
@@ -722,13 +721,17 @@ class RamanIoController {
       windowResults: s.extractedList?.map(({ win, result }) => ({
         id: win.id, pointCount: result.window.pointCount, valid: result.window.valid ?? true,
         reason: result.window.reason || '', fitFailureReason: result.fitFailureReason || '',
-        negativeOvershootCount: result.stats.negativeOvershootCount
+        negativeOvershootCount: result.stats.negativeOvershootCount,
+        negativePolicy: result.window.negativePolicy, firstSample: result.window.firstSample, lastSample: result.window.lastSample,
+        fitStatus: result.fit ? 'fitted' : 'not_fitted', solver: result.fit?.params.solver ?? null,
+        fitGroup: result.activeGroupLabel, normalizationDivisor: result.stats.normFactor,
+        excludedTailPoints: result.rawSeries.filter(point => point.cycleIndex === null).length
       }))
     };
   }
 
   downloadCsv(lines, fileName) {
-    const blob = new Blob(['\uFEFF', lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     link.href = url;
@@ -745,13 +748,19 @@ class RamanIoController {
       s.showToast('Excel 导出模块未加载', true);
       return;
     }
-    const ok = XlsxExporter.exportRamanMultiPeak({
-      ...this.buildCommonExportPayload(),
-      refMatrix: s.refMatrix,
-      extractedList: s.extractedList
-    });
+    let ok;
+    try {
+      ok = XlsxExporter.exportRamanMultiPeak({
+        ...this.buildCommonExportPayload(),
+        refMatrix: s.refMatrix,
+        extractedList: s.extractedList
+      });
+    } catch (error) {
+      s.showToast('多峰 Excel 导出失败：' + error.message, true);
+      return;
+    }
     if (ok) {
-      s.showToast('已导出多峰偏振分析 Excel (.xlsx)');
+      s.showToast('已发起多峰偏振分析 Excel 下载');
     } else {
       s.showToast('请至少启用一个峰位窗口后再导出 Excel', true);
     }
@@ -823,7 +832,7 @@ class RamanIoController {
         headers.push('Spec_' + (i + 1));
         angles.push(angle);
       }
-      const recipe = { ...this.buildExportProvenance(), exportScope, crop: cropRange, maskRemovedRows };
+      const recipe = { ...this.buildExportProvenance(), exportType: 'processed_spectral_matrix', exportScope, crop: cropRange, maskRemovedRows };
       const lines = ['# PolarisView_Provenance_JSON=' + JSON.stringify(recipe), headers.join(','), angles.join(',')];
       for (let r = 0; r < matrix.shiftAxis.length; r++) {
         lines.push([matrix.shiftAxis[r], ...matrix.spectra.map(column => column[r])].join(','));
@@ -843,13 +852,16 @@ class RamanIoController {
     }
     const textCell = value => {
       const safe = /^[\s\x00-\x1f]*[=+\-@]|^[\t\r\n]/.test(value) ? "'" + value : value;
-      return '"' + safe.replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"';
+      return '"' + safe.replace(/"/g, '""').replace(/[\r\n]/g, ' ') + '"';
     };
     const headers = ['Index', 'Mech_Angle_deg', 'Optical_Angle_deg', ...enabled.map(e => textCell(e.win.name))];
-    const lines = ['# PolarisView_Provenance_JSON=' + JSON.stringify(this.buildExportProvenance()), headers.join(',')];
+    headers.push(...enabled.map(e => textCell(e.win.name + '_Signed')));
+    const recipe = { ...this.buildExportProvenance(), exportType: 'multipeak_polar', intensity: 'extracted_before_normalization',
+      columns: enabled.map(({win}) => ({id: win.id, name: win.name, method: win.method})) };
+    const lines = ['# PolarisView_Provenance_JSON=' + JSON.stringify(recipe), headers.join(',')];
     for (const [i, base] of enabled[0].result.rawSeries.entries()) {
       const vals = enabled.map(item => item.result.rawSeries[i].y);
-      lines.push([base.index, base.mechAngle, base.opticalAngle, ...vals].join(','));
+      lines.push([base.index, base.mechAngle, base.opticalAngle, ...vals, ...enabled.map(item => item.result.rawSeries[i].signedY)].join(','));
     }
     this.downloadCsv(lines, ExportNames.file(ExportNames.matrixSource(s.rawMatrix), 'multipeak_polar', 'csv'));
   }

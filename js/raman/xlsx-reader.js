@@ -292,9 +292,27 @@ class XlsxReader {
 
     const rows = lines.map(line => {
       const trimmed = line.trim();
-      const tokens = line.includes('\t')
-        ? line.split('\t')
-        : (/[,;]/.test(trimmed) ? trimmed.split(/[,;]/) : trimmed.split(/\s+/));
+      // Delimiters inside quoted CSV labels do not create extra spectra.
+      const bare = trimmed.replace(/"(?:[^"]|"")*"/g, '');
+      const sep = ['\t', ',', ';'].find(c => bare.includes(c));
+      const tokens = [];
+      if (!sep) tokens.push(...trimmed.split(/\s+/));
+      else if (!line.includes('"')) tokens.push(...line.split(sep));
+      else {
+        let quoted = false, value = '';
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (quoted && line[i+1] === '"') { value += '"'; i++; }
+            else quoted = !quoted;
+          } else if (!quoted && ch === sep) {
+            tokens.push(value);
+            value = '';
+          } else value += ch;
+        }
+        if (quoted) throw new Error('数据行含未闭合的引号。');
+        tokens.push(value);
+      }
       return tokens.map(rawTok => {
         const tok = rawTok.trim();
         const num = Number(tok);

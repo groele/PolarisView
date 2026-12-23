@@ -11,6 +11,10 @@ class MalusFitter {
 
   static fitMalusLaw(points, model = 'harmonic_2_4') {
     this.lastFailureReason = '';
+    if (!Object.hasOwn(this.models, model)) {
+      this.lastFailureReason = '未知的谐波模型。';
+      return null;
+    }
     const secondOnly = model === 'harmonic_2';
     const parameterCount = secondOnly ? 3 : 5;
     const minimumPoints = parameterCount + 1;
@@ -22,47 +26,34 @@ class MalusFitter {
       this.lastFailureReason = '拟合数据包含无效角度或强度。';
       return null;
     }
-    const uniqueAngles = new Set(points.map(p => {
-      const roundedAngle = Math.round(p.angle * 1e6) / 1e6;
-      return secondOnly ? ((roundedAngle % 180) + 180) % 180 : roundedAngle;
-    }));
-    // Repeated observations contribute residual DOF, but cannot add design rank.
-    if (uniqueAngles.size < (secondOnly ? parameterCount : minimumPoints)) {
-      this.lastFailureReason = `仅 ${uniqueAngles.size} 个独立角度；拟合设计矩阵秩不足。`;
+    // Both models repeat after 180 degrees. Replicates add residual DOF, not rank.
+    const uniqueAngles = new Set(points.map(p => Math.round(((p.angle % 180 + 180) % 180) * 1e8) % 18000000000));
+    if (uniqueAngles.size < parameterCount) {
+      this.lastFailureReason = `仅 ${uniqueAngles.size} 个独立角度，拟合设计矩阵秩不足。`;
       return null;
     }
-
     const n = points.length;
-    const A = Array.from({ length: parameterCount }, () => Array(parameterCount).fill(0));
-    const B = Array(parameterCount).fill(0);
-    for (const { angle, y } of points) {
-      const rad = (angle * Math.PI) / 180;
-      const row = secondOnly
-        ? [1, Math.cos(2 * rad), Math.sin(2 * rad)]
-        : [1, Math.cos(4 * rad), Math.sin(4 * rad), Math.cos(2 * rad), Math.sin(2 * rad)];
-      for (let i = 0; i < parameterCount; i++) {
-        B[i] += row[i] * y;
-        for (let j = 0; j < parameterCount; j++) A[i][j] += row[i] * row[j];
-      }
-    }
-
-    const solved = this.solveNormalEquations(A, B);
-    const coeffs = solved ? solved.solution : null;
-    if (!solved || solved.conditionProxy > 1e10 || !coeffs || coeffs.some(v => !Number.isFinite(v))) {
-      this.lastFailureReason = !solved ? '拟合矩阵不可逆。' : `拟合矩阵病态（条件数代理 ${solved.conditionProxy.toExponential(2)}）。`;
+    const solved = this.solveQR(points, parameterCount);
+    if (!solved || solved.conditionProxy > 1e5 || solved.solution.some(v => !Number.isFinite(v))) {
+      this.lastFailureReason = '拟合设计矩阵秩不足、病态或数值溢出。请增加独立角度与覆盖范围。';
       return null;
     }
-
+    const coeffs = solved.solution;
     const [A0, A4, B4, A2, B2] = secondOnly ? [coeffs[0], 0, 0, coeffs[1], coeffs[2]] : coeffs;
-    const C4 = Math.sqrt(A4 * A4 + B4 * B4);
-    const C2 = Math.sqrt(A2 * A2 + B2 * B2);
+    const C4 = Math.hypot(A4, B4);
+    const C2 = Math.hypot(A2, B2);
+    if (Math.max(C2, C4) <= Math.abs(A0) * 64 * Number.EPSILON) {
+      this.lastFailureReason = '强度变化中没有可辨识的模型谐波，无法确定峰值角。';
+      return null;
+    }
     const amplitude = secondOnly ? C2 : C4;
     const phaseCosine = secondOnly ? A2 : A4;
     const phaseSine = secondOnly ? B2 : B4;
     const harmonicOrder = secondOnly ? 2 : 4;
     const period = 360 / harmonicOrder;
     const phaseAngle = (Math.atan2(phaseSine, phaseCosine) / harmonicOrder) * (180 / Math.PI);
-    const theta0 = ((phaseAngle % period) + period) % period;
+    const phaseWrapped = ((phaseAngle % period) + period) % period;
+    const theta0 = phaseWrapped > period - 1e-10 ? 0 : phaseWrapped;
     if (secondOnly && amplitude <= Math.abs(A0) * 1e-12) {
       this.lastFailureReason = '2θ 调制项低于数值分辨率，无法确定偏振轴方向。';
       return null;
@@ -71,24 +62,21 @@ class MalusFitter {
       this.lastFailureReason = '2θ 拟合的平均强度不为正或出现负强度极小值，调制度代理不可报告。请检查背景设置。';
       return null;
     }
-    const C4Clamped = Math.max(1e-6, C4);
-    const cosDelta = Math.max(-1, Math.min(1, 1 - (C2 * C2) / (2 * C4Clamped * C4Clamped)));
-    const deltaDeg = secondOnly ? null : (Math.acos(cosDelta) * 180) / Math.PI;
-    const retardanceError = secondOnly ? null : Math.abs(180 - deltaDeg);
-
-    // Conditional modulation proxy of the selected harmonic.
+    const identifiable = amplitude > Math.max(Math.abs(A0), C2, C4) * 1e-12;
+    const cosDelta = Math.max(-1, Math.min(1, 1 - 0.5 * (C2 / C4) ** 2));
+    const deltaDeg = secondOnly || !identifiable ? null : (Math.acos(cosDelta) * 180) / Math.PI;
+    const retardanceError = deltaDeg === null ? null : Math.abs(180 - deltaDeg);
     const I_max_fit = A0 + amplitude;
     const I_min_fit = Math.max(0, A0 - amplitude);
-    const denom = I_max_fit + I_min_fit;
-    const dolp = secondOnly ? Math.min(1, C2 / A0) : (denom > 1e-4 ? (I_max_fit - I_min_fit) / denom : 1);
-    const dolpHarmonic = secondOnly ? dolp : (A0 > 1e-4 ? Math.min(1, (2 * C4) / A0) : 1);
+    const dolp = A0 > 0 && amplitude <= A0 * (1 + 1e-12) ? Math.min(1, amplitude / A0) : null;
+    const dolpHarmonic = secondOnly || dolp === null ? dolp : Math.min(1, 2 * dolp);
     const evaluate = (angle) => {
-      const rad = (angle * Math.PI) / 180;
+      const rad = ((angle % 180) * Math.PI) / 180;
       return A0 + A4 * Math.cos(4 * rad) + B4 * Math.sin(4 * rad) + A2 * Math.cos(2 * rad) + B2 * Math.sin(2 * rad);
     };
 
     let ssTot = 0, ssRes = 0;
-    const yMean = B[0] / n;
+    const yMean = solved.mean;
     const fittedPoints = [];
     const residuals = [];
 
@@ -119,9 +107,10 @@ class MalusFitter {
     rSquared = Math.max(0, Math.min(1, rSquared));
     const degreesOfFreedom = n - parameterCount;
     const sigma2 = ssRes / degreesOfFreedom;
-    const rmse = Math.sqrt(sigma2);
-    const inverseNormal = this.invertMatrix(A);
-    const critical95 = secondOnly ? this.tCritical95(degreesOfFreedom) : 1.96;
+    const rmse = Math.sqrt(ssRes / n);
+    const residualSE = Math.sqrt(sigma2);
+    const inverseNormal = solved.inverseNormal;
+    const critical95 = this.tCritical95(degreesOfFreedom);
     const coefficientSE = inverseNormal
       ? inverseNormal.map((row, i) => Math.sqrt(Math.max(0, row[i] * sigma2)))
       : Array(parameterCount).fill(null);
@@ -137,21 +126,23 @@ class MalusFitter {
       }
       return Math.max(0, value);
     };
-    const phaseScale = secondOnly ? 2 * C2 * C2 : 4 * Math.max(C4 * C4, 1e-12);
-    const thetaGradient = [0, -phaseSine / phaseScale, phaseCosine / phaseScale];
-    if (!secondOnly) thetaGradient.push(0, 0);
-    const thetaVariance = quadraticVariance(thetaGradient);
-    const thetaSE = secondOnly && thetaVariance === null ? null : Math.sqrt(thetaVariance ?? 0) * 180 / Math.PI;
+    const unitCos = phaseCosine / amplitude, unitSin = phaseSine / amplitude;
+    const phaseScale = harmonicOrder * amplitude;
+    const thetaGradient = [0, -unitSin / phaseScale, unitCos / phaseScale];
+    const dolpGradient = [-dolp / A0, unitCos / A0, unitSin / A0];
+    if (!secondOnly) {
+      thetaGradient.push(0, 0);
+      dolpGradient.push(0, 0);
+    }
+    const thetaVariance = identifiable ? quadraticVariance(thetaGradient) : null;
+    const thetaSE = Number.isFinite(thetaVariance) ? Math.sqrt(thetaVariance) * 180 / Math.PI : null;
     const thetaCI95 = thetaSE === null ? null : [theta0 - critical95 * thetaSE, theta0 + critical95 * thetaSE];
-    const dolpGradient = secondOnly
-      ? [-C2 / (A0 * A0), A2 / (A0 * C2), B2 / (A0 * C2)]
-      : (A0 > 1e-6 && C4 > 1e-6 ? [-C4 / (A0 * A0), A4 / (A0 * C4), B4 / (A0 * C4), 0, 0] : [0, 0, 0, 0, 0]);
-    const dolpVariance = quadraticVariance(dolpGradient);
-    const dolpSE = secondOnly && dolpVariance === null ? null : Math.sqrt(dolpVariance ?? 0);
+    const dolpVariance = identifiable && dolp !== null ? quadraticVariance(dolpGradient) : null;
+    const dolpSE = Number.isFinite(dolpVariance) ? Math.sqrt(dolpVariance) : null;
     const dolpCI95 = dolpSE === null ? null : [Math.max(0, dolp - critical95 * dolpSE), Math.min(1, dolp + critical95 * dolpSE)];
 
     // 2.5σ 离群点探测
-    const outlierThreshold = 2.5 * (rmse || 1);
+    const outlierThreshold = 2.5 * residualSE;
     const outliers = fittedPoints.filter(fp => Math.abs(fp.residual) > outlierThreshold);
 
     // 360 点稠密理论拟合曲线与最大值角度精密搜寻
@@ -165,7 +156,7 @@ class MalusFitter {
       const y = evaluate(deg);
       const yVal = Math.max(0, y);
       denseFitCurve.push([deg, yVal]);
-      if (deg < 360) {
+      if (deg < 180) {
         if (y > fitMaxY) {
           fitMaxY = y;
           fitMaxAngle = deg;
@@ -177,54 +168,48 @@ class MalusFitter {
       }
     }
 
-    // 在极值附近进行 0.1° 精密步进微调
-    let refinedMaxY = secondOnly ? I_max_fit : fitMaxY;
-    let refinedMaxAngle = secondOnly ? theta0 : fitMaxAngle;
-    let refinedMinY = secondOnly ? I_min_fit : fitMinY;
-    let refinedMinAngle = secondOnly ? (theta0 + period / 2) % period : fitMinAngle;
-    for (let offset = -2.0; !secondOnly && offset <= 2.0001; offset += 0.1) {
-      const curMaxDeg = fitMaxAngle + offset;
-      const yMax = evaluate(curMaxDeg);
-      if (yMax > refinedMaxY) {
-        refinedMaxY = yMax;
-        refinedMaxAngle = curMaxDeg;
+    // Refine the winning periodic extrema via bracketed derivative roots.
+    const refine = (seed, sign) => {
+      let lo = seed - 1, hi = seed + 1;
+      for (let i = 0; i < 45; i++) {
+        const mid = (lo + hi) / 2, rad = mid * Math.PI / 180;
+        const slope = 4 * (B4 * Math.cos(4 * rad) - A4 * Math.sin(4 * rad))
+          + 2 * (B2 * Math.cos(2 * rad) - A2 * Math.sin(2 * rad));
+        if (sign * slope > 0) lo = mid;
+        else hi = mid;
       }
-
-      const curMinDeg = fitMinAngle + offset;
-      const yMin = evaluate(curMinDeg);
-      if (yMin < refinedMinY) {
-        refinedMinY = yMin;
-        refinedMinAngle = curMinDeg;
-      }
-    }
-    const thetaMax = secondOnly ? Number(refinedMaxAngle.toFixed(1)) % period : Number((((refinedMaxAngle % 360) + 360) % 360).toFixed(1));
-    const thetaMin = secondOnly ? Number(refinedMinAngle.toFixed(1)) % period : Number((((refinedMinAngle % 360) + 360) % 360).toFixed(1));
-    const theta0Deg = secondOnly ? Number(theta0.toFixed(2)) % period : Number(theta0.toFixed(2));
-
+      const angle = ((lo + hi) / 2 + 180) % 180;
+      return angle > 180 - 1e-10 ? 0 : angle;
+    };
+    const pureFourth = !secondOnly && C2 <= 64 * Number.EPSILON * C4;
+    const thetaMax = secondOnly || pureFourth ? theta0 : refine(fitMaxAngle, 1);
+    const thetaMin = secondOnly || pureFourth ? (theta0 + period / 2) % period : refine(fitMinAngle, -1);
+    const theta0Deg = identifiable ? theta0 : null;
+    const minY = secondOnly ? I_min_fit : evaluate(thetaMin);
+    const tolerance = Math.max(Math.abs(A0), C2, C4) * 64 * Number.EPSILON;
     return {
       params: {
         theta0: theta0Deg,
         theta0Deg,
-        thetaMax: Number(thetaMax.toFixed(2)),
-        thetaMaxDeg: Number(thetaMax.toFixed(2)),
-        thetaMin: Number(thetaMin.toFixed(2)),
-        thetaMinDeg: Number(thetaMin.toFixed(2)),
-        fitMaxIntensity: Math.max(0, refinedMaxY),
-        fitMinIntensity: Math.max(0, refinedMinY),
-        theta0SE: thetaSE === null ? null : Number(thetaSE.toFixed(3)),
-        theta0CI95: thetaCI95?.map(value => Number(value.toFixed(3))) ?? null,
+        thetaMax, thetaMaxDeg: thetaMax,
+        thetaMin, thetaMinDeg: thetaMin,
+        fitMaxIntensity: secondOnly ? I_max_fit : evaluate(thetaMax),
+        fitMinIntensity: Math.abs(minY) <= tolerance ? 0 : minY,
+        theta0SE: thetaSE, theta0CI95: thetaCI95,
         rSquared,
         rSquaredPercent: (rSquared * 100).toFixed(3),
         rmse,
         degreesOfFreedom,
-        conditionProxy: Number(solved.conditionProxy.toPrecision(6)),
-        amplitude: Number((2 * amplitude).toFixed(2)),
-        offset: Number(A0.toFixed(2)),
-        dolp: Number(dolp.toFixed(4)),
-        dolpPercent: (dolp * 100).toFixed(2),
-        dolpSE: dolpSE === null ? null : Number(dolpSE.toFixed(5)),
-        dolpCI95Percent: dolpCI95?.map(value => Number((value * 100).toFixed(2))) ?? null,
-        dolpHarmonicPercent: (dolpHarmonic * 100).toFixed(2),
+        conditionProxy: solved.conditionProxy,
+        residualSE,
+        solver: 'givens_qr',
+        amplitude: 2 * amplitude,
+        offset: A0,
+        dolp,
+        dolpPercent: dolp === null ? null : (dolp * 100).toFixed(2),
+        dolpSE,
+        dolpCI95Percent: dolpCI95?.map(value => value * 100) ?? null,
+        dolpHarmonicPercent: dolpHarmonic === null ? null : (dolpHarmonic * 100).toFixed(2),
         retardance: deltaDeg === null ? null : Number(deltaDeg.toFixed(2)),
         retardanceError: retardanceError === null ? null : Number(retardanceError.toFixed(2)),
         coeffs: { A0, A4, B4, A2, B2 },
@@ -253,69 +238,47 @@ class MalusFitter {
     return z + (z ** 3 + z) / (4 * df) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df * df);
   }
 
-  static solveNormalEquations(A, b) {
-    const n = b.length;
-    const M = A.map((row, i) => [...row, b[i]]);
-
-    let minPivot = Infinity;
-    let maxPivot = 0;
-    for (let i = 0; i < n; i++) {
-      let maxEl = Math.abs(M[i][i]);
-      let maxRow = i;
-      for (let k = i + 1; k < n; k++) {
-        if (Math.abs(M[k][i]) > maxEl) {
-          maxEl = Math.abs(M[k][i]);
-          maxRow = k;
-        }
-      }
-
-      for (let k = i; k < n + 1; k++) {
-        const tmp = M[maxRow][k];
-        M[maxRow][k] = M[i][k];
-        M[i][k] = tmp;
-      }
-
-      const pivot = Math.abs(M[i][i]);
-      if (!Number.isFinite(pivot) || pivot < 1e-12) return null;
-      minPivot = Math.min(minPivot, pivot);
-      maxPivot = Math.max(maxPivot, pivot);
-
-      for (let k = i + 1; k < n; k++) {
-        const c = -M[k][i] / M[i][i];
-        for (let j = i; j < n + 1; j++) {
-          if (i === j) M[k][j] = 0;
-          else M[k][j] += c * M[i][j];
+  // Stream rows into a triangular factor, keeping the DC offset out of the harmonics.
+  static solveQR(points, size) {
+    const R = Array.from({length: size}, () => new Float64Array(size + 1));
+    const origin = points[0].y;
+    let meanDelta = 0, count = 0;
+    for (const {angle, y} of points) {
+      const rad = (angle % 180) * Math.PI / 180;
+      const row = [1];
+      if (size === 5) row.push(Math.cos(4 * rad), Math.sin(4 * rad));
+      row.push(Math.cos(2 * rad), Math.sin(2 * rad), y - origin);
+      meanDelta += (y - origin - meanDelta) / ++count;
+      for (let j = 0; j < size; j++) {
+        if (row[j] === 0) continue;
+        const r = R[j], length = Math.hypot(r[j], row[j]);
+        const c = r[j] / length, s = row[j] / length;
+        r[j] = length;
+        for (let k = j + 1; k <= size; k++) {
+          const prev = r[k];
+          r[k] = c * prev + s * row[k];
+          row[k] = c * row[k] - s * prev;
         }
       }
     }
-
-    const x = new Array(n).fill(0);
-    for (let i = n - 1; i >= 0; i--) {
-      x[i] = M[i][n] / (M[i][i] || 1e-12);
-      for (let k = i - 1; k >= 0; k--) {
-        M[k][n] -= M[k][i] * x[i];
+    if (R.some((row, i) => row[i] <= R[0][0] * Number.EPSILON * size)) return null;
+    const solve = rhs => {
+      for (let j = size - 1; j >= 0; j--) {
+        for (let k = j + 1; k < size; k++) rhs[j] -= R[j][k] * rhs[k];
+        rhs[j] /= R[j][j];
       }
-    }
-    return { solution: x, conditionProxy: maxPivot / minPivot };
-  }
-
-  static invertMatrix(A) {
-    const n = A.length;
-    const M = A.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => i === j ? 1 : 0)]);
-    for (let i = 0; i < n; i++) {
-      let pivotRow = i;
-      for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[pivotRow][i])) pivotRow = r;
-      if (Math.abs(M[pivotRow][i]) < 1e-12) return null;
-      [M[i], M[pivotRow]] = [M[pivotRow], M[i]];
-      const pivot = M[i][i];
-      for (let c = 0; c < 2 * n; c++) M[i][c] /= pivot;
-      for (let r = 0; r < n; r++) {
-        if (r === i) continue;
-        const factor = M[r][i];
-        for (let c = 0; c < 2 * n; c++) M[r][c] -= factor * M[i][c];
-      }
-    }
-    return M.map(row => row.slice(n));
+      return rhs;
+    };
+    const solution = solve(R.map(row => row[size]));
+    solution[0] += origin;
+    // Cov(beta) = residual variance * R^-1 R^-T.
+    const columns = R.map((_, k) => solve(R.map((_, i) => Number(i === k))));
+    const inverseNormal = R.map((_, i) => R.map((_, j) =>
+      columns.reduce((sum, col) => sum + col[i] * col[j], 0)));
+    const normInf = rows => Math.max(...rows.map(row => row.reduce((sum, x) => sum + Math.abs(x), 0)));
+    const conditionProxy = normInf(R.map(row => row.subarray(0, size))) *
+      normInf(R.map((_, i) => columns.map(col => col[i])));
+    return { solution, conditionProxy, inverseNormal, mean: origin + meanDelta };
   }
 }
 

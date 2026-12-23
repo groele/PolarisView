@@ -1051,7 +1051,9 @@ class RamanChartRenderer {
           <span>${erStr} / ${dolpStr}</span>
         </div>
       </div>
-      ${(result.stats.negativeOvershootCount || 0) > 0 ? `<div style="margin-top:0.35rem;padding:0.28rem 0.5rem;border-radius:6px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.35);color:#b45309;font-size:0.68rem;line-height:1.45;">⚠ 检测到 ${result.stats.negativeOvershootCount} 个角度受邻峰拖尾/背底过扣影响，负积分已安全归零；建议切至「底线积分(抗邻峰)」或收窄半缝宽。</div>` : ''}
+      ${result.fitFailureReason ? `<div class="raman-peak-warning">未拟合 · ${result.fitFailureReason}</div>` : ''}
+      ${st.yMin < 0 || st.fitMin < 0 ? '<div class="raman-peak-warning">存在负值。极坐标仅显示非负半径，请在直角坐标和导出表中核对符号。</div>' : ''}
+      ${(result.stats.negativeOvershootCount || 0) > 0 ? `<div style="margin-top:0.35rem;padding:0.28rem 0.5rem;border-radius:6px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.35);color:#b45309;font-size:0.68rem;line-height:1.45;">⚠ 检测到 ${result.stats.negativeOvershootCount} 条谱的扣背景结果为负，${win.method === 'peak_local_bg' ? '峰高已归零' : '已改用零线以上的分段面积'}。此处理会改变角分布，请核对背景及导出的带符号值。</div>` : ''}
       <div class="raman-chart-box${plotType === 'both' ? ' raman-chart-dual' : ''}"></div>
     `;
     container.appendChild(card);
@@ -1196,7 +1198,7 @@ class RamanChartRenderer {
           coordinateSystem: 'polar',
           showSymbol: false,
           lineStyle: { width: 2.2, color: win.color },
-          data: result.fit.curve.map(p => [p.y, p.angle]),
+          data: result.fit.curve.map(p => [Math.max(0, p.y), p.angle]),
           z: 2
         });
       }
@@ -1241,7 +1243,7 @@ class RamanChartRenderer {
             coordinateSystem: 'polar',
             showSymbol: false,
             lineStyle: { width: 1.8, type: 'dashed', color: '#f97316' },
-            data: refResult.fit.curve.map(p => [p.y, p.angle]),
+            data: refResult.fit.curve.map(p => [Math.max(0, p.y), p.angle]),
             z: 2
           });
         }

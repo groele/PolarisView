@@ -4,6 +4,10 @@
  */
 
 class DataParser {
+  static display(value, suffix = '') {
+    return Number.isFinite(value) ? Number(value.toPrecision(6)) + suffix : '—';
+  }
+
   static parseRawData(rawText, angleMultiplier = 10) {
     return this.parseRawDataDetailed(rawText, angleMultiplier).points;
   }
@@ -25,7 +29,7 @@ class DataParser {
     diagnostics.totalLines = lines.length;
 
     for (let i = 0; i < lines.length; i++) {
-      let line = lines[i].trim();
+      const line = lines[i].trim();
       if (!line) { diagnostics.skippedLines++; continue; }
       
       if (line.startsWith('#') || line.startsWith('//') || line.startsWith('%') || line.startsWith(';')) {
@@ -33,7 +37,7 @@ class DataParser {
         continue;
       }
 
-      const tokens = line.split(/[\t,;\s]+/).filter(Boolean);
+      const tokens = /[,;\t]/.test(lines[i]) ? lines[i].split(/[,;\t]/).map(v => v.trim()) : line.split(/\s+/);
       const numericTokens = tokens.filter(token => numberToken.test(token));
       const hasText = tokens.some(token => !numberToken.test(token));
       if (hasText || numericTokens.length < 1 || numericTokens.length > 2) {
@@ -49,7 +53,7 @@ class DataParser {
       if (numericTokens.length === 2) {
         const rawX = Number(numericTokens[0]);
         const y = Number(numericTokens[1]);
-        if (Number.isFinite(rawX) && Number.isFinite(y)) {
+        if (Number.isFinite(rawX) && Number.isFinite(y) && Number.isFinite(rawX * validMultiplier)) {
           result.push({
             rawX,
             y,
@@ -57,10 +61,13 @@ class DataParser {
             sourceLine: i + 1
           });
           diagnostics.acceptedLines++;
+        } else {
+          diagnostics.rejectedLines++;
+          diagnostics.rejected.push({ line: i + 1, reason: '数值溢出或角度无效', preview: line.slice(0, 80) });
         }
       } else {
         const y = Number(numericTokens[0]);
-        if (Number.isFinite(y)) {
+        if (Number.isFinite(y) && Number.isFinite(result.length * validMultiplier)) {
           result.push({
             rawX: result.length,
             y,
@@ -68,6 +75,9 @@ class DataParser {
             sourceLine: i + 1
           });
           diagnostics.acceptedLines++;
+        } else {
+          diagnostics.rejectedLines++;
+          diagnostics.rejected.push({ line: i + 1, reason: '数值溢出或角度无效', preview: line.slice(0, 80) });
         }
       }
     }
@@ -86,8 +96,11 @@ class DataParser {
     if (!Array.isArray(dataPoints) || !dataPoints.length) return [];
     const valid = dataPoints.filter(p => Number.isFinite(p.angle));
     if (!valid.length || !Number.isFinite(periodDeg) || periodDeg <= 0) return [];
-    const minAngle = Math.min(...valid.map(p => p.angle));
-    const maxAngle = Math.max(...valid.map(p => p.angle));
+    let minAngle = Infinity, maxAngle = -Infinity;
+    for (const {angle} of valid) {
+      minAngle = Math.min(minAngle, angle);
+      maxAngle = Math.max(maxAngle, angle);
+    }
     const fullCycles = Math.max(1, Math.min(maxGroups, Math.floor((maxAngle - minAngle) / periodDeg) || 1));
     const colors = ['#3b82f6', '#10b981', '#f59e0b'];
     const groups = Array.from({ length: fullCycles }, (_, i) => ({
@@ -119,92 +132,56 @@ class DataParser {
     return groups.filter(group => group.points.length);
   }
 
-  static computeStatistics(groups) {
-    if (!Array.isArray(groups) || groups.length === 0) return null;
-
-    const angleMap = new Map();
-    const slotCount = Math.max(3, ...groups.map((g, gIdx) => (Number.isFinite(g.groupIndex) ? g.groupIndex : gIdx) + 1));
-    groups.forEach((g, gIdx) => {
-      const groupIndex = Number.isFinite(g.groupIndex) ? g.groupIndex : gIdx;
-      g.points.forEach(p => {
-        const a = Math.round(p.relAngle);
-        if (!angleMap.has(a)) {
-          angleMap.set(a, []);
-        }
-        angleMap.get(a).push({ groupIndex, y: p.y });
-      });
-    });
-
-    const sortedAngles = Array.from(angleMap.keys()).sort((a, b) => a - b);
-    if (sortedAngles.length === 0) return null;
-
-    const stepStats = [];
-
-    sortedAngles.forEach(angle => {
-      const entries = angleMap.get(angle);
-      const sampleValues = entries.map(e => e.y).filter(Number.isFinite);
-      const values = Array(slotCount).fill(undefined);
-      entries.forEach(e => { if (Number.isFinite(e.groupIndex)) values[e.groupIndex] = e.y; });
-      const n = sampleValues.length;
-      
-      const sum = sampleValues.reduce((acc, val) => acc + val, 0);
-      const mean = n > 0 ? sum / n : 0;
-      
-      let variance = 0;
-      if (n > 1) {
-        variance = sampleValues.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / (n - 1);
-      }
-      const sd = Math.sqrt(Math.max(0, variance));
-      const se = n > 1 ? sd / Math.sqrt(n) : null;
-      const rsd = (Math.abs(mean) > 1e-6) ? (sd / Math.abs(mean)) * 100 : 0;
-
-      stepStats.push({
-        relAngle: angle,
-        n: n,
-        values: values,
-        sampleValues: sampleValues,
-        mean: Number(mean.toFixed(2)),
-        sd: Number(sd.toFixed(2)),
-        se: se === null ? null : Number(se.toFixed(2)),
-        rsd: Number(rsd.toFixed(2))
-      });
-    });
-
-    const meanValues = stepStats.map(s => s.mean);
-    const maxVal = meanValues.length > 0 ? Math.max(...meanValues) : 0;
-    const minVal = meanValues.length > 0 ? Math.min(...meanValues) : 0;
-    const maxItem = stepStats.find(s => s.mean === maxVal);
-    const minItem = stepStats.find(s => s.mean === minVal);
-
-    let extinctionRatio = '999.00';
-    let extinctionRatioDB = '> 30.00';
-
-    if (minVal > 1e-4) {
-      const ratio = maxVal / minVal;
-      extinctionRatio = ratio.toFixed(2);
-      extinctionRatioDB = (10 * Math.log10(ratio)).toFixed(2);
+  // A repeat contributes one value at an angle, even when the scan includes
+  // duplicate rows or the offset wraps both endpoints onto the same angle.
+  static cycleMeans(points) {
+    const bins = new Map();
+    for (const {relAngle, y} of points) {
+      if (!Number.isFinite(relAngle) || !Number.isFinite(y)) continue;
+      const angle = Number(relAngle.toFixed(8));
+      const bin = bins.get(angle) || {mean: 0, n: 0};
+      bin.mean += (y - bin.mean) / ++bin.n;
+      bins.set(angle, bin);
     }
+    return new Map(Array.from(bins, ([angle, bin]) => [angle, bin.mean]));
+  }
 
-    const sumMaxMin = maxVal + minVal;
-    const modulation = (sumMaxMin > 1e-4) ? (((maxVal - minVal) / sumMaxMin) * 100).toFixed(2) : '100.00';
-    const dolpEmpirical = (sumMaxMin > 1e-4) ? ((maxVal - minVal) / sumMaxMin) : 1;
-    const avgRSD = stepStats.length > 0 ? (stepStats.reduce((a, b) => a + b.rsd, 0) / stepStats.length).toFixed(2) : '0.00';
-
-    return {
-      stepStats: stepStats,
-      summary: {
-        maxIntensity: maxVal,
-        maxAngle: maxItem ? maxItem.relAngle : 0,
-        minIntensity: minVal,
-        minAngle: minItem ? minItem.relAngle : 0,
-        extinctionRatio: extinctionRatio,
-        extinctionRatioDB: extinctionRatioDB,
-        modulationPercent: modulation,
-        dolpEmpiricalPercent: (dolpEmpirical * 100).toFixed(2),
-        dolpEmpirical: Number(dolpEmpirical.toFixed(4)),
-        avgRSD: avgRSD
+  static computeStatistics(groups) {
+    if (!Array.isArray(groups) || !groups.length) return null;
+    const angleMap = new Map();
+    const slotCount = Math.max(3, ...groups.map((g, i) => (g.groupIndex ?? i) + 1));
+    groups.forEach((group, i) => {
+      for (const [angle, value] of this.cycleMeans(group.points)) {
+        if (!angleMap.has(angle)) angleMap.set(angle, Array(slotCount).fill(undefined));
+        angleMap.get(angle)[group.groupIndex ?? i] = value;
       }
-    };
+    });
+    if (!angleMap.size) return null;
+    const stepStats = [...angleMap.keys()].sort((a, b) => a - b).map(relAngle => {
+      const values = angleMap.get(relAngle);
+      const sampleValues = values.filter(Number.isFinite);
+      const n = sampleValues.length;
+      const mean = sampleValues.reduce((sum, v) => sum + v / n, 0);
+      const sd = n > 1 ? Math.hypot(...sampleValues.map(v => v - mean)) / Math.sqrt(n - 1) : null;
+      const se = n > 1 ? sd / Math.sqrt(n) : null;
+      const rsd = n > 1 && mean !== 0 ? sd / Math.abs(mean) * 100 : null;
+      return {relAngle, n, values, sampleValues, mean, sd, se, rsd: Number.isFinite(rsd) ? rsd : null};
+    });
+    const high = stepStats.reduce((a, b) => b.mean > a.mean ? b : a);
+    const low = stepStats.reduce((a, b) => b.mean < a.mean ? b : a);
+    const max = high.mean, min = low.mean;
+    const ratio = min > 0 ? max / min : null;
+    const modulation = max > 0 && min >= 0 ? (1 - min / max) / (1 + min / max) : null;
+    const rsds = stepStats.map(s => s.rsd).filter(Number.isFinite);
+    return {stepStats, summary: {
+      maxIntensity: max, maxAngle: high.relAngle, minIntensity: min, minAngle: low.relAngle,
+      extinctionRatio: Number.isFinite(ratio) ? ratio : null,
+      extinctionRatioDB: Number.isFinite(ratio) ? 10 * Math.log10(ratio) : null,
+      modulationPercent: modulation === null ? null : modulation * 100,
+      dolpEmpiricalPercent: modulation === null ? null : modulation * 100,
+      dolpEmpirical: modulation,
+      avgRSD: rsds.length ? rsds.reduce((a, b) => a + b / rsds.length, 0) : null
+    }};
   }
 }
 

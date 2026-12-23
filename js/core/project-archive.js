@@ -18,7 +18,7 @@
   const projectMode = mode => ['raman', 'matrix'].includes(mode) ? 'project' : mode;
   const MAX_ARCHIVE_BYTES = 128 * 1024 * 1024;
   const SPECTRAL_MODES = new Set(['raman_cm', 'pl_nm', 'pl_ev']);
-  const WINDOW_METHODS = new Set(['area_local_bg', 'area_min_bg', 'peak_local_bg', 'area_raw']);
+  const WINDOW_METHODS = new Set(['area_local_bg', 'area_signed_bg', 'area_min_bg', 'peak_local_bg', 'area_raw']);
   const SINGLE_METADATA_IDS = ['metaSampleId', 'metaInstrument', 'metaWavelength', 'metaExposure', 'metaGain', 'metaOperator', 'metaNotes'];
 
   const isObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -423,7 +423,7 @@
         app: 'PolarisView',
         type: 'polarisview_single_snapshot',
         schemaVersion: revisions[sectionTypes.single],
-        version: global.POLARISVIEW_VERSION || '10.0.0',
+        version: global.POLARISVIEW_VERSION || '10.1.0',
         savedAt: new Date().toISOString(),
         rawPoints: app.currentRawPoints.map(p => ({ rawX: p.rawX ?? p.angle, angle: p.angle, y: p.y })),
         rawText: app.currentRawText || '',
@@ -1141,7 +1141,7 @@
       }
       const data = {
         app: 'PolarisView', type: 'polarisview_archive_bundle', schemaVersion: revisions.polarisview_archive_bundle,
-        version: global.POLARISVIEW_VERSION || '10.0.0', exportedAt: new Date().toISOString(),
+        version: global.POLARISVIEW_VERSION || '10.1.0', exportedAt: new Date().toISOString(),
         count: rows.length, records: rows
       };
       const fileName = 'polarisview_archive_' + new Date().toISOString().replace(/[:.]/g, '-') + '.polaris-bundle.json';

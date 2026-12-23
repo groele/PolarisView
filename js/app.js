@@ -427,6 +427,7 @@ class PolarizationApp {
     if (btnExportPng) btnExportPng.addEventListener('click', () => this.exportImage('png'));
     if (btnExportSvg) btnExportSvg.addEventListener('click', () => this.exportImage('svg'));
 
+    document.getElementById('btnExportPointsCsv')?.addEventListener('click', () => this.exporter?.exportPointsCsv());
     if (btnExportCsv) btnExportCsv.addEventListener('click', () => this.exportCsv());
     if (btnExportXlsx) btnExportXlsx.addEventListener('click', () => this.exportXlsx());
 
@@ -829,6 +830,9 @@ class PolarizationApp {
           phaseAlignment: 'off',
           analysisGroups: activeGroups.map(g => g.id),
           excludedGroups: excludedGroups.map(g => g.id),
+          fitSolver: 'givens_qr',
+          repeatStatistics: 'one_mean_per_cycle_per_angle_1e-8_deg',
+          fitInput: 'all_observations_in_selected_cycles',
           fitModel: 'least-squares Fourier harmonic model: A0 + A4cos(4theta) + B4sin(4theta) + A2cos(2theta) + B2sin(2theta)'
         },
         rawBaselineResult: {
@@ -1103,7 +1107,7 @@ class PolarizationApp {
   }
 
   setExportAvailability(enabled, hasStatistics = enabled) {
-    ['btnExportCsv', 'btnExportXlsx', 'btnExportRecipe'].forEach(id => {
+    ['btnExportCsv', 'btnExportPointsCsv', 'btnExportXlsx', 'btnExportRecipe'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.disabled = !enabled;
     });
@@ -1172,15 +1176,15 @@ class PolarizationApp {
     const p = fit?.params;
     const bg = summary && baseline?.telemetry;
     const values = {
-      Dolp: summary && (p?.dolpPercent ?? summary.dolpEmpiricalPercent) + '%',
-      ER: summary?.extinctionRatio, Modulation: summary && summary.modulationPercent + '%',
-      Theta: p && (p.thetaMax !== undefined ? `${p.thetaMax}° (拟合)` : `${p.theta0}°`), R2: p && p.rSquaredPercent + '%', Rmse: p?.rmse,
+      Dolp: summary && DataParser.display(p?.dolp * 100, '%'),
+      ER: DataParser.display(summary?.extinctionRatio), Modulation: DataParser.display(summary?.modulationPercent, '%'),
+      Theta: p && (p.thetaMax !== undefined ? `${DataParser.display(p.thetaMax)}° (拟合)` : `${DataParser.display(p.theta0)}°`), R2: p && p.rSquaredPercent + '%', Rmse: DataParser.display(p?.rmse),
       Bg: bg && bg.bgMean + ' (' + bg.bgRatioPercent + '%)'
     };
     const ribbonThetaEl = document.getElementById('ribbonTheta');
     if (ribbonThetaEl) {
       ribbonThetaEl.title = (p && this.parsedState?.isReportable !== false)
-        ? `拟合峰值角 θmax (主值): ${p.thetaMax ?? p.theta0}° | 快轴初始角 θ₀: ${p.theta0}° | 离散实测极值 (仅供参考): ${summary?.maxAngle ?? '--'}°`
+        ? `拟合峰值角 θmax (主值): ${p.thetaMax ?? p.theta0}° | 4θ 分量相位角 θ₀: ${DataParser.display(p.theta0)}° | 离散实测极值 (仅供参考): ${summary?.maxAngle ?? '--'}°`
         : '';
     }
     for (const [key, value] of Object.entries(values)) {
@@ -1219,10 +1223,10 @@ class PolarizationApp {
     const elDB = document.getElementById('statExtinctionDB');
     const elMod = document.getElementById('statModulation');
 
-    if (elDolp) elDolp.textContent = fitResult ? `${fitResult.params.dolpPercent}%` : `${summary.dolpEmpiricalPercent}%`;
-    if (elER) elER.textContent = summary.extinctionRatio;
-    if (elDB) elDB.textContent = `${summary.extinctionRatioDB} dB`;
-    if (elMod) elMod.textContent = `${summary.modulationPercent}%`;
+    if (elDolp) elDolp.textContent = DataParser.display(fitResult ? fitResult.params.dolp * 100 : summary.dolpEmpiricalPercent, '%');
+    if (elER) elER.textContent = DataParser.display(summary.extinctionRatio);
+    if (elDB) elDB.textContent = DataParser.display(summary.extinctionRatioDB, ' dB');
+    if (elMod) elMod.textContent = DataParser.display(summary.modulationPercent, '%');
 
     if (fitResult) {
       const p = fitResult.params;
@@ -1231,12 +1235,12 @@ class PolarizationApp {
       const elDelta = document.getElementById('fitRetardance');
       const elRmse = document.getElementById('fitRmse');
 
-      if (elTheta) elTheta.textContent = p.thetaMax !== undefined ? `${p.thetaMax}° (θ₀=${p.theta0}°)` : `${p.theta0}°`;
+      if (elTheta) elTheta.textContent = p.thetaMax !== undefined ? `${DataParser.display(p.thetaMax)}° (θ₀=${DataParser.display(p.theta0)}°)` : `${DataParser.display(p.theta0)}°`;
       const elThetaRef = document.getElementById('fitThetaMeasuredRef');
       if (elThetaRef) elThetaRef.textContent = `实测极值参考: ${summary.maxAngle ?? '—'}° (仅供参考)`;
       if (elR2) elR2.textContent = `${p.rSquaredPercent}%`;
-      if (elDelta) elDelta.textContent = `${p.retardanceError}°`;
-      if (elRmse) elRmse.textContent = p.rmse;
+      if (elDelta) elDelta.textContent = `${DataParser.display(p.retardanceError)}°`;
+      if (elRmse) elRmse.textContent = DataParser.display(p.rmse);
     }
   }
 
@@ -1253,10 +1257,10 @@ class PolarizationApp {
         <td>${gVals[0] !== undefined ? gVals[0] : '-'}</td>
         <td>${gVals[1] !== undefined ? gVals[1] : '-'}</td>
         <td>${gVals[2] !== undefined ? gVals[2] : '-'}</td>
-        <td style="color:#ef4444;font-weight:600;">${reportable ? st.mean : '不可报告'}</td>
-        <td>${reportable ? `±${st.sd}` : '不可报告'}</td>
-        <td>${!reportable ? '不可报告' : (st.se === null ? 'N/A' : `±${st.se}`)}</td>
-        <td>${reportable ? `${st.rsd}%` : '不可报告'}</td>
+        <td style="color:#ef4444;font-weight:600;">${reportable ? DataParser.display(st.mean) : '不可报告'}</td>
+        <td>${reportable ? (st.sd == null ? '—' : `±${DataParser.display(st.sd)}`) : '不可报告'}</td>
+        <td>${!reportable ? '不可报告' : (st.se === null ? 'N/A' : `±${DataParser.display(st.se)}`)}</td>
+        <td>${reportable ? DataParser.display(st.rsd, '%') : '不可报告'}</td>
       `;
       tbody.appendChild(tr);
     });

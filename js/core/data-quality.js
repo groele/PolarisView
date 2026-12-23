@@ -15,10 +15,10 @@ class DataQuality {
       if (xs.has(key)) duplicates++; else xs.add(key);
       if (i && p.rawX < points[i - 1].rawX) unordered++;
     });
-    if (duplicates) issues.push({ severity: 'warn', text: `发现 ${duplicates} 个重复 x 坐标；重复值被保留，并会影响逐点统计。` });
+    if (duplicates) issues.push({ severity: 'warn', text: `发现 ${duplicates} 个重复 x 坐标；拟合保留每次观测，重复统计先在周期内按角度取均值。` });
     if (unordered) issues.push({ severity: 'warn', text: `发现 ${unordered} 处非递增采样顺序；基线按导入顺序计算，请确认时间顺序。` });
     const angles = (points || []).map(p => p.angle).filter(Number.isFinite);
-    const span = angles.length ? Math.max(...angles) - Math.min(...angles) : 0;
+    const span = angles.length ? angles.reduce((a,b) => Math.max(a,b)) - angles.reduce((a,b) => Math.min(a,b)) : 0;
     if (span < 90) issues.push({ severity: 'warn', text: `角度覆盖仅 ${span.toFixed(1)}°；无法充分检验 90° 周期的马吕斯响应。` });
     if (!Number.isFinite(multiplier) || multiplier <= 0) issues.push({ severity: 'error', text: '角度换算倍率必须为正数。' });
     return { pointCount: n, angleSpan: Number(span.toFixed(2)), duplicateX: duplicates, unordered, issues };
@@ -39,6 +39,9 @@ class DataQuality {
       issues.push({ severity: 'error', text: `发现 ${reusedSourcePoints} 次原始点重复计入分析；独立重复统计要求每个源点只使用一次。` });
     }
     if (sizes.some(s => s < 5)) issues.push({ severity: 'warn', text: `至少一组切片少于 5 点（组大小：${sizes.join('/')}）；组间均值与误差带不稳健。` });
+    const omittedPoints = Math.max(0, inputAudit.pointCount - uniqueMemberships.size);
+    if (omittedPoints) issues.push({ severity: 'warn', text: `${omittedPoints} 个源点未参与拟合，请核对周期范围、尾段及已隐藏的组。` });
+    if (fitResult?.params.fitMinIntensity < 0) issues.push({severity: 'warn', text: '拟合曲线存在负值，请核查背景及模型适用性。'});
     const coherence = this.groupCoherence(groups);
     if (coherence !== null && coherence < 0.4) {
       issues.push({ severity: 'error', text: `三段周期曲线一致性极低（最小相关系数 ${coherence.toFixed(3)}）；不得将它们作为重复测量进行平均。请检查 x 列、数据行顺序和角度倍率。` });
@@ -48,7 +51,7 @@ class DataQuality {
     if (fitResult && fitResult.params.rSquared < 0.9) issues.push({ severity: 'warn', text: `拟合 R²=${fitResult.params.rSquaredPercent}%；经验谐波模型与数据一致性有限，不应据此作强物理反演。` });
     if (!fitResult) issues.push({ severity: 'error', text: config.fitFailureReason || '拟合未完成；不输出基于拟合的物理参数。' });
     const claimLevel = issues.some(x => x.severity === 'error') ? 'blocked' : issues.some(x => x.severity === 'warn') ? 'qualified' : 'supported';
-    return { ...inputAudit, clampedPoints: clamped, groupSizes: sizes, groupCoherence: coherence, reusedSourcePoints, claimLevel, issues };
+    return { ...inputAudit, omittedPoints, clampedPoints: clamped, groupSizes: sizes, groupCoherence: coherence, reusedSourcePoints, claimLevel, issues };
   }
 
   static groupCoherence(groups) {
@@ -58,8 +61,8 @@ class DataQuality {
     const correlations = [];
     for (let i = 0; i < usable.length; i++) {
       for (let j = i + 1; j < usable.length; j++) {
-        const aMap = new Map(usable[i].points.map(p => [Math.round(p.relAngle * 1000) / 1000, p.y]));
-        const bMap = new Map(usable[j].points.map(p => [Math.round(p.relAngle * 1000) / 1000, p.y]));
+        const aMap = DataParser.cycleMeans(usable[i].points);
+        const bMap = DataParser.cycleMeans(usable[j].points);
         const common = [...aMap.keys()].filter(key => bMap.has(key)).sort((x, y) => x - y);
         const a = common.map(key => aMap.get(key));
         const b = common.map(key => bMap.get(key));
@@ -73,7 +76,7 @@ class DataQuality {
           const da = aa[k] - ma, db = bb[k] - mb;
           cov += da * db; va += da * da; vb += db * db;
         }
-        if (va > 1e-12 && vb > 1e-12) correlations.push(cov / Math.sqrt(va * vb));
+        if (va > 0 && vb > 0) correlations.push(Math.min(1, Math.max(-1, cov / Math.sqrt(va) / Math.sqrt(vb))));
       }
     }
     return correlations.length ? Math.min(...correlations) : null;

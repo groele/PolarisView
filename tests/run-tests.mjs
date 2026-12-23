@@ -369,3 +369,46 @@ assert.equal(memoRuns, 2);
 
 console.log('PASS scientific integrity, parser diagnostics, independent repeats, stable fit, safe defaults, XLSX structure, sample optical overlay preset linkage, PerfUtils, and high-contrast HUD enhancements');
 
+
+// Same acquisition in three intensity units. The orthogonal 6θ term has
+// known RSS and is intentionally outside the fitted 2θ+4θ model.
+for (const unit of [1e-10, 1, 1e9]) {
+  const scan = Array.from({length: 12}, (_, i) => {
+    const angle = i * 15, r = angle * Math.PI / 180;
+    return {angle, y: unit * (8 + 3 * Math.cos(4 * (r - 0.123)) + 0.2 * Math.sin(6 * r))};
+  });
+  const q = MalusFitterTest.fitMalusLaw(scan).params;
+  assert.ok(Math.abs(q.thetaMax - 0.123 * 180 / Math.PI) < 1e-8);
+  assert.ok(Math.abs(q.dolp - 3 / 8) < 1e-12);
+  assert.ok(Math.abs(q.rmse / unit - 0.2 / Math.sqrt(2)) < 1e-12);
+  assert.ok(Math.abs(q.residualSE / unit - Math.sqrt(0.24 / 7)) < 1e-12);
+  assert.ok(Math.abs(q.coefficientSE.A4 / unit - Math.sqrt(0.24 / 42)) < 1e-12);
+  assert.ok(Math.abs((q.theta0CI95[1] - q.theta0) / q.theta0SE - 2.365) < 1e-10);
+}
+const only2 = Array.from({length: 18}, (_, i) => ({angle: i*10, y: 2 + Math.cos(i*Math.PI/9)}));
+const q2 = MalusFitterTest.fitMalusLaw(only2).params;
+assert.equal(q2.theta0, null);
+assert.equal(q2.theta0CI95, null);
+assert.equal(q2.thetaMax, 0);
+assert.equal(MalusFitterTest.fitMalusLaw(only2, 'missing'), null);
+assert.equal(MalusFitterTest.fitMalusLaw(only2.map((p, i) => ({...p, angle: i * 0.001}))), null);
+assert.equal(MalusFitterTest.fitMalusLaw(only2.map((p, i) => ({...p, angle: i * 45}))), null);
+const fractional = DataParserTest.computeStatistics([
+  {points: [{relAngle: 0.1, y: 1e-9}, {relAngle: 0.1, y: 3e-9}, {relAngle: 0.2, y: 1e-9}]},
+  {points: [{relAngle: 0.1, y: 4e-9}]}
+]);
+assert.deepEqual(fractional.stepStats.map(s => s.n), [2,1]);
+assert.ok(Math.abs(fractional.summary.extinctionRatio - 3) < 1e-12);
+assert.equal(fractional.stepStats[1].sd, null);
+assert.equal(fractional.stepStats[1].rsd, null);
+assert.equal(DataParserTest.computeStatistics([{points:[{relAngle:1,y:0}]}]).summary.extinctionRatio, null);
+assert.equal(DataParserTest.parseRawDataDetailed('1,\n2,,3\n1e309\n2,1e309\n1,2').diagnostics.rejectedLines, 4);
+console.log('PASS QR, analytic uncertainty, sub-degree repeats, missing values and weak signals');
+
+const pointRows = XlsxExporterTest.polarizationRows({
+  rawBaselineResult: {rawPoints: [{rawX:1, angle:10, y:3}, {rawX:2, angle:20, y:1}],
+    baseline:[2,2], subtracted:[1,0], unboundedSubtracted:[1,-1]},
+  provenance:{angleOffsetDeg:12.3}, activeGroups:[{groupIndex:1, points:[{sourceIndex:0,relAngle:12.3}]}]
+});
+assert.deepEqual(pointRows[1], [1,1,10,12.3,22.3,3,2,1,1,2,12.3]);
+assert.deepEqual(pointRows[2].slice(-4), [-1,0,undefined,undefined]);

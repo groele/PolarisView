@@ -16,16 +16,27 @@
       n = a.length;
     if (!n) return { n: 0, mean: null, sd: null, sem: null, min: null, median: null, max: null };
     const sum = new PolarisNumerics.Accumulator();
-    let mean = 0,
-      s = 0;
-    a.forEach((v, i) => {
+    // Center on the median to preserve small spreads on a large DC offset.
+    // The scaled sum of squares avoids squaring the physical unit itself.
+    const origin = a[n >> 1];
+    const deltas = new PolarisNumerics.Accumulator();
+    for (const v of a) {
       sum.add(v);
-      const d = v - mean;
-      mean += d / (i + 1);
-      s += d * (v - mean);
-    });
-    if (finite(sum.value)) mean = sum.value / n;
-    const sd = n > 1 ? Math.sqrt(s / (n - 1)) : null;
+      deltas.add(v - origin);
+    }
+    const offset = deltas.value / n;
+    const mean = finite(sum.value) ? sum.value / n : origin + offset;
+    let scale = 0, squares = 0;
+    for (const v of a) {
+      const d = Math.abs((v - origin) - offset);
+      check(finite(d), '统计量超出数值范围，请调整强度单位');
+      if (d === 0) continue;
+      if (d > scale) {
+        squares = 1 + squares * (scale / d) ** 2;
+        scale = d;
+      } else squares += (d / scale) ** 2;
+    }
+    const sd = n > 1 ? scale * Math.sqrt(squares / (n - 1)) : null;
     check(finite(mean) && (sd === null || finite(sd)), '统计量超出数值范围，请调整强度单位');
     return {
       n,
@@ -396,11 +407,13 @@
       reusable = false;
       const { op, a, b } = step;
       check(Object.hasOwn(ops, op) && typeof step.enabled === 'boolean', '处理步骤无效');
+      const inputUnit = unit;
+      const countKind = {sort: 'moved_rows', crop: 'removed_rows', merge: 'merged_away_rows', resample: 'output_rows'}[op] || 'changed_cells';
       const from = x.length,
         previous = Y,
         oldIds = ids;
       if (!step.enabled) {
-        log.push([op, '停用 ' + JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, from, 0, step.time]);
+        log.push([op, JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, from, 0, step.time, false, countKind, inputUnit, unit]);
         if (cache && entries.length === si && retained + x.length * Y.length <= 8000000) {
           entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: [], log: log.at(-1) });
           retained += x.length * Y.length;
@@ -426,7 +439,7 @@
         if (op === 'sort') order.sort((i, j) => x[i] - x[j]);
         else order = order.filter((i) => x[i] >= a && x[i] <= b);
         check(order.length >= 2, '区间不足 2 点');
-        affected = from - order.length + order.filter((i, j) => i !== j).length;
+        affected = op === 'crop' ? from - order.length : order.filter((i, j) => i !== j).length;
         x = order.map((i) => x[i]);
         ids = order.map((i) => ids[i]);
         Y = Y.map((y) => order.map((i) => y[i]));
@@ -568,7 +581,7 @@
           }),
         );
       }
-      log.push([op, JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, x.length, affected, step.time]);
+      log.push([op, JSON.stringify({ a, b, passes: step.passes, fill: step.fill, enabled: step.enabled }), from, x.length, affected, step.time, true, countKind, inputUnit, unit]);
       if (cache && retained + x.length * Y.length <= 8000000 && entries.length === si) {
         const countBefore = entries.reduce((n, e) => n + e.changes.length, 0);
         entries.push({ key: prefix, x, Y, ids, baseline, unit, issues: issues.slice(), changes: changes.slice(countBefore), checks, log: log.at(-1) });

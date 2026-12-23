@@ -497,7 +497,7 @@ class PolarChartManager {
       title: {
         text: '1/2波片偏振极坐标空间分布图 (Polar Intensity Distribution)',
         subtext: reportable
-          ? `调制度代理: ${dolpDisplay}% | Imin/Imax 参考环 | 消光比: ${summary.extinctionRatio} (${summary.extinctionRatioDB} dB) | 拟合最大值偏角 θmax: ${fitResult ? (fitResult.params.thetaMax ?? fitResult.params.theta0) : (summary ? summary.maxAngle : '-')}° | 拟合 R²: ${fitResult ? fitResult.params.rSquaredPercent : '-'}%`
+          ? `调制度代理: ${dolpDisplay ?? '—'}% | Imin/Imax 参考环 | 消光比: ${DataParser.display(summary.extinctionRatio)} (${DataParser.display(summary.extinctionRatioDB)} dB) | 拟合最大值偏角 θmax: ${fitResult ? DataParser.display(fitResult.params.thetaMax ?? fitResult.params.theta0) : (summary ? summary.maxAngle : '-')}° | 拟合 R²: ${fitResult ? fitResult.params.rSquaredPercent : '-'}%`
           : '质量门已阻止物理指标输出；曲线仅供数据诊断',
         left: 'center',
         top: 6,
@@ -703,7 +703,7 @@ class PolarChartManager {
     const cartesianOption = {
       title: {
         text: '直角坐标角度-光强响应曲线 (Cartesian Plot)',
-        subtext: reportable ? `调制度代理: ${dolpDisplay}% | 拟合最大值偏角 θmax: ${fitResult ? (fitResult.params.thetaMax ?? fitResult.params.theta0) : (summary ? summary.maxAngle : '-')}° | 消光比: ${summary.extinctionRatio} | 调制度: ${summary.modulationPercent}%` : '质量门已阻止物理指标输出；曲线仅供数据诊断',
+        subtext: reportable ? `调制度代理: ${dolpDisplay ?? '—'}% | 拟合最大值偏角 θmax: ${fitResult ? DataParser.display(fitResult.params.thetaMax ?? fitResult.params.theta0) : (summary ? summary.maxAngle : '-')}° | 消光比: ${DataParser.display(summary.extinctionRatio)} | 调制度: ${DataParser.display(summary.modulationPercent)}%` : '质量门已阻止物理指标输出；曲线仅供数据诊断',
         left: 'center',
         top: 8,
         textStyle: { fontSize: 13, fontWeight: '700', color: palette.text },
@@ -797,7 +797,7 @@ class PolarChartManager {
     const xLabels = points.map(p => `${p.angle}°`);
     const residuals = points.map(p => p.residual);
     const rmse = fitResult.params.rmse;
-    const outlierThreshold = 2.5 * rmse;
+    const outlierThreshold = 2.5 * (fitResult.params.residualSE ?? rmse);
 
     const resSeries = [
       {
@@ -826,7 +826,7 @@ class PolarChartManager {
 
     const residualOption = {
       title: {
-        text: `经验谐波拟合残差 (Residual Plot) - RMSE: ${rmse} | R²: ${fitResult.params.rSquaredPercent}% | 调制度代理: ${fitResult.params.dolpPercent}%`,
+        text: `经验谐波拟合残差 (Residual Plot) - RMSE: ${DataParser.display(rmse)} | R²: ${fitResult.params.rSquaredPercent}% | 调制度代理: ${fitResult.params.dolpPercent ?? '—'}%`,
         left: 'center',
         top: 6,
         textStyle: { fontSize: 13, fontWeight: '700', color: palette.text }
@@ -1074,14 +1074,14 @@ class PolarChartManager {
     const comboOption = {
       title: [
         {
-          text: reportable ? `极坐标花样 (调制度代理: ${dolpDisplay}%)` : '极坐标花样（仅诊断）',
+          text: reportable ? `极坐标花样 (调制度代理: ${dolpDisplay ?? '—'}%)` : '极坐标花样（仅诊断）',
           left: '26%',
           top: 10,
           textAlign: 'center',
           textStyle: { fontSize: 12.5, fontWeight: '700', color: palette.text }
         },
         {
-          text: reportable ? `直角坐标角度展开 (ER: ${summary.extinctionRatio})` : '直角坐标展开（不可报告）',
+          text: reportable ? `直角坐标角度展开 (ER: ${DataParser.display(summary.extinctionRatio)})` : '直角坐标展开（不可报告）',
           left: '74%',
           top: 10,
           textAlign: 'center',

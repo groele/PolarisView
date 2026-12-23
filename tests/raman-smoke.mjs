@@ -645,3 +645,45 @@ assert.ok(capturedHtml.includes('abc123def456'), 'Report must include source SHA
 assert.ok(capturedHtml.includes('Sample_&lt;A&amp;B&gt;.txt') && capturedHtml.includes('Exciton &lt;X&gt;'), 'Report must escape HTML in filenames and peak names');
 
 console.log(`PASS raman-smoke: demo 3-peak matrix, 3-group slicing, cycle coherence, delimited paste, 5-sheet XLSX round-trip, group styles and Mean_Summary, Si cryo sub-pixel calibration (${si165} cm^-1 @1.65K), neighbor-shoulder overshoot guard, XLSX sheet sanitization, and Raman report checks${localTested ? ', and local Raman LP.xlsx' : ''}`);
+
+// A tilted background must integrate to zero even on a nonuniform grid.
+const grid = [0, 1, 2, 4, 5, 8];
+const tilted = grid.map(x => 7 + 3 * x);
+const runWindow = (signal, method) => RamanEngine.extractPeakWindow(
+  {shiftAxis:grid, spectra:[signal]}, {center:3, halfWidth:2.2, method});
+assert.ok(Math.abs(runWindow(tilted, 'area_local_bg').rawSeries[0].y) < 1e-12);
+assert.equal(runWindow([0,5,5,5,5,0], 'area_min_bg').rawSeries[0].y, 0);
+assert.equal(runWindow([0,5,NaN,5,5,0], 'peak_local_bg').window.valid, false);
+const mixed = [0,0,1,-3,0,0];
+const adjusted = runWindow(mixed, 'area_local_bg');
+assert.equal(adjusted.rawSeries[0].signedY, -3);
+assert.equal(adjusted.rawSeries[0].y, 0.75);
+assert.equal(runWindow(mixed, 'area_signed_bg').rawSeries[0].y, -3);
+assert.equal(adjusted.stats.fitMax, null);
+assert.equal(adjusted.stats.dolpPercent, null);
+const invalidFitBook = XlsxExporter.buildRamanMultiPeakWorkbook({
+  matrix: {...demo, spectrumCount:1}, extractedList:[{win:{name:'test',enabled:true,center:3,halfWidth:2.2},result:adjusted}]
+});
+const out = (await XlsxReader.parseXlsxBuffer(await invalidFitBook.arrayBuffer())).sheets;
+const fields = Object.fromEntries(out.Fit_Summary[0].map((label, i) => [label, out.Fit_Summary[1][i]]));
+assert.equal(fields.Fit_Status, 'not_fitted');
+assert.equal(fields.Fit_Max_Intensity, null);
+assert.equal(fields['First_Sample_cm-1'], 1);
+assert.equal(fields['Last_Sample_cm-1'], 5);
+assert.equal(fields.Negative_Adjustments, 1);
+assert.equal(out.Raw_Angle_Series[1].at(-1), -3);
+assert.equal(out.Polar_Mean_And_Fit[1][out.Polar_Mean_And_Fit[0].indexOf('test_SD')], null);
+for (const factor of [1e-10, 1, 1e8]) {
+  const spectra = [synthSpec.map((v,i) => factor * (v + i * 3))];
+  const detected = RamanEngine.detectSiCalibrationOffset({shiftAxis:synthAxis, spectra}, si165);
+  assert.ok(Math.abs(detected.detectedShift - truePeak) < 0.03);
+  assert.ok(Math.abs(detected.fwhm - 2.2) < 0.1);
+}
+for (const noise of [synthAxis.map(x => x * 4), synthAxis.map((_,i) => i === 34 ? 100 : 0)]) {
+  assert.equal(RamanEngine.detectSiCalibrationOffset({shiftAxis:synthAxis, spectra:[noise]}).found, false);
+}
+const typed = XlsxExporter.createWorkbook([{name:'T',rows:[['X','Y','B','C','D','E'],[1e-12, NaN, true, false, '  =A1  ', Infinity]]}]);
+const readBack = (await XlsxReader.parseXlsxBuffer(await typed.arrayBuffer())).sheets.T;
+assert.deepEqual(readBack[1], [1e-12,null,true,false,'  =A1  ',null]);
+assert.deepEqual(XlsxReader.parseDelimitedText('X,"peak, ""A"";B"\n0,3'), [['X','peak, "A";B'],[0,3]]);
+console.log('PASS signed extraction, tilted backgrounds, calibration rejection and typed XLSX round-trip');

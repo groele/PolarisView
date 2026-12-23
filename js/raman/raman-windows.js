@@ -282,8 +282,9 @@ class RamanWindowManager {
           ${result?.window.reason ? `<span class="raman-peak-warning" role="status">${s.escapeHtml(result.window.reason)}</span>` : ''}
           ${st?.negativeOvershootCount ? `<span class="raman-peak-warning">${st.negativeOvershootCount} 条谱触发负值保护</span>` : ''}
           <select class="select-input win-method" aria-label="提取方式">
-            <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>积分面积(扣基线)</option>
-            <option value="area_min_bg" ${win.method === 'area_min_bg' ? 'selected' : ''}>底线积分(抗邻峰)</option>
+            <option value="area_local_bg" ${win.method === 'area_local_bg' ? 'selected' : ''}>局部积分(负总面积改取正区)</option>
+            <option value="area_signed_bg" ${win.method === 'area_signed_bg' ? 'selected' : ''}>局部积分(保留正负)</option>
+            <option value="area_min_bg" ${win.method === 'area_min_bg' ? 'selected' : ''}>积分(扣窗内最低值)</option>
             <option value="peak_local_bg" ${win.method === 'peak_local_bg' ? 'selected' : ''}>局部峰值(扣基线)</option>
             <option value="area_raw" ${win.method === 'area_raw' ? 'selected' : ''}>原始积分面积</option>
           </select>

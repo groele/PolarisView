@@ -565,9 +565,9 @@ class RamanStudioApp {
       source: {
         ...this.rawMatrix.provenance,
         ramanProcessing: {
-          nativeAxis:this.nativeSpectralMode, outputAxis:this.spectralMode, shiftOffset:this.lastShiftOffset,
+          nativeAxis:this.nativeSpectralMode, outputAxis:this.spectralMode, shiftOffset:this.appliedShift ?? this.lastShiftOffset,
           excitationNm:this.rawMatrix.plShiftConversion?.excitationNm ?? null, polarCfg,
-          despike:document.getElementById('ramanChkDespike').checked, repairedPixels:this.lastDespikeInfo?.repairedPixels || 0,
+          despike:Boolean(this.lastDespikeInfo?.applied), repairedPixels:this.lastDespikeInfo?.repairedPixels || 0,
           baseline:this.lastBaselineInfo, spectralMask:this.getRayleighConfig(), maskRemovedRows:0,
         },
       },
@@ -1284,17 +1284,18 @@ class RamanStudioApp {
       });
       working = res.matrix;
       if (updateBadge) {
-        this.lastDespikeInfo = { repairedPixels: res.repairedPixels, affectedSpectra: res.affectedSpectra };
+        this.lastDespikeInfo = { requested: true, applied: true, repairedPixels: res.repairedPixels, affectedSpectra: res.affectedSpectra };
         const badge = document.getElementById('ramanDespikeBadge');
         if (badge) {
           badge.textContent = res.repairedPixels > 0 ? `已修复 ${res.repairedPixels} 点` : '无尖峰';
         }
       }
     } else if (updateBadge) {
-      this.lastDespikeInfo = { repairedPixels: 0, affectedSpectra: 0 };
+      this.lastDespikeInfo = { requested: despikeOn, applied: false, reason: despikeOn ? 'insufficient_spectra' : 'disabled', repairedPixels: 0, affectedSpectra: 0 };
       const badge = document.getElementById('ramanDespikeBadge');
-      if (badge) badge.textContent = '关闭';
+      if (badge) badge.textContent = despikeOn ? '不足 3 条谱，未执行' : '关闭';
     }
+    if (updateBadge) this.appliedShift = appliedShift;
     if (appliedShift) {
       working = RamanEngine.applyShiftOffset(working, appliedShift);
     }
@@ -1719,16 +1720,16 @@ class RamanStudioApp {
       extractedList: this.extractedList,
       polarCfg: this.getPolarConfig(),
       spectralMode: this.spectralMode,
-      shiftOffset: Number(document.getElementById('ramanInputShiftOffset')?.value) || 0,
-      siCalibInfo: this.calibration?.getSiCalibSummary?.() || this.lastSiCalibInfo || null,
+      shiftOffset: this.appliedShift ?? this.lastShiftOffset,
+      siCalibInfo: this.lastSiCalibInfo || null,
       baselineInfo: this.lastBaselineInfo || null,
-      despikeEnabled: Boolean(document.getElementById('ramanChkDespike')?.checked),
+      despikeEnabled: Boolean(this.lastDespikeInfo?.applied),
       despikeInfo: this.lastDespikeInfo || null,
       cropRange: this.getCropRange(),
       provenance: this.io?.buildExportProvenance?.() || null,
       spectrumImage,
       polarImages,
-      version: window.POLARISVIEW_VERSION || '10.0.0'
+      version: window.POLARISVIEW_VERSION || '10.1.0'
     });
   }
   exportMultiExcel() { return this.io?.exportMultiExcel(); }

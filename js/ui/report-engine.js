@@ -372,7 +372,7 @@ class ReportEngine {
     const { summary, stepStats } = stats;
     const p = fitResult ? fitResult.params : {};
     const reportable = qualityAudit?.claimLevel !== 'blocked';
-    const metric = (value, suffix = '') => reportable && value !== undefined && value !== null && value !== '' ? `${value}${suffix}` : '不可报告';
+    const metric = (value, suffix = '') => reportable && value !== undefined && value !== null && value !== '' ? (typeof value === 'number' ? DataParser.display(value, suffix) : `${value}${suffix}`) : '不可报告';
     const esc = value => this.escapeHtml(String(value ?? ''));
     const dateStr = new Date().toLocaleString();
     const angleOffsetDeg = Number.isFinite(Number(provenance?.angleOffsetDeg)) ? Number(provenance.angleOffsetDeg) : 0;
@@ -384,7 +384,7 @@ class ReportEngine {
       for (let i = 1; i < stepStats.length; i++) {
         if (Number(stepStats[i].mean) > Number(best.mean)) best = stepStats[i];
       }
-      if (Number.isFinite(best?.relAngle)) measuredThetaMax = Number(best.relAngle.toFixed(1));
+      if (Number.isFinite(best?.relAngle)) measuredThetaMax = best.relAngle;
     }
     const opSteps = [
       `1. 数据导入 (${dataLabel})`,
@@ -416,10 +416,10 @@ class ReportEngine {
           <td>${st.values[0] !== undefined ? st.values[0] : '-'}</td>
           <td>${st.values[1] !== undefined ? st.values[1] : '-'}</td>
           <td>${st.values[2] !== undefined ? st.values[2] : '-'}</td>
-          <td style="font-weight:bold;color:#b91c1c;">${reportable ? st.mean : '不可报告'}</td>
-          <td>${reportable ? `±${st.sd}` : '不可报告'}</td>
-          <td>${!reportable ? '不可报告' : (st.se === null ? 'N/A' : `±${st.se}`)}</td>
-          <td>${reportable ? `${st.rsd}%` : '不可报告'}</td>
+          <td style="font-weight:bold;color:#b91c1c;">${reportable ? DataParser.display(st.mean) : '不可报告'}</td>
+          <td>${reportable ? (st.sd == null ? '—' : `±${DataParser.display(st.sd)}`) : '不可报告'}</td>
+          <td>${!reportable ? '不可报告' : (st.se === null ? 'N/A' : `±${DataParser.display(st.se)}`)}</td>
+          <td>${reportable ? DataParser.display(st.rsd, '%') : '不可报告'}</td>
         </tr>
       `;
     });
@@ -572,9 +572,9 @@ class ReportEngine {
   <table class="metrics-table">
     <tr>
       <th>调制度代理（条件性 DoLP）</th>
-      <td><b style="color:#2563eb;font-size:16px;">${metric(p.dolpPercent ?? summary.dolpEmpiricalPercent, '%')}</b></td>
+      <td><b style="color:#2563eb;font-size:16px;">${metric(p.dolpPercent, '%')}</b></td>
       <th>消光比 (Extinction Ratio)</th>
-      <td><b style="color:#059669;font-size:16px;">${metric(summary.extinctionRatio)}</b>${reportable ? ` (${summary.extinctionRatioDB} dB)` : ''}</td>
+      <td><b style="color:#059669;font-size:16px;">${metric(summary.extinctionRatio)}</b>${reportable && Number.isFinite(summary.extinctionRatioDB) ? ` (${metric(summary.extinctionRatioDB)} dB)` : ''}</td>
     </tr>
     <tr>
       <th>调制度 (Modulation Depth)</th>
@@ -594,15 +594,15 @@ class ReportEngine {
   <table class="metrics-table">
     <tr>
       <th>快轴偏角 θ₀ / 拟合峰值角 θmax</th>
-      <td><b style="color:#059669;font-size:15px;">${metric(p.theta0, '°')}</b>${reportable && p.thetaMax !== undefined ? ` / <b style="color:#1d4ed8;font-size:15px;">${p.thetaMax}° (拟合主值)</b><div style="font-size:12px;color:#64748b;margin-top:2px;">离散实测极值：${measuredThetaMax}°（仅供参考）</div>` : ''}</td>
+      <td><b style="color:#059669;font-size:15px;">${metric(p.theta0, '°')}</b>${reportable && p.thetaMax !== undefined ? ` / <b style="color:#1d4ed8;font-size:15px;">${metric(p.thetaMax)}° (拟合主值)</b><div style="font-size:12px;color:#64748b;margin-top:2px;">离散实测极值：${measuredThetaMax}°（仅供参考）</div>` : ''}</td>
       <th>拟合优度 (R²)</th>
       <td><b style="color:#2563eb;font-size:15px;">${metric(p.rSquaredPercent, '%')}</b></td>
     </tr>
     <tr>
       <th>θ₀ 的 95% 置信区间</th>
-      <td>${reportable && p.theta0CI95 ? `${p.theta0CI95[0]}° 至 ${p.theta0CI95[1]}°` : '不可报告'}</td>
+      <td>${reportable && p.theta0CI95 ? `${metric(p.theta0CI95[0])}° 至 ${metric(p.theta0CI95[1])}°` : '不可报告'}</td>
       <th>调制度代理的 95% 置信区间</th>
-      <td>${reportable && p.dolpCI95Percent ? `${p.dolpCI95Percent[0]}% 至 ${p.dolpCI95Percent[1]}%` : '不可报告'}</td>
+      <td>${reportable && p.dolpCI95Percent ? `${metric(p.dolpCI95Percent[0])}% 至 ${metric(p.dolpCI95Percent[1])}%` : '不可报告'}</td>
     </tr>
     <tr>
       <th>二/四阶谐波诊断量</th>
@@ -672,7 +672,7 @@ class ReportEngine {
     本次实验通过旋转 1/2 波片记录强度响应，并按当前切片规则计算重复测量统计量。
     在当前经验谐波模型下，拟合 R² 为 <b>${metric(p.rSquaredPercent, '%')}</b>、RMSE 为 <b>${metric(p.rmse, ' Counts')}</b>，主轴方向的模型估计为 <b>θ₀ = ${metric(p.theta0, '°')}</b>；这些数值应与仪器零位和独立校准共同解释。
     <br><br>
-    <b>调制度代理说明</b>：在当前基线、分组和拟合配置下，条件性 DoLP/调制度代理为 <b>${metric(p.dolpPercent ?? summary.dolpEmpiricalPercent, '%')}</b>，消光比为 <b>${reportable ? `${summary.extinctionRatio} (${summary.extinctionRatioDB} dB)` : '不可报告'}</b>。这些结果不单独证明偏振纯度、仪器精度或波片参数；应报告暗场、空白、零位与独立重复测量。
+    <b>调制度代理说明</b>：在当前基线、分组和拟合配置下，条件性 DoLP/调制度代理为 <b>${metric(p.dolpPercent, '%')}</b>，消光比为 <b>${metric(summary.extinctionRatio)}</b>。这些结果不单独证明偏振纯度、仪器精度或波片参数；应报告暗场、空白、零位与独立重复测量。
   </p>
 </body>
 </html>
@@ -742,14 +742,16 @@ class ReportEngine {
     const rowsHtml = enabled.map(({ win, result, depolRatio }) => {
       const p = result.fit?.params || {};
       const st = result.stats || {};
-      const dolp = Number.isFinite(st.dolpPercent) ? st.dolpPercent : p.dolpPercent;
+      const dolp = st.dolpPercent;
       const tMax = Number.isFinite(st.thetaMax) ? st.thetaMax : p.thetaMax;
       const tMin = Number.isFinite(st.thetaMin) ? st.thetaMin : p.thetaMin;
       const rSq = Number.isFinite(st.rSquaredPercent) ? st.rSquaredPercent : p.rSquaredPercent;
       const coh = Number.isFinite(st.cycleCoherence) ? st.cycleCoherence : result.cycleCoherence;
       const measMax = Number.isFinite(st.measuredThetaMax) ? `${st.measuredThetaMax.toFixed(1)}°` : '—';
       return `<tr>
-        <td><strong>${esc(win.name)}</strong></td>
+        <td><strong>${esc(win.name)}</strong><br>${esc(win.method)}<br>${esc(result.activeGroupLabel || '')}
+        ${result.fitFailureReason ? '<br>未拟合 · ' + esc(result.fitFailureReason) : ''}
+        ${st.negativeOvershootCount ? '<br>负值保护 ' + st.negativeOvershootCount + ' 条' : ''}</td>
         <td>${Number(win.center).toFixed(axisPrec)} ± ${Number(win.halfWidth).toFixed(axisPrec)} ${esc(unit)}</td>
         <td>${Number.isFinite(dolp) ? dolp.toFixed(2) + '%' : '—'}</td>
         <td>${Number.isFinite(st.extinctionRatio) ? st.extinctionRatio.toFixed(2) : '—'}</td>
@@ -802,18 +804,19 @@ class ReportEngine {
       ${isCalibrated ? `<div class="calib-banner">【重要提示 · 数据已校对】源文件 ${esc(matrix.fileName || '光谱矩阵')} 已施加校对（${esc(calibBannerParts.join('；'))}）。表中极大值角 θmax 以谐波拟合主值为准，括号内为离散实测极值角参考。</div>` : ''}
       <h1>PolarisView 多峰偏振光谱实验报告</h1>
       <p class="meta">
-        <span class="badge">PolarisView v${esc(version || window.POLARISVIEW_VERSION || '10.0.0')}</span>
+        <span class="badge">PolarisView v${esc(version || window.POLARISVIEW_VERSION || '10.1.0')}</span>
         <span class="badge">${esc(matrix.fileName || '光谱矩阵')}</span>
         <span class="badge">${matrix.rowCount} 点 × ${matrix.spectrumCount} 谱</span>
         ${refMatrix ? `<span class="badge">对照谱：${esc(refMatrix.fileName || 'Reference')}</span>` : ''}<br>
         生成时间 (UTC)：${esc(new Date().toISOString())}${sourceHash ? ` · 源 SHA-256：<code>${esc(sourceHash)}</code>` : ''}<br>
         校准信息：${esc(calibNote)} · 偏振零位角矫正 Δθ = ${angleOff >= 0 ? '+' : ''}${angleOff}° · 构型 ${esc(polarCfg?.polarConfig || '未标注')}<br>
-        预处理：去尖峰=${despikeEnabled ? `开启 (${despikeInfo?.repairedPixels || 0} 点)` : '关闭'} · 扣背底=${esc(baselineInfo?.method || 'none')} · 裁剪=${cropRange ? `${esc(cropRange.start)} ~ ${esc(cropRange.end)} ${esc(cropRange.unit || unit)}` : '全范围'} · 归一化=${polarCfg?.normalize ? '最大值比例归一化 (I/Imax)' : '原始强度'}
+        预处理：去尖峰=${despikeEnabled ? `已执行 (${despikeInfo?.repairedPixels || 0} 点)` : despikeInfo?.requested ? '采集列不足，未执行' : '关闭'} · 扣背底=${esc(baselineInfo?.method || 'none')}${baselineInfo?.applied === false && baselineInfo?.method !== 'none' ? '（未执行）' : ''} · 裁剪=${cropRange ? `${esc(cropRange.start)} ~ ${esc(cropRange.end)} ${esc(cropRange.unit || unit)}` : '全范围'} · 归一化=${polarCfg?.normalize ? '最大值比例归一化 (I/Imax)' : '原始强度'}
       </p>
       <table>
-        <thead><tr><th>峰位名称</th><th>窗口中心 ± 半宽</th><th>调制度 DoLP</th><th>消光比 ER</th><th>极大值角 θmax (拟合 / 实测)</th><th>极小值角 θmin</th><th>拟合优度 R²</th><th>周期一致性 r</th>${hasRef ? '<th>退偏比 ρ</th>' : ''}</tr></thead>
+        <thead><tr><th>峰位名称</th><th>窗口中心 ± 半宽</th><th>调制度代理 (%)</th><th>消光比 ER</th><th>极大值角 θmax (拟合 / 实测)</th><th>极小值角 θmin</th><th>拟合优度 R²</th><th>周期一致性 r</th>${hasRef ? '<th>参考/主谱拟合峰值比</th>' : ''}</tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
+      <p>拟合采用 2θ 与 4θ 经验谐波。调制度由拟合极值计算，负极小值时留空。极坐标图仅显示非负半径。参考峰值比要求两次采集条件可比。含跨组的均值复用了观测，不能用于独立重复统计。</p>
       ${figuresHtml}
       </div></body></html>`;
     const win = window.open('', '_blank', 'width=1040,height=780');

@@ -73,16 +73,15 @@ class RamanCalibrationController {
   runSiCalibration(options = {}) {
     const { silent = false, deferRender = false } = options || {};
     const s = this.studio;
-    if (!s.rawMatrix) return false;
+    if (!s.rawMatrix || (s.spectralMode && s.spectralMode !== 'raman_cm')) return false;
     const targetSi = Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84;
     const tempPreset = document.getElementById('ramanSelectSiTemp')?.value || '1.65';
     const res = RamanEngine.detectSiCalibrationOffset(s.rawMatrix, targetSi);
     if (!res.found) {
-      if (!silent) s.showToast('未在 505~538 cm⁻¹ 范围内检测到明显硅基底峰', true);
-      else {
-        const statusEl = document.getElementById('ramanSiCalibStatus');
-        if (statusEl) statusEl.textContent = '未在 505~538 cm⁻¹ 检出 Si 峰，保持 Δω = 0 cm⁻¹';
-      }
+      const message = `Si 校准未应用（${res.reason}），保留原偏移量 ${s.lastShiftOffset || 0} cm⁻¹`;
+      if (!silent) s.showToast(message, true);
+      const statusEl = document.getElementById('ramanSiCalibStatus');
+      if (statusEl) statusEl.textContent = message;
       return false;
     }
     const prevOffset = s.lastShiftOffset || 0;
@@ -96,7 +95,8 @@ class RamanCalibrationController {
       discreteShift: res.discreteShift,
       offset: res.offset,
       fwhm: res.fwhm,
-      snr: res.snr,
+      snr: res.snr, flankRms: res.flankRms, method: res.method,
+      flankPointsPerSide: res.flankPointsPerSide,
       calibratedAt: new Date().toISOString()
     };
     s.lastSiCalibInfo = this.lastSiCalibInfo;
@@ -107,17 +107,17 @@ class RamanCalibrationController {
     }
 
     const statusEl = document.getElementById('ramanSiCalibStatus');
-    const fwhmText = res.fwhm !== null ? ` · FWHM ${res.fwhm} cm⁻¹` : '';
+    const fwhmText = res.fwhm !== null ? ` · FWHM ${res.fwhm?.toFixed(2) ?? '—'} cm⁻¹` : '';
     const heatWarn = (Number(tempPreset) <= 10 && res.fwhm !== null && res.fwhm > 4.5)
       ? ' ⚠ 峰宽偏宽，请检查激光加热或对焦'
       : '';
     if (statusEl) {
-      statusEl.textContent = `亚像素检出 ${res.detectedShift} cm⁻¹ (离散 ${res.discreteShift}) → ${targetSi} cm⁻¹ · Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹${fwhmText} · SNR ${res.snr}${heatWarn}`;
+      statusEl.textContent = `亚像素检出 ${res.detectedShift?.toFixed(3) ?? '—'} cm⁻¹ (离散 ${res.discreteShift?.toFixed(3) ?? '—'}) → ${targetSi} cm⁻¹ · Δω = ${res.offset >= 0 ? '+' : ''}${res.offset?.toFixed(3) ?? '—'} cm⁻¹${fwhmText} · 峰高/侧带残差 RMS ${res.snr?.toFixed(1) ?? '—'}${heatWarn}`;
     }
     if (!deferRender) {
       s.savePreferences();
       s.recomputeAndRender();
-      if (!silent) s.showToast(`Si 亚像素校准：${res.detectedShift} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset} cm⁻¹)`);
+      if (!silent) s.showToast(`Si 亚像素校准：${res.detectedShift?.toFixed(3) ?? '—'} → ${targetSi} cm⁻¹ (Δω = ${res.offset >= 0 ? '+' : ''}${res.offset?.toFixed(3) ?? '—'} cm⁻¹)`);
     }
     return true;
   }
@@ -183,13 +183,6 @@ class RamanCalibrationController {
     next = Number(next.toFixed(1));
     this.setAngleOffset(next);
     s.showToast(`已将 ${target.win.name} 主轴归零（Δθ = ${next >= 0 ? '+' : ''}${next.toFixed(1)}°）`);
-  }
-
-  getSiCalibSummary() {
-    return this.lastSiCalibInfo || {
-      tempPreset: document.getElementById('ramanSelectSiTemp')?.value || '1.65',
-      targetSi: Number(document.getElementById('ramanInputSiTarget')?.value) || 524.84
-    };
   }
 }
 

@@ -1,18 +1,32 @@
 /** Lightweight, dependency-free XLSX writer for local/offline Chrome extensions. */
 class XlsxExporter {
+  // Keep one source of truth for the flat CSV and the raw preprocessing sheet.
+  static polarizationRows(state) {
+    const {rawPoints, baseline, subtracted, unboundedSubtracted} = state.rawBaselineResult;
+    const offset = Number(state.provenance?.angleOffsetDeg);
+    const delta = Number.isFinite(offset) ? offset : 0;
+    const included = new Map();
+    for (const group of state.activeGroups || []) {
+      for (const point of group.points) included.set(point.sourceIndex, [group.groupIndex + 1, point.relAngle]);
+    }
+    const rows = [['Index', 'Raw_X', 'Raw_Angle_deg', 'Angle_Offset_DeltaTheta_deg', 'Calibrated_Angle_deg',
+      'Raw_Intensity', 'Baseline', 'Net_Unclamped', 'Net_Displayed', 'Active_Cycle', 'Fit_Input_Angle_deg']];
+    rawPoints.forEach((p, i) => {
+      const calAngle = Number.isFinite(p.angle) ? p.angle + delta : null;
+      const [cycle, relativeAngle] = included.get(i) || [];
+      rows.push([i + 1, p.rawX, p.angle, delta, calAngle, p.y, baseline[i],
+        (unboundedSubtracted || subtracted)[i], subtracted[i], cycle, relativeAngle]);
+    });
+    return rows;
+  }
+
   static exportPolarization(state) {
     if (!state?.rawBaselineResult) return false;
-
-    const { rawPoints, baseline, subtracted, unboundedSubtracted } = state.rawBaselineResult;
+    const { rawPoints } = state.rawBaselineResult;
     const stats = state.stats?.stepStats || [];
     const cfg = state.provenance || {};
     const angleOffsetDeg = Number.isFinite(Number(cfg.angleOffsetDeg)) ? Number(cfg.angleOffsetDeg) : 0;
-    const rawRows = [['Index', 'Raw_X', 'Raw_Angle_deg', 'Angle_Offset_DeltaTheta_deg', 'Calibrated_Angle_deg', 'Raw_Intensity', 'Baseline', 'Net_Unclamped', 'Net_Displayed']];
-    rawPoints.forEach((p, i) => {
-      const calAngle = Number.isFinite(p.angle) ? p.angle + angleOffsetDeg : '';
-      rawRows.push([i + 1, p.rawX, p.angle, angleOffsetDeg, calAngle, p.y, baseline[i], (unboundedSubtracted || subtracted)[i], subtracted[i]]);
-    });
-
+    const rawRows = this.polarizationRows(state);
     const p = state.fitResult?.params || {};
     const a = state.qualityAudit || {};
     const reportable = a.claimLevel !== 'blocked';
@@ -23,7 +37,7 @@ class XlsxExporter {
       for (let i = 1; i < stats.length; i++) {
         if (Number(stats[i].mean) > Number(best.mean)) best = stats[i];
       }
-      if (Number.isFinite(best?.relAngle)) measuredThetaMax = Number(best.relAngle.toFixed(1));
+      if (Number.isFinite(best?.relAngle)) measuredThetaMax = best.relAngle;
     }
     const opSteps = [
       `1. 数据导入 (${cfg.source?.fileName || cfg.source?.sourceType || 'manual'}, ${rawPoints.length} 点)`,
@@ -49,7 +63,18 @@ class XlsxExporter {
       ['Calibration_Notice', singleCalibNotice],
       ['Analysis_ID', cfg.analysisId || ''],
       ['PolarisView_version', cfg.appVersion || ''],
-      ['Exported_UTC', cfg.processedAt || new Date().toISOString()],
+      ['Export_Type', 'single_polarization'],
+      ['Processed_UTC', cfg.processedAt ?? ''],
+      ['Exported_UTC', new Date().toISOString()],
+      ['Fit_Solver', p.solver ?? ''],
+      ['Fit_RMSE', reportable ? p.rmse : null],
+      ['Fit_Residual_SE', reportable ? p.residualSE : null],
+      ['Fit_Input_N', state.activeGroups?.reduce((n, g) => n + g.points.length, 0) ?? null],
+      ['Omitted_Source_Points', a.omittedPoints ?? null],
+      ['Angle_Definitions', 'Calibrated_Angle_deg is absolute. Fit_Input_Angle_deg is relative to the first cycle origin with the offset applied. Blank for excluded rows.'],
+      ['Repeat_Statistics', 'One mean per cycle and angle. Sample SD and SEM require N >= 2. RSD requires nonzero mean.'],
+      ['Fit_Condition_Definition', 'Infinity norm condition number of the triangular QR factor'],
+      ['Fit_Status', reportable ? (state.fitResult ? 'fitted' : 'not_fitted') : 'blocked (not reportable)'],
       ['Source_type', cfg.source?.sourceType || ''],
       ['Source_data_kind', cfg.source?.dataKind || ''],
       ['Source_label', cfg.source?.label || ''],
@@ -69,21 +94,25 @@ class XlsxExporter {
       ['Phase_alignment', cfg.phaseAlignment || 'off'],
       ['Analysis_groups', (a.analysisGroups || []).join('; ') || 'none'],
       ['Excluded_groups', (a.excludedGroups || []).join('; ') || 'none'],
-      ['Statistics_group_count', stats.length ? Math.max(...stats.map(s => s.n || 0)) : 0],
+      ['Statistics_group_count', stats.reduce((max, s) => Math.max(max, s.n || 0), 0)],
       ['Reused_source_memberships', a.reusedSourcePoints || 0],
       ['Data_quality_status', a.claimLevel || 'unknown'],
       ['Cycle_coherence_min_r', a.groupCoherence ?? ''],
-      ['Modulation_proxy_percent', reportable ? (p.dolpPercent ?? state.stats?.summary?.dolpEmpiricalPercent ?? '') : 'not reportable'],
-      ['Extinction_ratio', reportable ? (state.stats?.summary?.extinctionRatio ?? '') : 'not reportable'],
-      ['Fit_R_squared_percent', reportable ? (p.rSquaredPercent ?? '') : 'not reportable'],
-      ['Axis_theta0_deg', reportable ? (p.theta0 ?? '') : 'not reportable'],
-      ['Fit_Peak_thetaMax_deg_Primary', reportable ? (p.thetaMax ?? '') : 'not reportable'],
-      ['Measured_Peak_thetaMax_deg_ReferenceOnly', reportable ? measuredThetaMax : 'not reportable'],
+      ['Modulation_proxy_percent', reportable ? (Number.isFinite(p.dolp) ? p.dolp * 100 : null) : null],
+      ['Extinction_ratio', reportable ? (state.stats?.summary?.extinctionRatio ?? '') : null],
+      ['Fit_R_squared_percent', reportable ? (Number.isFinite(p.rSquared) ? p.rSquared * 100 : null) : null],
+      ['Axis_theta0_deg', reportable ? (p.theta0 ?? '') : null],
+      ['Fit_Peak_thetaMax_deg_Primary', reportable ? (p.thetaMax ?? '') : null],
+      ['Measured_Peak_thetaMax_deg_ReferenceOnly', reportable ? measuredThetaMax : null],
       ['Processing_Operations_Log', opSteps.join(' | ')],
       ['Axis_theta0_CI95_deg', reportable && p.theta0CI95 ? p.theta0CI95.join(' to ') : ''],
       ['Modulation_proxy_CI95_percent', reportable && p.dolpCI95Percent ? p.dolpCI95Percent.join(' to ') : ''],
-      ['Fit_degrees_of_freedom', reportable ? (p.degreesOfFreedom ?? '') : 'not reportable'],
-      ['Fit_condition_proxy', reportable ? (p.conditionProxy ?? '') : 'not reportable'],
+      ['Axis_theta0_CI95_Low_deg', reportable ? p.theta0CI95?.[0] : null],
+      ['Axis_theta0_CI95_High_deg', reportable ? p.theta0CI95?.[1] : null],
+      ['Modulation_CI95_Low_percent', reportable ? p.dolpCI95Percent?.[0] : null],
+      ['Modulation_CI95_High_percent', reportable ? p.dolpCI95Percent?.[1] : null],
+      ['Fit_degrees_of_freedom', reportable ? (p.degreesOfFreedom ?? '') : null],
+      ['Fit_condition_proxy', reportable ? (p.conditionProxy ?? '') : null],
       ['Experiment_metadata_JSON', JSON.stringify(cfg.experiment || {})],
       ['OriginPro_note', 'Import OriginPro_Data: column A is angle; B-D are repeat slots; E-I are derived statistics. No charts are embedded.']
     ];
@@ -102,7 +131,7 @@ class XlsxExporter {
       { name: 'OriginPro_Data', rows: originRows, freezeAxis: true, tabRole: 'filtered',
         columnRoles: ['axis', 1, 2, 3, 'mean', 'support', 'support', 'support', 'support'] },
       { name: 'Raw_Preprocessing', rows: rawRows, freezeAxis: true, tabRole: 'support',
-        columnRoles: ['axis', 'support', 'support', 'support', 'axis', 'support', 'baseline', 'filtered', 'filtered'] },
+        columnRoles: ['axis', 'support', 'support', 'support', 'axis', 'support', 'baseline', 'filtered', 'filtered', 'support', 'axis'] },
       { name: 'Analysis_Recipe', rows: recipeRows, tabRole: 'support' }
     ]);
     this.download(blob, ExportNames.file(cfg.source?.fileName, 'polarization_originpro', 'xlsx', { simulated: cfg.source?.dataKind === 'simulation' }));
@@ -127,10 +156,13 @@ class XlsxExporter {
       'Extraction_Method', 'Fit_Theta_Max_deg_Primary', 'Measured_Theta_Max_deg_Ref', 'Fit_Theta_Min_deg', 'Measured_Theta_Min_deg_Ref', 'Extinction_Ratio',
       'DoLP_percent', 'R_Squared_percent', 'Cycle_Coherence_r', 'Decay_G2_G1_percent', 'Depol_Ratio_rho', 'RMSE', 'Symmetry',
       'Coeff_A0', 'Coeff_A2', 'Coeff_B2', 'Coeff_A4', 'Coeff_B4',
-      'Fit_Max_Intensity', 'Fit_Min_Intensity'
+      'Fit_Max_Intensity', 'Fit_Min_Intensity',
+      'Fit_Status', 'Fit_Reason', 'Fit_Group', 'Fit_Input_N', 'Fit_DOF', 'Residual_SE', 'Condition_R_inf',
+      'Normalization_Divisor', 'Window_Points', `First_Sample_${unitTag}`, `Last_Sample_${unitTag}`,
+      'Quantity', 'Negative_Policy', 'Negative_Adjustments', 'Excluded_Tail_Points', 'Reference_Normalization_Divisor'
     ]];
     const numeric = value => Number.isFinite(value) ? value : '';
-    for (const { win, result, depolRatio } of enabled) {
+    for (const { win, result, refResult, depolRatio } of enabled) {
       const s = result.stats || {};
       const c = result.fit?.params?.coeffs || {};
       summaryRows.push([
@@ -140,7 +172,7 @@ class XlsxExporter {
         win.halfWidth,
         result.window.xLow,
         result.window.xHigh,
-        win.method,
+        result.window.method,
         s.thetaMax ?? '',
         s.measuredThetaMax ?? '',
         s.thetaMin ?? '',
@@ -154,7 +186,14 @@ class XlsxExporter {
         numeric(s.rmse),
         s.symmetryLabel || '',
         numeric(c.A0), numeric(c.A2), numeric(c.B2), numeric(c.A4), numeric(c.B4),
-        numeric(s.fitMax), numeric(s.fitMin)
+        result.fit ? numeric(s.fitMax) : null, result.fit ? numeric(s.fitMin) : null,
+        result.fit ? 'fitted' : 'not_fitted', result.fitFailureReason, result.activeGroupLabel,
+        result.activePoints.length, result.fit?.params.degreesOfFreedom, result.fit?.params.residualSE,
+        result.fit?.params.conditionProxy, s.normFactor, result.window.pointCount,
+        result.window.firstSample, result.window.lastSample,
+        win.method === 'peak_local_bg' ? 'intensity' : 'intensity × ' + unitTag,
+        result.window.negativePolicy, s.negativeOvershootCount,
+        result.rawSeries.filter(point => point.cycleIndex === null).length, refResult?.stats.normFactor
       ]);
     }
 
@@ -179,6 +218,11 @@ class XlsxExporter {
         meanHeader.push(`${win.name}_Ref_Mean`, `${win.name}_Ref_Fitted`);
       }
     }
+    // Keep the original per-peak blocks stable for existing Origin templates.
+    for (const {win} of enabled) {
+      meanHeader.push(`${win.name}_N`, `${win.name}_Fit_Input`);
+      columnRoles.push('support', 'support');
+    }
     const meanRows = [meanHeader];
     const seriesByPeak = enabled.map(({ result, refResult }) => ({
       result,
@@ -187,6 +231,7 @@ class XlsxExporter {
         closing: cycle.closingNormY,
         values: new Map((cycle.uniquePoints || cycle.points || []).map(p => [p.angle ?? p.wrappedAngle, p.yNorm]))
       }])),
+      active: new Map(result.activePoints.map(p => [p.angle, p.yNorm])),
       mean: new Map((result.meanCycle || []).map(p => [p.angle, p])),
       refMean: new Map((refResult?.meanCycle || []).map(p => [p.angle, p]))
     }));
@@ -202,7 +247,7 @@ class XlsxExporter {
       if (!c) return '';
       const rad = (ang * Math.PI) / 180;
       const y = c.A0 + c.A4 * Math.cos(4 * rad) + c.B4 * Math.sin(4 * rad) + c.A2 * Math.cos(2 * rad) + c.B2 * Math.sin(2 * rad);
-      return Math.max(0, y);
+      return y;
     };
     const buildMeanRow = (ang, isClosing360 = false) => {
       const row = [ang];
@@ -213,12 +258,15 @@ class XlsxExporter {
           row.push((isClosing360 ? group?.closing : null) ?? group?.values.get(key) ?? '');
         }
         const pt = mean.get(key);
-        row.push(pt?.yNorm ?? '', pt?.sdNorm ?? '');
+        row.push(pt?.yNorm ?? '', pt?.n > 1 ? pt.sdNorm : null);
         row.push(evalFitAt(result, ang));
         if (hasRef && refResult) {
           row.push(refMean.get(key)?.yNorm ?? '');
           row.push(evalFitAt(refResult, ang));
         }
+      }
+      for (const {mean, active} of seriesByPeak) {
+        row.push(isClosing360 ? null : mean.get(key)?.n, isClosing360 ? null : active.get(key));
       }
       return row;
     };
@@ -237,6 +285,7 @@ class XlsxExporter {
     for (const { win } of enabled) {
       rawHeader.push(`${win.name}_Raw`, `${win.name}_Displayed`);
     }
+    for (const { win } of enabled) rawHeader.push(`${win.name}_Signed`);
     const rawRows = [rawHeader];
     const baseRaw = enabled[0].result.rawSeries || [];
     for (const i of baseRaw.keys()) {
@@ -247,6 +296,7 @@ class XlsxExporter {
         const pt = result.rawSeries[i];
         row.push(pt?.y ?? '', pt?.yNorm ?? '');
       }
+      for (const { result } of enabled) row.push(result.rawSeries[i]?.signedY);
       rawRows.push(row);
     }
 
@@ -285,7 +335,19 @@ class XlsxExporter {
       ['Upstream_Processing', derived ? matrix.provenance?.matrixFilterSummary || '见上游处理记录' : ''],
       ['Source_File', matrix.fileName || ''],
       ['Spectral_Mode', modeId],
+      ['PolarisView_version', provenance?.appVersion ?? globalThis.POLARISVIEW_VERSION ?? ''],
+      ['Despike_Status', despikeEnabled ? 'applied' : despikeInfo?.reason || 'disabled'],
+      ['Baseline_Requested', baselineInfo?.method || 'none'],
+      ['Baseline_Applied', hasBaselineSub],
+      ['Si_Calibration_Method', siCalibInfo?.method ?? ''],
+      ['Si_Flank_RMS', siCalibInfo?.flankRms ?? null],
+      ['Si_Flank_Points_Per_Side', siCalibInfo?.flankPointsPerSide ?? null],
+      ['Axis_Min', matrix.shiftMin], ['Axis_Max', matrix.shiftMax],
       ['X_Axis_Unit', unitTag],
+      ['Export_Type', 'multipeak_polarization'],
+      ['Value_Definitions', 'Signed = extracted before negative protection. Raw = extracted after protection, before normalization. Displayed = Raw / divisor.'],
+      ['Fit_Definitions', 'Givens QR, 2θ + 4θ. RMSE uses N. Residual_SE uses N - 5. Fitted values retain sign. 360° is a plot closure.'],
+      ['Mean_Definitions', 'Mean and SD use independent cycles. Fit_Input follows Fit_Group. Overlapping groups reuse observations.'],
       ['Reference_Config_File', refMatrix?.fileName || 'none'],
       ['Exported_UTC', provenance?.exportedAt || new Date().toISOString()],
       ['Provenance_JSON', provenance ? JSON.stringify(provenance) : ''],
@@ -306,7 +368,7 @@ class XlsxExporter {
       [ 'Matrix_Baseline_Mean_Subtracted', hasBaselineSub ? (baselineInfo.meanSubtracted ?? 0) : 0],
       ['Spectral_Crop_Range', cropRange ? `${cropRange.start} to ${cropRange.end} ${unitTag}` : 'full'],
       ['Stokes_Only_Filter', stokesOnly ? 'on' : 'off'],
-      ['Rayleigh_Mask_cm-1', rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
+      ['Spectral_Mask_' + unitTag, rayleighCfg?.enabled ? `${rayleighCfg.min} to ${rayleighCfg.max}` : 'off'],
       ['Optical_Factor_k', polarCfg?.opticalFactor ?? 2],
       ['Polarization_Config', polarCfg?.polarConfig || 'unspecified'],
       ['Rotation_Direction', (polarCfg?.rotationDir === -1) ? 'CW (-1)' : 'CCW (+1)'],
@@ -399,6 +461,14 @@ class XlsxExporter {
       ['Masked_Rows_Removed', maskRemovedRows ?? 0],
       ['Source_File', matrix.fileName || ''],
       ['Spectral_Mode', modeId],
+      ['PolarisView_version', provenance?.appVersion ?? globalThis.POLARISVIEW_VERSION ?? ''],
+      ['Despike_Status', despikeEnabled ? 'applied' : despikeInfo?.reason || 'disabled'],
+      ['Baseline_Requested', baselineInfo?.method || 'none'],
+      ['Baseline_Applied', hasBaselineSub],
+      ['Si_Calibration_Method', siCalibInfo?.method ?? ''],
+      ['Si_Flank_RMS', siCalibInfo?.flankRms ?? null],
+      ['Si_Flank_Points_Per_Side', siCalibInfo?.flankPointsPerSide ?? null],
+      ['Axis_Min', matrix.shiftMin], ['Axis_Max', matrix.shiftMax],
       ['X_Axis_Unit', unitTag],
       ['Exported_UTC', provenance?.exportedAt || new Date().toISOString()],
       ['Provenance_JSON', provenance ? JSON.stringify(provenance) : ''],
@@ -625,16 +695,17 @@ class XlsxExporter {
       throw new Error('工作表超过 XLSX 行列限制，请导出 CSV 或缩小范围。');
     }
     rows = rows.flatMap(row => {
-      if (row[0] !== 'Provenance_JSON' || typeof row[1] !== 'string' || row[1].length <= 30000) return [row];
+      if (row.length !== 2 || !(rows[0]?.[0] === 'Field' || rows[0]?.[0] === 'Section') || typeof row[1] !== 'string' || row[1].length <= 30000) return [row];
       const chunks = [];
       for (let offset = 0; offset < row[1].length;) {
         let end = Math.min(offset + 30000, row[1].length);
         if (end < row[1].length && /[\uD800-\uDBFF]/.test(row[1][end - 1])) end--;
-        chunks.push(['Provenance_JSON_' + (chunks.length + 1), row[1].slice(offset, end)]);
+        chunks.push([row[0] + '_' + (chunks.length + 1), row[1].slice(offset, end)]);
         offset = end;
       }
       return chunks;
     });
+    if (rows.length > 1048576) throw new Error('拆分处理记录后超过 XLSX 行数限制。');
     const count = rows.reduce((max, row) => Math.max(max, row.length), 1);
     const header = rows[0] || [];
     const isKeyValSheet = header[0] === 'Field' && header[1] === 'Value';
@@ -715,8 +786,11 @@ class XlsxExporter {
     if (columnFormat) styleId = isSubHeader ? columnFormat.subHeader : isHeaderRow ? columnFormat.header : columnFormat.body;
     const style = styleId ? ' s="' + styleId + '"' : '';
     if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
-    if (value === null || value === undefined || value === '') return `<c r="${ref}"${style} t="inlineStr"><is><t></t></is></c>`;
-    return `<c r="${ref}"${style} t="inlineStr"><is><t>${this.escapeXml(String(value))}</t></is></c>`;
+    if (value == null || value === '' || typeof value === 'number') return `<c r="${ref}"${style}/>`;
+    if (typeof value === 'boolean') return `<c r="${ref}"${style} t="b"><v>${Number(value)}</v></c>`;
+    const text = String(value);
+    if (text.length > 32767) throw new Error(`单元格 ${ref} 超过 XLSX 文本长度限制。`);
+    return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${this.escapeXml(text)}</t></is></c>`;
   }
 
   static contentTypes(count) {
@@ -747,7 +821,7 @@ class XlsxExporter {
     const formats = [
       '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>',
       '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
-      '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>',
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>',
       '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
       '<xf numFmtId="0" fontId="4" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
       '<xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>',
@@ -790,7 +864,6 @@ class XlsxExporter {
     }
     const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-      '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts>' +
       '<fonts count="6"><font><sz val="10"/><name val="Aptos"/></font>' +
       '<font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font>' +
       '<font><b/><color rgb="FF7C2D12"/><sz val="10"/><name val="Aptos"/></font>' +
@@ -833,7 +906,7 @@ class XlsxExporter {
 
   static crc32(bytes) { let crc = -1; for (const b of bytes) { crc ^= b; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); } return (crc ^ -1) >>> 0; }
   static columnName(n) { let s = ''; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
-  static escapeXml(s) { return s.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]); }
+  static escapeXml(s) { return s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '\uFFFD').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]); }
   static download(blob, filename) { const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 0); }
 }
 
