@@ -69,7 +69,9 @@ The safe default is raw pass-through with no inferred baseline and no negative c
 | Output | Contents |
 |---|---|
 | PNG / SVG | Publication-ready image of the current view |
-| CSV | Raw, baseline, unclamped/displayed net values, and statistics |
+| Single-channel CSV | Choose a flat point table matching Raw_Preprocessing, or a sectioned report with processing notes and repeat statistics. |
+| Raman/PL CSV | Skip the first provenance comment before reading the table. Matrix files include an Angle_deg row. Multi-peak files append signed values before negative protection. |
+| Data workspace | CSV contains the processed table. XLSX also records step configuration time, status, affected count type and input/output units. |
 | Excel (`.xlsx`) | Single Channel: `Processing_Notes` (first sheet, with calibration banner), `OriginPro_Data`, `Raw_Preprocessing`, `Analysis_Recipe`; Raman/PL matrix: `Acquisition_Metadata` (first sheet), `Processed_Spectrum_Matrix`, `Group_1..3`, `Groups_Mean_Matrix`, `Mean_Spectrum` (numeric `Angle_deg` row, no embedded charts) |
 | HTML / PDF | Self-contained academic report with 300 DPI plots, zero-angle calibration banner, dual θmax metrics, and Section 6 full processing provenance |
 
@@ -114,6 +116,8 @@ Pol.txt                                 Optional measured example
 
 ## Version
 
-Current extension version **v10.0.0**. See [CHANGELOG.md](CHANGELOG.md) and [docs/PolarisView-10.md](docs/PolarisView-10.md).
+Version 10.1 uses Givens QR. RMSE uses N, while residual standard error uses N minus the parameter count. Recheck earlier results that depend on local backgrounds, negative-area handling or weak signals. Missing numeric values are blank. Read appended columns by header. The optional signed local integration mode keeps negative areas. A Si candidate still requires independent identification.
+
+Current extension version **v10.1.0**. See [CHANGELOG.md](CHANGELOG.md) and [docs/PolarisView-10.md](docs/PolarisView-10.md).
 
 Raman / PL and Data Processing share a unified v10 project processing recipe JSON. Both workspaces preflight before coordinated application, roll back atomically on validation errors, and support joint undo/redo. Recipes exclude raw spectra, calibration records, and instrument acquisition settings.
